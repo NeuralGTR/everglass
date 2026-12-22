@@ -36,9 +36,9 @@ pub use everglass_agent as agent;
 /// What most views use.
 pub mod prelude {
     pub use everglass_core::{
-        Align, App, Carried, Color, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Fit, Icon, Image, Item, Justify, Key, Menu, Mods, Pasted,
-        Pen, Phase, Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Track, Tray, Window, canvas, code, col, feed, grid, grid_of,
-        icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph,
+        Align, App, Carried, Color, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Film, Fit, Icon, Image, Item, Justify, Key, Menu, Mods,
+        Pasted, Pen, Phase, Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Track, Tray, Window, canvas, code, col, feed, film,
+        grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph,
     };
 }
 
@@ -84,7 +84,7 @@ mod command {
   --audit              print problems on it; the program fails when there are any
   --audit-everywhere   the same on phone, tablet and computer sizes, dark, with large text, translated, right to left
 First, in any number:
-  --set WORDS          size 375x812, scale 2, text 1.5, dark, touch, pseudo, rtl, still
+  --set WORDS          size 375x812, scale 2, text 1.5, dark, touch, language tr, pseudo, rtl, still
   --do STEP            click #save | fill #name = Ada | type hello | key enter | scroll #list 300 | wait 0.5
   --replay FILE        do the steps of a recording
   --system-fonts       use this computer's fonts, not the built-in ones that look the same everywhere

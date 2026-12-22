@@ -9,7 +9,13 @@ repository.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["window", "agent"]
+default = ["window", "agent", "markdown", "svg"]
+# Text written in Markdown, with ui::markdown.
+markdown = ["everglass-core/markdown"]
+# Words in several languages, and dates and numbers as each writes them. Its tables make an app larger.
+languages = ["everglass-core/languages"]
+# Pictures from SVG files, with Image::svg.
+svg = ["everglass-core/svg"]
 # Opens windows. Without it an app only runs for agents and tests.
 window = ["dep:everglass-window"]
 # Lets an app be used without a screen: --agent, --look, --picture, --audit and --do.

@@ -136,7 +136,7 @@ impl<A: App> Runtime<A> {
 
     /// Cut, copy, paste and select all, for a text that has no menu of its own.
     fn text_menu(&self, id: u64, el: &El<A::Msg>) -> El<A::Msg> {
-        let words = self.shared.borrow().app.text_menu();
+        let words = self.shared.borrow().app.text_menu(&self.env);
         let state = self.states.get(&id);
         let (writes, some, secret) = match &el.kind {
             Kind::Input { value, .. } => {

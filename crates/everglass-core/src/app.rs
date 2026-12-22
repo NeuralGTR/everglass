@@ -43,8 +43,17 @@ pub trait App: Sized + 'static {
     fn closing(&self) -> Option<Self::Msg> {
         None
     }
+    /// The languages the app has words in, the one it was written in first. The system's own is chosen from them, and
+    /// sets [`Env::language`] and which way it is read. Without any it is `en`.
+    fn languages(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The language the user chose in the app, instead of the system's.
+    fn language(&self) -> Option<String> {
+        None
+    }
     /// The words of the menu that text has by itself.
-    fn text_menu(&self) -> TextMenu {
+    fn text_menu(&self, _env: &Env) -> TextMenu {
         TextMenu::default()
     }
     /// The windows that are open besides the first. [`view`](Self::view) draws each: [`Env::window`] says which.
@@ -105,6 +114,8 @@ pub struct Env {
     /// Fingers rather than a mouse.
     pub touch: bool,
     pub right_to_left: bool,
+    /// What the app speaks, such as `en` or `pt-BR`: one of [`App::languages`].
+    pub language: String,
     pub reduced_motion: bool,
     /// Stands longer, accented text in for the app's own, to find what breaks when it is translated.
     pub pseudo: bool,
@@ -125,6 +136,7 @@ impl Default for Env {
             text_scale: 1.0,
             touch: false,
             right_to_left: false,
+            language: "en".into(),
             reduced_motion: false,
             pseudo: false,
             menu_bar: false,

@@ -210,6 +210,15 @@ impl Default for DateWords {
     }
 }
 
+#[cfg(feature = "languages")]
+fn words_of(env: &Env) -> Rc<DateWords> {
+    Rc::new(crate::local::date_words(&env.language))
+}
+#[cfg(not(feature = "languages"))]
+fn words_of(_: &Env) -> Rc<DateWords> {
+    Rc::default()
+}
+
 /// A date, typed as `2026-12-22` or chosen from a calendar. The app keeps this and hands it what it is told.
 ///
 /// In the calendar the arrow keys go to other days, Page Up and Page Down to other months, and Enter takes the day.
@@ -218,7 +227,8 @@ pub struct DateField {
     pub value: Date,
     /// The day the keyboard is on in the calendar, which shows its month.
     at: Date,
-    pub words: Rc<DateWords>,
+    /// None for those of the language, with the feature `languages`, or English.
+    pub words: Option<Rc<DateWords>>,
 }
 
 /// What happened in a [`DateField`].
@@ -231,7 +241,7 @@ pub enum DateMsg {
 
 impl DateField {
     pub fn new(value: Date) -> Self {
-        Self { value, at: value, words: Rc::default() }
+        Self { value, at: value, words: None }
     }
 
     pub fn update(&mut self, m: DateMsg) {
@@ -269,22 +279,44 @@ impl DateField {
         boxed(env, row()).pe(2.0).child(field).child(open)
     }
 
+    /// Written with the words it was given, or as the language writes it.
+    fn day_name(&self, env: &Env, words: &DateWords, d: Date) -> String {
+        #[cfg(feature = "languages")]
+        if self.words.is_none() {
+            return crate::local::date(env, d);
+        }
+        let _ = env;
+        format!("{} {} {}", d.day, words.months[usize::from(d.month) - 1], d.year)
+    }
+    fn month_name(&self, env: &Env, words: &DateWords) -> String {
+        #[cfg(feature = "languages")]
+        if self.words.is_none() {
+            return crate::local::month(env, self.at);
+        }
+        let _ = env;
+        format!("{} {}", words.months[usize::from(self.at.month) - 1], self.at.year)
+    }
+
     fn calendar(&self, env: &Env) -> El<DateMsg> {
         let t = &env.theme;
-        let (at, words) = (self.at, &self.words);
+        let at = self.at;
+        let words = &self.words.clone().unwrap_or_else(|| words_of(env));
         let first = Date { day: 1, ..at };
         let lead = (i64::from(first.weekday()) - i64::from(words.first)).rem_euclid(7);
         let side = if env.touch { 44.0 } else { 34.0 };
+        // As wide as the names of the days need, which differs a lot between languages.
+        let longest = words.days.iter().map(|d| d.chars().count()).max().unwrap_or(2) as f32;
+        let wide = (longest * 7.0 * env.text_scale * if env.pseudo { 1.6 } else { 1.0 }).clamp(side, 48.0);
         let day = |d: Date| {
             let (on, here) = (d == self.value, d == at);
             row()
                 .key(d.to_string())
                 .fixed()
                 .center()
-                .size(side, side)
+                .size(wide, side)
                 .radius(8.0)
                 .role(Role::GridCell)
-                .label(format!("{} {} {}", d.day, words.months[usize::from(d.month) - 1], d.year))
+                .label(self.day_name(env, words, d))
                 .checked(on)
                 .focusable(false)
                 .when(on, |r| r.fill(t.accent).color(t.on_accent))
@@ -293,20 +325,20 @@ impl DateField {
                 .on_press(DateMsg::Take(d))
                 .child(text(d.day.to_string()))
         };
-        let blank = || row().fixed().size(side, side);
+        let blank = || row().fixed().size(wide, side);
         let weeks = (0..(lead + i64::from(days_in(at.year, at.month))).div_euclid(7) + 1).map(|w| {
             let days = (0..7).map(|k| first.plus_days(w * 7 + k - lead));
             row().children(days.map(|d| if d.month == at.month { day(d) } else { blank() }))
         });
         let names = (0..7).map(|k| {
             let name = words.days[(usize::from(words.first) + k) % 7].clone();
-            blank().child(text(name).font_size(12.0).color(t.muted)).center()
+            blank().child(text(name).truncate().font_size(12.0).color(t.muted)).center()
         });
         let rtl = env.right_to_left;
         let days = col()
             .key("days")
             .role(Role::Grid)
-            .label(format!("{} {}", words.months[usize::from(at.month) - 1], at.year))
+            .label(self.month_name(env, words))
             .radius(8.0)
             .focusable(true)
             .active(at.to_string())
@@ -333,7 +365,7 @@ impl DateField {
         let head = row()
             .stays_open()
             .child(icon_button(t, back.icon(), words.before.clone(), DateMsg::To(at.plus_months(-1))))
-            .child(text(format!("{} {}", words.months[usize::from(at.month) - 1], at.year)).weight(600.0).text_center().grow())
+            .child(text(self.month_name(env, words)).weight(600.0).text_center().grow())
             .child(icon_button(t, on.icon(), words.after.clone(), DateMsg::To(at.plus_months(1))));
         menu(t).role(Role::Dialog).label(self.value.to_string()).p(10.0).gap(6.0).align(Align::Stretch).child(head).child(days)
     }

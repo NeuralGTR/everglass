@@ -14,6 +14,16 @@ struct Data {
     clear: bool,
     /// Half its size, and half of that: what is drawn when it is shown small, so it doesn't shimmer.
     half: Mutex<Option<Image>>,
+    /// What it is drawn from, for one made of shapes.
+    #[cfg(feature = "svg")]
+    shapes: Option<Shapes>,
+}
+
+/// The shapes of an SVG, and it drawn in the sizes it was shown in.
+#[cfg(feature = "svg")]
+struct Shapes {
+    tree: resvg::usvg::Tree,
+    drawn: Mutex<std::collections::HashMap<u32, Image>>,
 }
 
 impl PartialEq for Image {
@@ -54,7 +64,16 @@ impl Image {
     fn ready(width: u32, height: u32, pixels: Vec<u8>, clear: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::new(Data { id, width, height, pixels: Arc::new(pixels), clear, half: Mutex::new(None) }))
+        Self(Arc::new(Data {
+            id,
+            width,
+            height,
+            pixels: Arc::new(pixels),
+            clear,
+            half: Mutex::new(None),
+            #[cfg(feature = "svg")]
+            shapes: None,
+        }))
     }
 
     /// Reads a PNG, JPEG, WebP or GIF (its first picture). Slow for large ones: do it in [`Cx::spawn`](crate::Cx::spawn).
@@ -67,6 +86,35 @@ impl Image {
         let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
         let (w, h) = rgba.dimensions();
         Self::from_rgba(w, h, rgba.into_raw()).ok_or_else(|| "The picture is empty.".into())
+    }
+
+    /// Reads an SVG file. It is drawn anew for each size it is shown in, so it is always sharp. Words in it aren't drawn, and
+    /// nothing that it refers to is loaded: turn words into shapes before saving it.
+    #[cfg(feature = "svg")]
+    pub fn svg(bytes: &[u8]) -> Result<Self, String> {
+        use resvg::usvg::{ImageHrefResolver, Options, Resolvers, Tree};
+        let nothing = ImageHrefResolver { resolve_string: Box::new(|_, _, _| None), ..ImageHrefResolver::default() };
+        let tree = Tree::from_data(bytes, &Options::default(), &Resolvers { image_href: nothing }).map_err(|e| e.to_string())?;
+        let own = tree.size().width().ceil().clamp(1.0, 4096.0) as u32;
+        let first = Self::draw(&tree, own).ok_or("The picture is empty or too large.")?;
+        let d = &first.0;
+        let (id, width, height, pixels, clear) = (d.id, d.width, d.height, d.pixels.clone(), d.clear);
+        let drawn = Mutex::new([(own, first.clone())].into());
+        Ok(Self(Arc::new(Data { id, width, height, pixels, clear, half: Mutex::new(None), shapes: Some(Shapes { tree, drawn }) })))
+    }
+
+    #[cfg(feature = "svg")]
+    fn draw(tree: &resvg::usvg::Tree, width: u32) -> Option<Self> {
+        let by = width as f32 / tree.size().width();
+        let height = (tree.size().height() * by).ceil();
+        if !(1.0..=LARGEST as f32).contains(&height) {
+            return None;
+        }
+        let mut to = resvg::tiny_skia::Pixmap::new(width, height as u32)?;
+        resvg::render(tree, resvg::tiny_skia::Transform::from_scale(by, by), &mut to.as_mut());
+        let pixels = to.take();
+        let clear = pixels.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
+        Some(Self::ready(width, height as u32, pixels, clear))
     }
 
     pub fn width(&self) -> u32 {
@@ -94,6 +142,22 @@ impl Image {
 
     /// This picture, or a smaller copy that is still sharp at `width` physical pixels.
     pub fn at_width(&self, width: f64) -> Image {
+        #[cfg(feature = "svg")]
+        if let Some(s) = &self.0.shapes {
+            let width = width.ceil().clamp(1.0, 4096.0) as u32;
+            let mut drawn = s.drawn.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = drawn.get(&width) {
+                return i.clone();
+            }
+            // Many sizes are only gone through while a window is made larger or smaller.
+            if drawn.len() > 32 {
+                drawn.clear();
+            }
+            if let Some(i) = Self::draw(&s.tree, width) {
+                drawn.insert(width, i.clone());
+                return i;
+            }
+        }
         let mut at = self.clone();
         while f64::from(at.0.width) >= width * 2.0 && at.0.width >= 2 && at.0.height >= 2 {
             let half = at.0.half.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| at.halved()).clone();

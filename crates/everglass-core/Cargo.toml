@@ -7,6 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+languages = [
+    "dep:fluent-bundle",
+    "dep:fluent-syntax",
+    "dep:icu_calendar",
+    "dep:icu_datetime",
+    "dep:icu_decimal",
+    "dep:icu_locale_core",
+    "dep:intl-memoizer",
+    "dep:unic-langid",
+]
+markdown = ["dep:pulldown-cmark"]
+svg = ["dep:resvg"]
+
 [dependencies]
 accesskit.workspace = true
 image.workspace = true
@@ -14,6 +28,16 @@ kurbo.workspace = true
 fontique.workspace = true
 parley.workspace = true
 peniko.workspace = true
+fluent-bundle = { workspace = true, optional = true }
+fluent-syntax = { workspace = true, optional = true }
+icu_calendar = { workspace = true, optional = true }
+icu_datetime = { workspace = true, optional = true }
+icu_decimal = { workspace = true, optional = true }
+icu_locale_core = { workspace = true, optional = true }
+intl-memoizer = { workspace = true, optional = true }
+unic-langid = { workspace = true, optional = true }
+pulldown-cmark = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
 taffy.workspace = true
 unicode-width.workspace = true
 # Fonts for runs without a screen, so a picture is the same on every machine.

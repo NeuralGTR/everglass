@@ -685,8 +685,11 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
     for word in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
         let (on, what) = word.strip_prefix("no ").map_or((true, word), |w| (false, w));
         let (what, value) = what.split_once(' ').unwrap_or((what, ""));
-        let bad =
-            || format!("{word} isn't a situation. Use size 375x812, scale 2, text 1.5, dark, touch, pseudo, rtl or still, or no dark.");
+        let bad = || {
+            format!(
+                "{word} isn't a situation. Use size 375x812, scale 2, text 1.5, dark, language tr, touch, pseudo, rtl or still, or no dark."
+            )
+        };
         match what {
             "size" => {
                 let (w, h) = value.split_once('x').ok_or_else(bad)?;
@@ -696,6 +699,10 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
             "scale" => env.scale = value.parse().ok().filter(|v| (0.25..=4.0).contains(v)).ok_or_else(bad)?,
             "text" => env.text_scale = value.parse().ok().filter(|v| (0.5..=4.0).contains(v)).ok_or_else(bad)?,
             "dark" => env.theme = if on { Theme::dark() } else { Theme::light() },
+            "language" if !value.is_empty() => {
+                env.right_to_left = everglass_core::reads_right_to_left(value);
+                env.language = value.into();
+            }
             "touch" => env.touch = on,
             "pseudo" => env.pseudo = on,
             "rtl" => env.right_to_left = on,

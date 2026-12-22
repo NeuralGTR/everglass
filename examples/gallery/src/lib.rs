@@ -14,6 +14,46 @@ pub mod files;
 pub mod forms;
 pub mod screen;
 
+const LEAF: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<path d="M8 56C4 24 24 6 58 6c0 34-18 54-50 50Z" fill="#2f9e5b"/><path d="M8 56 40 24" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>"##;
+
+const WRITTEN: &str = "\
+### Written in Markdown
+
+Words can be *slanted*, **strong** or ~~gone~~, with `code` between them and [a page](https://example.com/page).
+
+1. First this
+2. Then that
+   - with a part of its own
+
+- [x] Bought flour
+- [ ] Baked the bread
+
+> What someone said.
+
+| Fruit | Price |
+|:------|------:|
+| Apple | 1.20 |
+| Fig | 0.80 |
+
+```
+fn main() {}
+```
+";
+
+/// A dot that grows and shrinks, drawn here so that the gallery needs no files.
+fn beating() -> Film {
+    let frame = |n: u32| {
+        let r = 12.0 + 24.0 * (f64::from(n) / 24.0 * std::f64::consts::PI).sin();
+        let dot = (0..96 * 96).flat_map(|i| {
+            let far = (f64::from(i % 96) - 47.5).hypot(f64::from(i / 96) - 47.5);
+            [36, 87, 214, ((r - far + 0.5).clamp(0.0, 1.0) * 255.0) as u8]
+        });
+        (Image::from_rgba(96, 96, dot.collect()).expect("as many pixels as its size says"), 0.05)
+    };
+    Film::from_frames((0..24).map(frame)).expect("frames")
+}
+
 pub struct Gallery {
     tab: usize,
     wrap: bool,
@@ -28,6 +68,9 @@ pub struct Gallery {
     settings: bool,
     followed: String,
     picture: Image,
+    drawn: Image,
+    film: Film,
+    stopped: bool,
     pin: String,
     /// Files are held over the list.
     held: bool,
@@ -58,6 +101,7 @@ pub enum Msg {
     Delete,
     Say(&'static str),
     Quiet,
+    Film,
     Pick,
     Files(Vec<PathBuf>),
     Held(bool),
@@ -118,6 +162,9 @@ impl Default for Gallery {
             settings: false,
             followed: String::new(),
             picture: Image::from_rgba(w, h, pixels).expect("as many pixels as its size says"),
+            drawn: Image::svg(LEAF.as_bytes()).expect("a drawing"),
+            film: beating(),
+            stopped: false,
             pin: String::new(),
             held: false,
             pasted: None,
@@ -137,6 +184,12 @@ impl Default for Gallery {
 
 impl App for Gallery {
     type Msg = Msg;
+    fn languages(&self) -> Vec<String> {
+        forms::words().languages()
+    }
+    fn language(&self) -> Option<String> {
+        self.forms.language.clone()
+    }
 
     fn update(&mut self, msg: Msg, cx: &mut Cx<Msg>) {
         match msg {
@@ -157,6 +210,7 @@ impl App for Gallery {
                 cx.after(3.0, Msg::Quiet);
             }
             Msg::Quiet => self.toast = None,
+            Msg::Film => self.stopped = !self.stopped,
             Msg::Pick => {
                 let ask = FileAsk { title: "Add files".into(), what: FileKind::Many, ..FileAsk::default() };
                 cx.ask_files(ask, Msg::Files);
@@ -411,7 +465,16 @@ impl Gallery {
         };
         let blue = Color::from_rgba8(60, 110, 240, 255);
         let pink = Color::from_rgba8(235, 90, 160, 255);
-        page().child(first).child(
+        let leaf = |size: f32| image(&self.drawn).label("A leaf").size(size, size);
+        let drawn = row()
+            .fixed()
+            .wrap()
+            .gap(16.0)
+            .child(leaf(24.0))
+            .child(leaf(96.0))
+            .child(film(&self.film).key("film").label("A dot that grows").paused(self.stopped).size(96.0, 96.0));
+        let drawn = drawn.child(ui::button(t, if self.stopped { "Go on" } else { "Stop" }, Msg::Film));
+        page().child(first).child(drawn).child(
             grid(3)
                 .gap(16.0)
                 .child(swatch("Across", 0.0, [(0.0, blue), (1.0, pink)]))
@@ -468,7 +531,8 @@ impl Gallery {
                 .on_link(Msg::Follow),
             )
             .child(text("To here, and copied with one key.").key("last"))
-            .maybe((!self.followed.is_empty()).then(|| text(format!("Followed {}", self.followed))));
+            .maybe((!self.followed.is_empty()).then(|| text(format!("Followed {}", self.followed))))
+            .child(ui::markdown(env, WRITTEN).key("written").on_link(Msg::Follow));
         if env.class() == SizeClass::Compact {
             return page;
         }

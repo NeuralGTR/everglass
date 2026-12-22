@@ -15,8 +15,14 @@ mod draw;
 mod edit;
 mod el;
 mod fields;
+mod film;
 mod image;
 mod input;
+mod language;
+#[cfg(feature = "languages")]
+pub mod local;
+#[cfg(feature = "markdown")]
+mod markdown;
 mod menu;
 mod motion;
 mod pen;
@@ -28,6 +34,8 @@ mod table;
 mod text;
 mod theme;
 pub mod ui;
+#[cfg(feature = "languages")]
+mod words;
 
 pub use accesskit;
 pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass, Work};
@@ -36,12 +44,14 @@ pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
     Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, Zoom, canvas, code, col, feed,
-    grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
+    film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
 };
+pub use film::Film;
 pub use image::Image;
 pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
+pub use language::{choose_language, reads_right_to_left};
 pub use menu::{FileAsk, FileKind, Item, Menu, TextMenu, Tray, Window};
 pub use motion::Spring;
 pub use pen::Pen;
@@ -49,6 +59,8 @@ pub use peniko::Color;
 pub use runtime::{Drive, NodeInfo, Runtime};
 pub use snapshot::Change;
 pub use theme::{Theme, contrast, over};
+#[cfg(feature = "languages")]
+pub use words::{Put, Say, Translations};
 
 /// The accessibility role of an element.
 pub use accesskit::Role;

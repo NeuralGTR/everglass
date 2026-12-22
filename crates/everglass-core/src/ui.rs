@@ -15,6 +15,8 @@ use crate::theme::{Theme, over};
 
 pub use crate::chart::{Plot, Series, chart, series_color, short_number};
 pub use crate::fields::{Date, DateField, DateMsg, DateWords, combo, number};
+#[cfg(feature = "markdown")]
+pub use crate::markdown::markdown;
 pub use crate::table::{Column, Leaf, Table, tree};
 
 /// How tall the menu bar is where the app draws it itself.

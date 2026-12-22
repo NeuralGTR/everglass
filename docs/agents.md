@@ -39,7 +39,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `choose File > Save` | chooses from the menu bar |
 | `window settings` | goes to another window of the app; `window main` goes back |
 | `close` | closes the window in front; the first one only when the app asks something before it closes |
-| `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
+| `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `language tr`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
 
 After each step the app runs until nothing moves and its background work is back, for at most ten seconds. Work that goes on (`cx.work`) isn't waited for: use `until`.
 

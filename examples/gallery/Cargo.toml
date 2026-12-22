@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-everglass.workspace = true
+everglass = { workspace = true, features = ["languages"] }
 
 [lints]
 workspace = true

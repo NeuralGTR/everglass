@@ -18,13 +18,24 @@ everglass-window = { path = "crates/everglass-window", version = "0.1.0" }
 accesskit = "0.25"
 accesskit_winit = "0.34"
 arboard = { version = "3", default-features = false }
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
 glifo = "0.6"
+icu_calendar = "2"
+icu_datetime = "2"
+icu_decimal = "2"
+icu_locale_core = "2"
+intl-memoizer = "0.5"
+sys-locale = "0.3"
+unic-langid = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 kurbo = "0.13"
 # Finds the system's fonts through a library loaded at run time, so Linux needs nothing installed to build.
 fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 parley = "0.14"
 peniko = "0.6"
+pulldown-cmark = { version = "0.13", default-features = false }
+resvg = { version = "0.51", default-features = false }
 serde_json = "1"
 png = "0.18"
 taffy = "0.17"

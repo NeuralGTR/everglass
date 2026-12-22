@@ -1,4 +1,5 @@
 use everglass::agent::Session;
+use everglass::prelude::{Film, Image};
 use everglass::{Drive, Env, Fonts, Input, PaintMode, Point, Pointer, Role, Runtime, Size, Vec2};
 
 fn app() -> Session {
@@ -391,6 +392,8 @@ fn rows_of_any_height_stay_where_they_are_while_scrolling() {
 fn what_leaves_fades_and_is_gone() {
     let mut rt = Runtime::new(gallery::Gallery::default(), Env::default(), Fonts::Bundled);
     rt.send(gallery::Msg::Tab(1));
+    // Nothing else moves.
+    rt.send(gallery::Msg::Film);
     let still = rt.paint(PaintMode::Screen);
     rt.send(gallery::Msg::Say("Hello"));
     for i in 1..=120 {
@@ -733,7 +736,7 @@ fn a_day_is_typed_or_chosen() {
     assert!(s.find("\"Day, calendar\"").unwrap().focused, "the keyboard goes back to where it was");
     s.step("click \"Day, calendar\"").unwrap();
     s.step("click \"The month before\"").unwrap();
-    s.step("click \"24 December 2026\"").unwrap();
+    s.step("click \"December 24, 2026\"").unwrap();
     assert_eq!(day(&mut s), "2026-12-24");
     s.fill("text-input \"Day\"", "2028-02-29").unwrap();
     s.key("enter").unwrap();
@@ -801,4 +804,105 @@ fn a_line_starts_on_the_right_when_reading_does() {
     s.set("rtl").unwrap();
     let (left, right) = ink(&mut s, "list-box-option \"Cairo\"");
     assert!(right < 20.0 && left > 100.0, "{left} {right}");
+}
+
+#[test]
+fn a_drawing_from_a_file_is_sharp_in_every_size() {
+    let file = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><path d="M0 0h5v5H0z" fill="#f00"/><image href="/etc/hosts" width="9" height="5"/></svg>"##;
+    let i = Image::svg(file).unwrap();
+    assert_eq!((i.width(), i.height()), (10, 5));
+    let large = i.at_width(1000.0);
+    assert_eq!((large.width(), large.height()), (1000, 500));
+    let at = |x: usize| &large.pixels()[x * 4..x * 4 + 4];
+    assert_eq!((at(498), at(501)), (&[255, 0, 0, 255][..], &[0, 0, 0, 0][..]), "an edge without a blur");
+    assert_eq!(large, i.at_width(1000.0), "drawn once");
+    assert!(Image::svg(b"<svg>").is_err() && Image::svg(b"no drawing").is_err());
+}
+
+#[test]
+fn a_film_goes_on_until_it_is_stopped() {
+    let mut s = tab("Pictures");
+    let shot = |s: &mut Session| s.picture().rgba;
+    let first = shot(&mut s);
+    s.step("wait 0.3").unwrap();
+    let second = shot(&mut s);
+    assert!(first != second, "it moves");
+    s.click("\"Stop\"").unwrap();
+    s.step("hover #more").ok();
+    let stopped = shot(&mut s);
+    s.step("wait 0.3").unwrap();
+    assert!(shot(&mut s) == stopped, "it stands still");
+    s.click("\"Go on\"").unwrap();
+    s.set("still").unwrap();
+    let calm = shot(&mut s);
+    s.step("wait 0.3").unwrap();
+    assert!(shot(&mut s) == calm, "no motion for who wants none");
+}
+
+/// Two frames, red for 0.2 seconds and blue for 0.4, as a GIF file.
+const GIF: &[u8] = &[
+    b'G', b'I', b'F', b'8', b'9', b'a', 1, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 0, 255, // two colours
+    0x21, 0xf9, 4, 0, 20, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, // red
+    0x21, 0xf9, 4, 0, 40, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 1, 0, // blue
+    0x3b,
+];
+
+#[test]
+fn a_gif_is_read_with_its_times() {
+    let f = Film::decode(GIF).unwrap();
+    assert!((f.seconds() - 0.6).abs() < 1e-9);
+    let at = |t: f64| f.at(t).pixels()[..3].to_vec();
+    assert_eq!((at(0.1), at(0.3), at(0.7)), (vec![255, 0, 0], vec![0, 0, 255], vec![255, 0, 0]));
+    assert!(Film::decode(b"GIF89a").is_err());
+}
+
+#[test]
+fn markdown_is_text_that_can_be_read_and_used() {
+    let mut s = tab("Text");
+    for what in [
+        "heading \"Written in Markdown\"",
+        "label \"First this\"",
+        "label \"with a part of its own\"",
+        "blockquote",
+        "label \"Price\"",
+        "label \"0.80\"",
+    ] {
+        assert!(s.find(what).is_ok(), "{what}: {}", s.look());
+    }
+    let done: Vec<_> = s.nodes().into_iter().filter(|n| n.role == Role::CheckBox).map(|n| n.name).collect();
+    assert_eq!(done, ["done", "to do"]);
+    s.click("link \"a page\"").unwrap();
+    assert!(s.find("\"Followed https://example.com/page\"").is_ok(), "{}", s.look());
+}
+
+#[test]
+fn it_speaks_the_language_of_the_user_or_the_one_they_choose() {
+    assert_eq!(gallery::forms::words().problems(), [""; 0]);
+    let said = |s: &mut Session| s.find("#said").unwrap().name;
+    let mut s = tab("Fields");
+    assert_eq!(said(&mut s), "2 seats on December 22, 2026, and 1,250.5 metres to walk.");
+    s.step("put spin-button \"Seats\" = 1").unwrap();
+    assert!(said(&mut s).starts_with("One seat on"));
+    s.set("language tr-TR").unwrap();
+    assert_eq!(said(&mut s), "22 Aralık 2026 için 1 koltuk. Yürüyüş 1.250,5 metre.");
+    s.set("language fr").unwrap();
+    assert!(said(&mut s).starts_with("One seat on"), "the first language stands in for one it doesn't have");
+    assert!(!s.app().env().right_to_left);
+    s.click("\"العربية\"").unwrap();
+    assert!(s.app().env().right_to_left && s.app().env().language == "ar");
+    assert!(said(&mut s).contains("ديسمبر"));
+    s.click("\"English\"").unwrap();
+    assert!(!s.app().env().right_to_left);
+}
+
+#[test]
+fn a_calendar_has_the_names_and_the_first_day_of_the_language() {
+    let mut s = tab("Fields");
+    s.set("language tr").unwrap();
+    s.click("#calendar").unwrap();
+    // The first of the month was a Tuesday.
+    let from_edge = |s: &mut Session, name: &str| (s.find(name).unwrap().rect.x0 - s.find("#days").unwrap().rect.x0) / 34.0;
+    assert_eq!(from_edge(&mut s, "\"1 Aralık 2026\"").round(), 1.0, "weeks begin on a Monday");
+    s.set("language en").unwrap();
+    assert_eq!(from_edge(&mut s, "\"December 1, 2026\"").round(), 2.0, "and here on a Sunday");
 }

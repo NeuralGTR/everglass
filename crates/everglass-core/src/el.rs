@@ -11,6 +11,7 @@ use taffy::prelude::*;
 use crate::carry::Carried;
 use crate::code::CodeLook;
 use crate::draw::Paint;
+use crate::film::Film;
 use crate::image::Image;
 use crate::input::{Key, Mods, Pasted};
 use crate::motion::Spring;
@@ -359,6 +360,9 @@ pub struct El<M> {
     /// The key of the part the keyboard is on.
     pub(crate) active: Option<String>,
     pub(crate) step: Option<f64>,
+    /// The frames, for a picture that moves, and whether it stands still.
+    pub(crate) film: Option<Film>,
+    pub(crate) paused: bool,
     pub(crate) act: Option<Act>,
     pub(crate) on_zoom: Option<Rc<dyn Fn(Zoom) -> M>>,
     pub(crate) live: bool,
@@ -457,6 +461,8 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         beside: false,
         active: None,
         step: None,
+        film: None,
+        paused: false,
         act: None,
         on_zoom: None,
         live: false,
@@ -598,6 +604,15 @@ impl Icon {
 #[track_caller]
 pub fn icon<M>(i: &Icon, size: f32) -> El<M> {
     make(Kind::Icon { path: i.path.clone(), view: i.view, line: i.line }, FlexDirection::Row).size(size, size)
+}
+
+/// A picture that moves. It stands still where the user asked for less motion, or with [`El::paused`]: let them stop
+/// one that goes on for more than a few seconds.
+#[track_caller]
+pub fn film<M>(f: &Film) -> El<M> {
+    let mut el = image(f.at(0.0));
+    el.film = Some(f.clone());
+    el
 }
 
 /// Drawn by the app: lines, shapes, words and pictures. It has the size it is given or grows to. Give it a label that says
@@ -1002,6 +1017,11 @@ impl<M> El<M> {
     /// Two fingers move apart or together on it, or the wheel turns with Command or Control held.
     pub fn on_zoom(mut self, f: impl Fn(Zoom) -> M + 'static) -> Self {
         self.on_zoom = Some(Rc::new(f));
+        self
+    }
+    /// Stops a [`film`] where it is, and lets it go on from there.
+    pub fn paused(mut self, yes: bool) -> Self {
+        self.paused = yes;
         self
     }
     /// How much a screen reader changes the number of [`range`](Self::range) at a time.
@@ -1458,6 +1478,8 @@ impl<M> El<M> {
             beside: self.beside,
             active: self.active,
             step: self.step,
+            film: self.film,
+            paused: self.paused,
             act: self.act,
             on_zoom,
             live: self.live,

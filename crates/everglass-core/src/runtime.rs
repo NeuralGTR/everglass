@@ -19,7 +19,9 @@ use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
 use crate::edit::{DOT, Edit, Outcome};
 use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Side, Source, Span, Zoom};
+use crate::film::Film;
 use crate::input::{Input, Key, Mods, WheelUnit};
+use crate::language::{choose_language, reads_right_to_left};
 use crate::menu::{FileAsk, Menu, Tray, Window};
 use crate::motion::{Offset, Spring};
 use crate::pen::Pen;
@@ -77,6 +79,8 @@ pub(crate) struct State {
     draft: Option<(String, String)>,
     /// What it suggests was sent away.
     pub hushed: bool,
+    /// How long its film has run.
+    film: f64,
     /// Which of what it suggests the arrow keys are on.
     pub option: Option<usize>,
     /// Where it was last.
@@ -254,6 +258,8 @@ pub trait Drive {
     fn merged_title_bar(&self) -> bool;
     /// The windows that should be open besides the first.
     fn windows(&self) -> Vec<Window>;
+    /// The languages the app has words in.
+    fn languages(&self) -> Vec<String>;
     /// What the first window is like.
     fn first_window(&self) -> Window;
     /// The user wants to close the first window. False when the app has something to ask first.
@@ -349,7 +355,18 @@ impl<A: App> Runtime<A> {
         rt
     }
 
+    /// The language the app has chosen, or the nearest one it has, and how that is read.
+    fn settle_language(app: &A, env: &mut Env) {
+        let wanted = app.language().unwrap_or_else(|| env.language.clone());
+        let language = choose_language(&[wanted], &app.languages());
+        if language != env.language {
+            env.right_to_left = reads_right_to_left(&language);
+            env.language = language;
+        }
+    }
+
     fn window(shared: Rc<RefCell<Shared<A>>>, mut env: Env, now: f64) -> Self {
+        Self::settle_language(&shared.borrow().app, &mut env);
         env.theme = shared.borrow().app.theme(env.theme.dark);
         Self {
             shared,
@@ -460,6 +477,9 @@ impl<A: App> Runtime<A> {
                     return;
                 }
                 continue;
+            }
+            if version != self.version {
+                Self::settle_language(&self.shared.borrow().app, &mut self.env);
             }
             self.rebuild(version);
             self.insert_wanted();
@@ -1733,6 +1753,13 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// The film of an element, when it can be seen and moves.
+    fn runs(&self, i: usize) -> Option<Film> {
+        let n = &self.nodes[i];
+        let seen = n.clip.intersect(n.rect).area() > 0.0;
+        n.el.film.clone().filter(|_| seen && !n.el.paused && !self.env.reduced_motion)
+    }
+
     /// Where a point is in an element, from 0 to 1, from where reading starts.
     fn part(&self, i: usize, at: Point) -> Vec2 {
         let r = self.nodes[i].rect;
@@ -1852,6 +1879,10 @@ impl<A: App> Runtime<A> {
         match &n.el.kind {
             Kind::Image { .. } if covered => fill_with(c, inner(n) + moved, radii, theme.muted),
             Kind::Image { image, fit } => {
+                let image = match (&n.el.film, self.states.get(&n.id)) {
+                    (Some(f), Some(s)) => f.at(s.film),
+                    _ => image,
+                };
                 let room = inner(n) + moved;
                 let (w, h) = (f64::from(image.width()), f64::from(image.height()));
                 let by = (room.width() / w, room.height() / h);
@@ -2101,6 +2132,7 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn set_env(&mut self, mut env: Env) {
         env.theme = self.shared.borrow().app.theme(env.theme.dark);
+        Self::settle_language(&self.shared.borrow().app, &mut env);
         if env != self.env {
             self.env = env;
             self.jump = true;
@@ -2237,6 +2269,13 @@ impl<A: App> Drive for Runtime<A> {
                 self.redraw = true;
             }
         }
+        for i in 0..self.nodes.len() {
+            let Some(f) = self.runs(i) else { continue };
+            let Some(s) = self.states.get_mut(&self.nodes[i].id) else { continue };
+            let before = f.nth(s.film);
+            s.film = (s.film + dt) % f.seconds().max(0.001);
+            self.redraw |= f.nth(s.film) != before;
+        }
         for g in &mut self.ghosts {
             g.left.step(g.spring, dt);
             self.redraw = true;
@@ -2288,7 +2327,12 @@ impl<A: App> Drive for Runtime<A> {
 
     fn next_timer(&self) -> Option<f64> {
         let s = self.shared.borrow();
-        s.timers.iter().map(|t| t.at).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
+        let films = (0..self.nodes.len()).filter_map(|i| {
+            let next = self.runs(i)?.next(self.states.get(&self.nodes[i].id)?.film)?;
+            // A little late, so that the frame has changed by then.
+            Some(self.now + next + 0.001)
+        });
+        s.timers.iter().map(|t| t.at).chain(films).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
     }
 
     fn animating(&mut self) -> bool {
@@ -2603,6 +2647,9 @@ impl<A: App> Drive for Runtime<A> {
         self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drag.is_some() && !n.disabled)).is_some()
     }
 
+    fn languages(&self) -> Vec<String> {
+        self.shared.borrow().app.languages()
+    }
     fn first_window(&self) -> Window {
         self.shared.borrow().app.first_window()
     }

@@ -2,6 +2,7 @@
 
 use everglass::prelude::*;
 use everglass::ui::{Date, DateField, DateMsg, combo, number};
+use everglass::{Translations, local};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -15,6 +16,7 @@ pub enum Msg {
     Answer(bool),
     Words(String),
     Said,
+    Speak(usize),
 }
 
 pub struct Forms {
@@ -26,6 +28,9 @@ pub struct Forms {
     clock: bool,
     pub answer: String,
     answering: bool,
+    /// What it says, and the language that was chosen for it.
+    words: Translations,
+    pub language: Option<String>,
 }
 
 impl Default for Forms {
@@ -39,6 +44,8 @@ impl Default for Forms {
             clock: false,
             answer: String::new(),
             answering: false,
+            words: words(),
+            language: None,
         }
     }
 }
@@ -65,6 +72,29 @@ const CITIES: [&str; 16] = [
 fn found(typed: &str) -> Vec<&'static str> {
     let typed = typed.to_lowercase();
     CITIES.into_iter().filter(|c| c.to_lowercase().contains(&typed)).collect()
+}
+
+/// What the gallery says in more than one language. An app keeps these in files, and reads them with `include_str!`.
+pub fn words() -> Translations {
+    let en = "
+language = Language
+seats = { $seats ->
+    [one] One seat
+   *[other] { $seats } seats
+ } on { $day }, and { $far } metres to walk.";
+    let tr = "
+language = Dil
+seats = { $day } için { $seats } koltuk. Yürüyüş { $far } metre.";
+    let ar = "
+language = اللغة
+seats = { $seats ->
+    [one] مقعد واحد
+    [two] مقعدان
+    [few] { $seats } مقاعد
+   *[other] { $seats } مقعدًا
+ } في { $day }، والمسافة { $far } متر.";
+    let all = Translations::new().add("en", en).and_then(|w| w.add("tr", tr)).and_then(|w| w.add("ar", ar));
+    all.expect("words without mistakes")
 }
 
 impl Forms {
@@ -98,6 +128,7 @@ impl Forms {
             }
             Msg::Words(w) => self.answer += &w,
             Msg::Said => self.answering = false,
+            Msg::Speak(i) => self.language = self.words.languages().get(i).cloned(),
         }
     }
 
@@ -114,6 +145,23 @@ impl Forms {
             ),
             line("Day", self.day.view(env, "Day", Msg::Day)),
         ];
+        let say = self.words.of(env);
+        let at = self.words.languages().iter().position(|l| env.language.starts_with(l.as_str())).unwrap_or_default();
+        let put = [("seats", self.seats.into()), ("day", local::date(env, self.day.value).into()), ("far", 1250.5.into())];
+        let names = ["English", "Türkçe", "العربية"];
+        let speaking = col()
+            .fixed()
+            .align(Align::Stretch)
+            .gap(6.0)
+            .child(text(say.say("language")).bold())
+            .child(
+                row()
+                    .key("languages")
+                    .wrap()
+                    .gap(12.0)
+                    .children(names.into_iter().enumerate().map(|(i, n)| ui::radio(t, i == at, n, Msg::Speak(i)))),
+            )
+            .child(text(say.with("seats", put)).key("said"));
         let (go, stop) = (Msg::Answer(true), Msg::Answer(false));
         col().key("page").grow().scroll().align(Align::Stretch).p(20.0).gap(20.0).child(
             col()
@@ -122,6 +170,7 @@ impl Forms {
                 .align(Align::Stretch)
                 .gap(18.0)
                 .children(fields)
+                .child(speaking)
                 .child(ui::divider(t))
                 .child(
                     row()

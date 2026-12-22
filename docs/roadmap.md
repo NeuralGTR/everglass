@@ -6,15 +6,12 @@ An item is done when it has a test that can fail, an example in the gallery wher
 
 ## To do
 
-1. **SVG files and pictures that move.**
-2. **Markdown.**
-3. **Languages.** Words from files, plurals, dates and numbers.
-4. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
-5. **Installers and updates.** Signed packages, a new version fetched by the app.
-6. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
-7. **The web.**
-8. **Changing code without a restart.**
-9. **Video and custom shaders.**
+1. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
+2. **Installers and updates.** Signed packages, a new version fetched by the app.
+3. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
+4. **The web.**
+5. **Changing code without a restart.**
+6. **Video and custom shaders.**
 
 ## Done since this list was made
 
@@ -33,3 +30,6 @@ An item is done when it has a test that can fail, an example in the gallery wher
 - **Two fingers**, `on_zoom`, also from a trackpad and from the wheel with Command or Control. The step `zoom`.
 - **Copying pictures**, `cx.copy_image`.
 - **For screen readers**: `live`, `heading`, and every letter and the caret of a field. The code editor gives its text, not yet its letters.
+- **SVG files**, `Image::svg`, drawn anew for each size, and **pictures that move**, `film`, which stand still for who asked for less motion.
+- **Markdown**, `ui::markdown`: text like any other, with links, lists, tasks, tables and code.
+- **Languages**, `Translations` with the feature `languages`: Fluent files with plurals, a check for what a language lacks, and `local` for numbers, dates and times.

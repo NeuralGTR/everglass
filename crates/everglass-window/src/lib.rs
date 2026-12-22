@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
     App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Theme, Vec2, WheelUnit,
-    Window as WindowLike,
+    Window as WindowLike, choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -372,8 +372,12 @@ impl Shell {
             o.shown.clear();
             o.window.request_redraw();
         }
-        if let Some(app) = self.waiting.take() {
+        if let Some(mut app) = self.waiting.take() {
             let now = self.now();
+            let wanted: Vec<String> = sys_locale::get_locales().collect();
+            let language = choose_language(&wanted, &app.languages());
+            let env = Env { right_to_left: reads_right_to_left(&language), language, ..app.env().clone() };
+            app.set_env(env);
             let like = app.first_window();
             let title = if like.title.is_empty() { self.name.clone() } else { like.title.clone() };
             let first = Open::new(events, &self.proxy, String::new(), &title, like, app, now)?;
