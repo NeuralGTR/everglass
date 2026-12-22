@@ -23,6 +23,9 @@ notify-rust = "4"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
 

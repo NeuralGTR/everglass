@@ -132,9 +132,10 @@ impl TextEngine {
             }
         }
         let mut layout = b.build(&all);
-        layout.break_all_lines(width);
         let alignment = if ask.look.center_text { Alignment::Center } else { Alignment::Start };
+        // First: lines are placed as they are broken.
         layout.set_alignment(alignment, AlignmentOptions::default());
+        layout.break_all_lines(width);
         layout
     }
 

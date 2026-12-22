@@ -333,4 +333,13 @@ mod tests {
         let y = middle(&ink(|| everglass_core::input("xxxx").w(200.0).h(60.0)), |d| d.1);
         assert!((27.0..36.0).contains(&y), "{y}");
     }
+
+    #[test]
+    fn every_line_of_centred_text_is_in_the_middle() {
+        let all = ink(|| everglass_core::text("xxxxxxxxxx xxx").text_center().font_size(16.0).w(100.0));
+        let last = all.iter().map(|d| d.1).fold(0.0, f64::max);
+        let line: Vec<_> = all.into_iter().filter(|d| d.1 > last - 6.0).collect();
+        let x = middle(&line, |d| d.0);
+        assert!((45.0..55.0).contains(&x), "{x}");
+    }
 }

@@ -96,7 +96,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Text you can select across elements with a mouse, and links | works; not yet by touch |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
-| Several windows, menu bar, tray, file dialogs, notifications, dropped files | macOS: windows, menu bar and popup menus tried by hand, the rest only compiled and tested without a window |
+| Several windows, menu bar, tray, file dialogs, notifications, dropped files | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers | connected through AccessKit; not yet tried with each reader |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |

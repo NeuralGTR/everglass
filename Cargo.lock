@@ -1052,6 +1052,7 @@ dependencies = [
  "everglass-paint",
  "kurbo",
  "notify-rust",
+ "objc2-foundation 0.3.2",
  "pollster 0.4.0",
  "rfd",
  "tray-icon",

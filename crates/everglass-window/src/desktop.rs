@@ -170,7 +170,21 @@ mod real {
         Some(bar)
     }
 
+    /// Says which app its notifications are from, once. Untold, the library asks the person to pick an app from a list.
+    #[cfg(target_os = "macos")]
+    fn named() -> bool {
+        static NAMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *NAMED.get_or_init(|| {
+            let id = objc2_foundation::NSBundle::mainBundle().bundleIdentifier();
+            id.is_some_and(|id| notify_rust::set_application(&id.to_string()).is_ok())
+        })
+    }
+
     pub(crate) fn notify(app: &str, n: Notice) {
+        #[cfg(target_os = "macos")]
+        if !named() {
+            return eprintln!("everglass: macOS shows notifications only for an app in a bundle (`everglass bundle`): {}", n.title);
+        }
         let app = app.to_owned();
         // Some systems take their time, and none of them has anything to say that the app could act on.
         std::thread::spawn(move || {
