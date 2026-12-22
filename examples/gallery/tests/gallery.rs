@@ -1142,3 +1142,14 @@ fn a_clip_shows_what_the_steps_did() {
     let unlike = screen.as_chunks::<4>().0.iter().zip(last.rgba.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
     assert!((50..600).contains(&unlike), "only the ring of the pointer is more: {unlike}");
 }
+
+#[test]
+fn after_a_choice_the_caret_is_at_its_end() {
+    let mut s = tab("Fields");
+    s.click("#city").unwrap();
+    s.type_text("am").unwrap();
+    s.key("down").unwrap();
+    s.key("enter").unwrap();
+    s.type_text("!").unwrap();
+    assert_eq!(s.find("#city").unwrap().value.as_deref(), Some("Amsterdam!"));
+}

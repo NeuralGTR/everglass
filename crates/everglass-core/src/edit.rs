@@ -21,6 +21,8 @@ pub(crate) struct Edit {
     pub whole: Vec<String>,
     /// It was laid out before. A field that comes with text starts with its caret at the end.
     settled: bool,
+    /// Where the text ended when it was laid out last.
+    end: usize,
     /// Where the caret goes once the new text is laid out.
     pub pending: Option<Range<usize>>,
 }
@@ -72,6 +74,7 @@ impl Edit {
     /// Fits the caret to the text as it is laid out now.
     pub fn settle(&mut self, value: &str, layout: &TextLayout) {
         let at = |i: usize| Cursor::from_byte_index(layout, i, Affinity::Downstream);
+        let end = at(usize::MAX).index();
         if let Some((r, text)) = &self.composing {
             self.selection = at(r.start + text.len()).into();
             return;
@@ -84,8 +87,11 @@ impl Edit {
                 let shown = |i| self.in_shown(value, self.in_value_clamped(value, i));
                 Selection::new(at(shown(r.start)), at(shown(r.end)))
             }
+            // The app wrote something else, such as a choice that was taken: a caret at the end stays at the end.
+            None if self.end != end && self.selection.is_collapsed() && self.selection.focus().index() == self.end => at(end).into(),
             None => self.selection.refresh(layout),
         };
+        self.end = end;
     }
 
     /// Shows what an input method is composing; empty when it stops.
