@@ -31,9 +31,12 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
+          cargo build -p everglass-cli --locked
           root="$PWD"
-          mkdir "$RUNNER_TEMP/new" && cd "$RUNNER_TEMP/new"
-          "$root/target/debug/everglass" new my-app && cd my-app
+          mkdir "$RUNNER_TEMP/new"
+          cd "$RUNNER_TEMP/new"
+          "$root/target/debug/everglass" new my-app
+          cd my-app
           printf '\n[patch."https://github.com/NeuralGTR/everglass"]\neverglass = { path = "%s" }\n' "$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates/everglass" >> Cargo.toml
           cp "$root/Cargo.lock" .
           cargo test

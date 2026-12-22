@@ -183,7 +183,10 @@ mod real {
     pub(crate) fn notify(app: &str, n: Notice) {
         #[cfg(target_os = "macos")]
         if !named() {
-            return eprintln!("everglass: macOS shows notifications only for an app in a bundle (`everglass bundle`): {}", n.title);
+            return eprintln!(
+                "everglass: not shown, since macOS doesn't know this app (make it with `everglass bundle` and put it in Applications): {}",
+                n.title
+            );
         }
         let app = app.to_owned();
         // Some systems take their time, and none of them has anything to say that the app could act on.
