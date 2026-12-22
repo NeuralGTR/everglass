@@ -2,7 +2,7 @@
 
 use everglass::agent::Session;
 use everglass::prelude::*;
-use everglass::{Input, Point, Rect};
+use everglass::{Input, Mods, Point, Rect};
 
 struct Page {
     text: String,
@@ -91,7 +91,7 @@ fn two_presses_and_a_drag_select_whole_words() {
     let mut s = page();
     let r = s.find("#title").unwrap().rect;
     let (from, to) = (r.center(), Point::new(r.x1 - 2.0, r.center().y));
-    s.app().handle(Input::Down { at: from, clicks: 2, shift: false });
+    s.app().handle(Input::Down { at: from, clicks: 2, mods: Mods::default() });
     s.app().handle(Input::Move(from + everglass::Vec2::new(1.0, 0.0)));
     s.key("primary+c").unwrap();
     assert_eq!(s.copied(), "to", "a small move takes nothing from the word");
@@ -199,7 +199,7 @@ fn thai_breaks_between_its_words() {
     // Two presses take a word: here the one for language.
     let mut s = everglass::test(Thai);
     let r = s.find("#words").unwrap().rect;
-    s.app().handle(Input::Down { at: Point::new(r.x0 + 3.0, r.center().y), clicks: 2, shift: false });
+    s.app().handle(Input::Down { at: Point::new(r.x0 + 3.0, r.center().y), clicks: 2, mods: Mods::default() });
     s.key("primary+c").unwrap();
     assert_eq!(s.copied(), "ภาษา");
 }

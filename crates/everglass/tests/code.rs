@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use everglass::agent::Session;
 use everglass::prelude::*;
-use everglass::{Input, PaintMode, Point, Vec2, WheelUnit};
+use everglass::{Input, Mods, PaintMode, Point, Vec2, WheelUnit};
 
 struct Page {
     text: String,
@@ -161,7 +161,7 @@ fn what_is_selected_is_copied_cut_and_told() {
     let cell = 13.0 * 0.602;
     let at = Point::new(r.x0 + 10.0 + cell * (4.0 + 9.5), r.y0 + 18.0);
     for (clicks, words) in [(2, "two"), (3, "threeone two\n")] {
-        s.app().handle(Input::Down { at, clicks, shift: false });
+        s.app().handle(Input::Down { at, clicks, mods: Mods::default() });
         s.app().handle(Input::Up(at));
         keys(&mut s, "primary+c");
         assert_eq!(s.copied(), words);
@@ -199,7 +199,7 @@ fn selecting_goes_on_past_the_edge() {
     let mut s = page(&text);
     let r = s.find("#code").unwrap().rect;
     let at = Point::new(r.x0 + 80.0, r.y0 + 40.0);
-    s.app().handle(Input::Down { at, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Move(Point::new(at.x, r.y1 + 40.0)));
     s.wait(1.0);
     s.app().handle(Input::Up(Point::new(at.x, r.y1 + 40.0)));

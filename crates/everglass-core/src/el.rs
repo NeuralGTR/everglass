@@ -478,6 +478,8 @@ pub struct Made<M> {
     pub(crate) role: Option<Role>,
     pub(crate) label: Option<String>,
     pub(crate) press: Option<M>,
+    pub(crate) press_with: Option<Rc<dyn Fn(Mods) -> M>>,
+    pub(crate) many: bool,
     pub(crate) input: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) submit: Option<M>,
     pub(crate) commit: Option<Rc<dyn Fn(String) -> M>>,
@@ -584,6 +586,8 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         role: None,
         label: None,
         press: None,
+        press_with: None,
+        many: false,
         input: None,
         submit: None,
         commit: None,
@@ -1159,6 +1163,16 @@ impl<M> El<M> {
         self.press = Some(m);
         self
     }
+    /// Like [`on_press`](Self::on_press), for what depends on the keys that are held, such as choosing one more.
+    pub fn on_press_with(mut self, f: impl Fn(Mods) -> M + 'static) -> Self {
+        self.press_with = Some(Rc::new(f));
+        self
+    }
+    /// More than one of the things in it can be chosen, which screen readers say.
+    pub fn many(mut self) -> Self {
+        self.many = true;
+        self
+    }
     /// What to send when its text changes. The app keeps the new text and shows it in the next view.
     pub fn on_input(mut self, f: impl Fn(String) -> M + 'static) -> Self {
         self.input = Some(Rc::new(f));
@@ -1680,6 +1694,11 @@ impl<M> El<M> {
             role: made.role,
             label: made.label,
             press: made.press.map(&f),
+            press_with: made.press_with.map(|g| {
+                let f = f.clone();
+                Rc::new(move |m| f(g(m))) as _
+            }),
+            many: made.many,
             input: on_input,
             submit: made.submit.map(&f),
             commit,

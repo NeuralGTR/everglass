@@ -11,8 +11,8 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
 2. **Shipping.** An installer for Windows, packages for Linux systems, a new version fetched by the app.
 3. **Spell checking** in fields and in the editor.
-4. **Text.** Wrapped lines in the editor, long fields that shape only the paragraph that changed, several rows chosen in tables.
-5. **Controls.** A color field, a time field, an accordion, a difference between two texts.
+4. **Text.** Wrapped lines in the editor, long fields that shape only the paragraph that changed.
+5. **Controls.** A difference between two texts, a color picked from a plane, pies and zoom in charts.
 6. **A preview**: every control or screen of an app side by side, in every situation, and a clip of what steps do.
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
 8. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
@@ -25,9 +25,9 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Editing code**, `code`: colours made for the lines in sight, numbers, filled lines, marks under words, indenting, undo, and `cx.select` and `on_select` for a search.
 - **Dragging things inside an app**, `carries` and `takes`: by pointer, finger, keyboard, screen reader and the step `carry`, with lists that scroll at their edge.
 - **Lists that can be steered**, `cx.reveal_row`, `follow_row` and `on_rows`, and the step `row`.
-- **Tables**, `ui::Table`, and **trees**, `ui::tree`. Choosing several rows at once is not there yet.
+- **Tables**, `ui::Table`, and **trees**, `ui::tree`. One row or several can be chosen, `ui::Chosen`.
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
-- **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, and `ui::DateField` with a calendar. Behind them, for any field: `on_commit` and `suggests`.
+- **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, `ui::DateField` with a calendar, `ui::time` and `ui::color`. Behind them, for any field: `on_commit` and `suggests`.
 - **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.
 - **Work that goes on**: `cx.work` sends many messages and can be stopped, `cx.every` comes back until it is stopped, `cx.after_quiet` waits for a pause. The step `until` waits for what they bring.
 - **Finer layout**: `corners`, `edge`, and `baseline` for words of different sizes in a row.
@@ -44,4 +44,5 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Speed**: the layout and the shaped text of what didn't change are kept, fonts and the graphics card are made ready beside the window, and [all of it is measured](speed.md).
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
+- **Parts that open and close**, `ui::section`.
 - **A guide** in `docs/guide`, whose examples run as tests, and documentation for every public item.

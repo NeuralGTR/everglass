@@ -15,8 +15,8 @@ pub enum Input {
         at: Point,
         /// How many times in a row: 2 for a double click.
         clicks: u8,
-        /// Shift was held.
-        shift: bool,
+        /// What was held on the keyboard.
+        mods: Mods,
     },
     /// The pointer was let go here.
     Up(Point),

@@ -67,6 +67,9 @@ impl<A: App> Runtime<A> {
             if info.disabled {
                 a.set_disabled();
             }
+            if n.el.many {
+                a.set_multiselectable();
+            }
             // One of several is chosen; a switch is on.
             let chosen = matches!(role, Role::Tab | Role::Row | Role::TreeItem | Role::ListBoxOption | Role::ListItem | Role::GridCell);
             match info.checked {

@@ -660,7 +660,7 @@ impl ApplicationHandler<Event> for Shell {
                 let other = button == MouseButton::Right || cfg!(target_os = "macos") && button == MouseButton::Left && mods.ctrl;
                 let input = match state {
                     ElementState::Pressed if other => Input::Context(at),
-                    ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), shift: mods.shift },
+                    ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), mods },
                     ElementState::Released if button == MouseButton::Left => Input::Up(at),
                     _ => return,
                 };

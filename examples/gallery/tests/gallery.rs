@@ -1,6 +1,6 @@
 use everglass::agent::Session;
 use everglass::prelude::{Film, Image};
-use everglass::{Drive, Env, Fonts, Input, PaintMode, Point, Pointer, Role, Runtime, Size, Vec2};
+use everglass::{Drive, Env, Fonts, Input, Mods, PaintMode, Point, Pointer, Role, Runtime, Size, Vec2};
 
 fn app() -> Session {
     everglass::test(gallery::Gallery::default())
@@ -68,7 +68,7 @@ fn a_press_outside_a_menu_only_closes_it() {
     let mut s = app();
     s.click("#more").unwrap();
     let at = s.find("switch").unwrap().rect.center();
-    s.app().handle(Input::Down { at, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Up(at));
     s.settle();
     assert!(s.find("menu").is_err());
@@ -275,7 +275,7 @@ fn lines_are_selected_with_the_mouse_and_stay_selected_when_scrolled_away() {
     let (a, b) = (line(&mut s, "$ build --part 3330"), line(&mut s, "$ build --part 3332"));
     let letter = 13.0 * 0.602;
     let app = s.app();
-    app.handle(Input::Down { at: Point::new(a.x0 + letter * 2.0, a.center().y), clicks: 1, shift: false });
+    app.handle(Input::Down { at: Point::new(a.x0 + letter * 2.0, a.center().y), clicks: 1, mods: Mods::default() });
     app.handle(Input::Move(Point::new(b.x0 + letter * 7.0, b.center().y)));
     app.handle(Input::Up(Point::new(b.x0 + letter * 7.0, b.center().y)));
     s.key("primary+c").unwrap();
@@ -307,7 +307,7 @@ fn text_is_selected_across_paragraphs() {
     let mut s = tab("Text");
     let (a, b) = (s.find("#first").unwrap().rect, s.find("#last").unwrap().rect);
     let app = s.app();
-    app.handle(Input::Down { at: Point::new(a.x0 + 1.0, a.center().y), clicks: 1, shift: false });
+    app.handle(Input::Down { at: Point::new(a.x0 + 1.0, a.center().y), clicks: 1, mods: Mods::default() });
     app.handle(Input::Move(Point::new(b.x0 + 400.0, b.center().y)));
     app.handle(Input::Up(Point::new(b.x0 + 400.0, b.center().y)));
     s.key("primary+c").unwrap();
@@ -315,7 +315,7 @@ fn text_is_selected_across_paragraphs() {
     assert!(s.copied().ends_with("with one key."), "{}", s.copied());
     // A word, by pressing twice.
     let at = Point::new(b.x0 + 4.0, b.center().y);
-    s.app().handle(Input::Down { at, clicks: 2, shift: false });
+    s.app().handle(Input::Down { at, clicks: 2, mods: Mods::default() });
     s.app().handle(Input::Up(at));
     s.key("primary+c").unwrap();
     assert_eq!(s.copied(), "To");
@@ -479,7 +479,7 @@ fn what_a_person_did_is_written_down_and_done_again() {
     let mut s = app();
     let mut press = |s: &mut Session, what: &str, then: &[Input]| {
         let at = s.find(what).unwrap().rect.center();
-        let all = [Input::Move(at), Input::Down { at, clicks: 1, shift: false }, Input::Up(at)];
+        let all = [Input::Move(at), Input::Down { at, clicks: 1, mods: Mods::default() }, Input::Up(at)];
         for input in all.iter().chain(then) {
             recorder.saw(s.app(), input).unwrap();
             s.app().handle(input.clone());
@@ -606,6 +606,43 @@ fn a_table_is_steered_with_the_keyboard_and_sorted() {
     s.click("button \"Taken\"").unwrap();
     s.key("alt+right").unwrap();
     assert!((width(&mut s) - was - 16.0).abs() < 0.5, "{} {was}", width(&mut s));
+}
+
+#[test]
+fn several_rows_are_chosen_with_the_pointer_the_keyboard_and_a_finger() {
+    use everglass::accesskit::NodeId;
+    let mut s = tab("Table");
+    let chosen = |s: &mut Session| {
+        let on = s.nodes().into_iter().filter(|n| n.role == Role::Row && n.checked == Some(true));
+        on.map(|n| n.name[8..14].parse::<usize>().unwrap()).collect::<Vec<_>>()
+    };
+    s.click("row \"picture-000002.png\"").unwrap();
+    s.step("shift-click row \"picture-000005.png\"").unwrap();
+    assert_eq!(chosen(&mut s), [2, 3, 4, 5]);
+    s.step("primary-click row \"picture-000003.png\"").unwrap();
+    s.step("primary-click row \"picture-000008.png\"").unwrap();
+    assert_eq!(chosen(&mut s), [2, 4, 5, 8]);
+    s.key("shift+up").unwrap();
+    s.key("shift+up").unwrap();
+    assert_eq!(chosen(&mut s), [6, 7, 8]);
+    s.key("space").unwrap();
+    assert_eq!(chosen(&mut s), [7, 8], "the row the keyboard is on is left out");
+    // The same files stay chosen in another order.
+    s.click("button \"Name\"").unwrap();
+    s.click("button \"Name\"").unwrap();
+    assert_eq!(chosen(&mut s), [7, 8]);
+    let grid = NodeId(s.find("grid").unwrap().id);
+    let tree = s.app().access_tree();
+    assert!(tree.nodes.iter().find(|n| n.0 == grid).unwrap().1.is_multiselectable());
+    s.key("home").unwrap();
+    s.click("row \"picture-000001.png\"").unwrap();
+    assert_eq!(chosen(&mut s), [1]);
+    s.key("primary+a").unwrap();
+    assert!(chosen(&mut s).len() > 8);
+    s.click("row \"picture-000001.png\"").unwrap();
+    s.set("touch").unwrap();
+    s.click("row \"picture-000003.png\"").unwrap();
+    assert_eq!(chosen(&mut s), [1, 3], "a finger holds no keys");
 }
 
 #[test]
@@ -964,7 +1001,7 @@ fn a_rows_button_is_seen_when_it_is_near_and_always_found() {
     assert!(ink(&mut s) > 200, "nothing is drawn there");
     s.app().handle(Input::Move(Point::new(r.x0 + 20.0, r.center().y)));
     assert!(ink(&mut s) < 200, "the pointer is over its row");
-    s.app().handle(Input::Down { at: middle, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at: middle, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Up(middle));
     s.app().handle(Input::Move(Point::new(600.0, 600.0)));
     assert!(ink(&mut s) < 200, "its menu is open");
@@ -1020,4 +1057,32 @@ fn it_is_reached_from_outside_its_window() {
     assert!(on(&mut s, "Charts"), "started again with nothing to open");
     let e = s.step("global primary+x").unwrap_err();
     assert!(e.to_string().contains("primary+shift+alt+g"), "{e}");
+}
+
+#[test]
+fn a_time_a_colour_and_a_part_that_opens() {
+    let mut s = tab("Fields");
+    let value = |s: &mut Session, name: &str| s.find(&format!("text-input \"{name}\"")).unwrap().value.unwrap();
+    s.fill("text-input \"Time\"", "2:45 pm").unwrap();
+    s.key("enter").unwrap();
+    assert_eq!(value(&mut s, "Time"), "14:45");
+    s.key("pagedown").unwrap();
+    s.key("up").unwrap();
+    assert_eq!(value(&mut s, "Time"), "13:46");
+    s.fill("text-input \"Time\"", "later").unwrap();
+    s.key("enter").unwrap();
+    assert_eq!(value(&mut s, "Time"), "13:46", "what is no time changes nothing");
+    s.fill("text-input \"Color\"", "#f80").unwrap();
+    s.key("enter").unwrap();
+    s.click("button \"Color, #ff8800\"").unwrap();
+    s.step("put slider \"Blue\" = 128").unwrap();
+    assert_eq!(value(&mut s, "Color"), "#ff8880");
+    assert!(s.find("slider \"Red\"").is_ok(), "it stays open while a colour is looked for");
+    let found = s.audit_everywhere();
+    assert!(found.is_empty(), "{found:#?}");
+    s.key("escape").unwrap();
+    assert!(s.find("\"What is seldom needed waits here.\"").is_err());
+    s.click("button \"More\"").unwrap();
+    assert!(s.find("\"What is seldom needed waits here.\"").is_ok());
+    assert_eq!(s.find("button \"More\"").unwrap().expanded, Some(true));
 }

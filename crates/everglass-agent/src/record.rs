@@ -14,6 +14,8 @@ pub struct Recorder {
     window: String,
     last: Option<Instant>,
     down: Option<(Point, NodeInfo, String)>,
+    /// What was held then.
+    mods: Mods,
     /// A step that may still grow: typing, or scrolling.
     open: Option<Step>,
 }
@@ -21,7 +23,7 @@ pub struct Recorder {
 impl Recorder {
     /// Goes on with a recording: the app is where the steps in it lead.
     pub fn new(out: impl Write + 'static) -> Self {
-        Self { out: Box::new(out), window: String::new(), last: None, down: None, open: None }
+        Self { out: Box::new(out), window: String::new(), last: None, down: None, mods: Mods::default(), open: None }
     }
 
     /// Sees an input before the app does.
@@ -39,7 +41,8 @@ impl Recorder {
         };
         let field = nodes.iter().find(|n| n.focused && n.takes_text);
         match input {
-            Input::Down { at, .. } => {
+            Input::Down { at, mods, .. } => {
+                self.mods = *mods;
                 self.down = user(app, *at).map(|n| {
                     let s = selector(&nodes, &n);
                     (*at, n, s)
@@ -64,7 +67,8 @@ impl Recorder {
                 if by.hypot() > 4.0 {
                     self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
                 } else if n.pressable || n.takes_text {
-                    self.write(Step::Click(s))?;
+                    let held = self.mods.shift || self.mods.primary();
+                    self.write(if held { Step::ClickWith(self.mods, s) } else { Step::Click(s) })?;
                 }
             }
             Input::Context(at) => {

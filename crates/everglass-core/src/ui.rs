@@ -15,10 +15,10 @@ use crate::motion::Spring;
 use crate::theme::{Theme, over};
 
 pub use crate::chart::{Plot, Series, chart, series_color, short_number};
-pub use crate::fields::{Date, DateField, DateMsg, DateWords, combo, number};
+pub use crate::fields::{Date, DateField, DateMsg, DateWords, color, combo, number, time};
 #[cfg(feature = "markdown")]
 pub use crate::markdown::markdown;
-pub use crate::table::{Column, Leaf, Table, tree};
+pub use crate::table::{Chosen, ChosenMsg, Column, Leaf, Table, tree};
 pub use crate::tabs::Tabs;
 
 /// How tall the menu bar is where the app draws it itself.
@@ -260,6 +260,25 @@ pub fn slider<M: 'static>(
             Some(key(snap(to)))
         })
         .child(track)
+}
+
+/// A part of a page under a title that opens and closes it. For an accordion, let the app keep which one is open.
+#[track_caller]
+pub fn section<M>(t: &Theme, title: impl Into<String>, open: bool, press: M, inside: El<M>) -> El<M> {
+    let head = row()
+        .key("title")
+        .min_h(36.0)
+        .target()
+        .px(8.0)
+        .gap(8.0)
+        .radius(8.0)
+        .hover_fill(quiet(t))
+        .expanded(open)
+        .on_press(press)
+        .child(icon(if open { Glyph::Down } else { Glyph::Next }.icon(), 16.0).color(t.muted))
+        .child(text(title).weight(600.0).grow());
+    let inside = open.then(|| col().key("inside").align(Align::Stretch).p(8.0).enter(Enter::fade()).child(inside));
+    col().align(Align::Stretch).child(head).maybe(inside)
 }
 
 /// How far something is, from 0 to 1.

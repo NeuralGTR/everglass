@@ -2,7 +2,7 @@
 
 use everglass::agent::{Recorder, Session};
 use everglass::prelude::*;
-use everglass::{Input, PaintMode, Point};
+use everglass::{Input, Mods, PaintMode, Point};
 
 /// Rows to put in another order, and a bin that takes only some.
 struct Rows {
@@ -103,7 +103,7 @@ fn it_is_shown_where_it_is_held_and_escape_puts_it_back() {
     let mut s = rows(4);
     let quiet = s.app().paint(PaintMode::Screen);
     let (from, to) = (s.find("#Row 1").unwrap().rect.center(), s.find("#bin").unwrap().rect.center());
-    s.app().handle(Input::Down { at: from, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at: from, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Move(from + everglass::Vec2::new(2.0, 1.0)));
     assert!(s.app().carrying().is_none(), "a hand is never quite still");
     s.app().handle(Input::Move(to));
@@ -145,7 +145,7 @@ fn the_keyboard_does_the_same() {
 fn a_long_list_scrolls_while_something_is_held_at_its_edge() {
     let mut s = rows(100);
     let (from, list) = (s.find("#Row 0").unwrap().rect.center(), s.find("#rows").unwrap().rect);
-    s.app().handle(Input::Down { at: from, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at: from, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Move(Point::new(from.x, list.y1 - 6.0)));
     s.wait(1.5);
     let scrolled = s.find("#rows").unwrap().scroll.unwrap().0;
@@ -196,7 +196,7 @@ fn a_secret_stays_covered_while_it_is_carried() {
     }
     let mut s = everglass::test(Card);
     let at = s.find("#card").unwrap().rect.center();
-    s.app().handle(Input::Down { at, clicks: 1, shift: false });
+    s.app().handle(Input::Down { at, clicks: 1, mods: Mods::default() });
     s.app().handle(Input::Move(at + everglass::Vec2::new(300.0, 300.0)));
     assert!(s.app().carrying().is_some());
     assert!(!s.look().contains("hunter2"), "{}", s.look());
@@ -215,7 +215,7 @@ fn carrying_in_a_window_is_written_down_as_one_step() {
         Point::new(r.x0 + 30.0, r.y0 + r.height() * y)
     };
     let (from, to) = (at(&mut s, "#Row 0", 0.5), at(&mut s, "#Row 2", 0.8));
-    for input in [Input::Down { at: from, clicks: 1, shift: false }, Input::Move(to), Input::Up(to)] {
+    for input in [Input::Down { at: from, clicks: 1, mods: Mods::default() }, Input::Move(to), Input::Up(to)] {
         r.saw(s.app(), &input).unwrap();
         s.app().handle(input);
     }

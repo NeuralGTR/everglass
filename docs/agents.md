@@ -26,6 +26,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `row #list 300` | scrolls a list until its row 300 can be seen; the first is 1 |
 | `wait 0.5` | lets the app's clock run |
 | `until "Ready"` | waits in real time until this can be seen, ten seconds at most: for what comes from work that goes on |
+| `shift-click #row`, `primary-click #row` | presses it while Shift, or Command or Control, is held |
 | `right-click #file` | opens its context menu |
 | `hover #save` | puts the pointer over it, as for a tooltip |
 | `drag #handle 40 0` | drags it so many pixels right and down |

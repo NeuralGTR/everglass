@@ -356,6 +356,8 @@ pub struct Runtime<A: App> {
     pub(crate) focus_shown: bool,
     pub(crate) hover: Option<u64>,
     pub(crate) pressed: Option<u64>,
+    /// What was held when the pointer went down.
+    down_mods: Mods,
     /// Where the pointer was when it last dragged.
     dragged: Option<Point>,
     pub(crate) carry: Option<Carry>,
@@ -448,6 +450,7 @@ impl<A: App> Runtime<A> {
             focus_shown: false,
             hover: None,
             pressed: None,
+            down_mods: Mods::default(),
             dragged: None,
             carry: None,
             pointer: None,
@@ -1544,6 +1547,10 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn press(&mut self, i: usize) {
+        self.press_with(i, Mods::default());
+    }
+
+    fn press_with(&mut self, i: usize, mods: Mods) {
         if self.nodes[i].disabled {
             return;
         }
@@ -1558,7 +1565,8 @@ impl<A: App> Runtime<A> {
         if self.nodes[i].el.popup.as_ref().is_some_and(|p| !p.context) {
             self.toggle_popup(id, None);
         }
-        if let Some(m) = self.nodes[i].el.press.clone() {
+        let el = &self.nodes[i].el;
+        if let Some(m) = el.press.clone().or_else(|| Some(el.press_with.as_ref()?(mods))) {
             self.emit(i, m);
         }
     }
@@ -1796,7 +1804,7 @@ impl<A: App> Runtime<A> {
                 return self.pick_up_by_key(on.unwrap_or_default());
             }
             Key::Enter | Key::Char(' ') if on.is_some_and(|i| self.field().is_none() && pressable(&self.nodes[i])) => {
-                return self.press(on.unwrap_or_default());
+                return self.press_with(on.unwrap_or_default(), mods);
             }
             Key::Enter if self.focused.is_some_and(|id| self.link(id).is_some()) => {
                 return self.follow_link(self.focused.unwrap_or_default());
@@ -2262,7 +2270,7 @@ impl<M> Node<M> {
 
 /// A press on it does something.
 pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
-    n.el.press.is_some() || n.el.act.is_some() || n.el.popup.as_ref().is_some_and(|p| !p.context)
+    n.el.press.is_some() || n.el.press_with.is_some() || n.el.act.is_some() || n.el.popup.as_ref().is_some_and(|p| !p.context)
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
@@ -2357,9 +2365,10 @@ impl<A: App> Drive for Runtime<A> {
                 self.retarget();
                 self.hover_changed();
             }
-            Input::Down { at, clicks, shift } => {
+            Input::Down { at, clicks, mods } => {
                 self.pointer = Some(at);
-                self.down(at, clicks, shift);
+                self.down_mods = mods;
+                self.down(at, clicks, mods.shift);
                 self.refresh();
                 self.retarget();
             }
@@ -2381,7 +2390,7 @@ impl<A: App> Drive for Runtime<A> {
                 self.hover = self.hit(at).map(|i| self.nodes[i].id);
                 self.redraw = true;
                 if let Some(i) = pressed.filter(|id| self.hover_within(*id)).and_then(|id| self.index(id)) {
-                    self.press(i);
+                    self.press_with(i, self.down_mods);
                 }
                 self.refresh();
                 self.retarget();

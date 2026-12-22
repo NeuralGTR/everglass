@@ -1,15 +1,16 @@
 //! Folders beside a table of a hundred thousand files.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use everglass::prelude::*;
-use everglass::ui::{Column, Leaf, Table, tree};
+use everglass::ui::{Chosen, ChosenMsg, Column, Leaf, Table, tree};
 
 pub const COUNT: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    Choose(usize),
+    Choose(ChosenMsg),
     Open(usize),
     Sort(usize),
     Width(usize, f32),
@@ -22,7 +23,7 @@ pub struct Files {
     order: Rc<[u32]>,
     sorted: Option<(usize, bool)>,
     widths: [f32; 3],
-    chosen: Option<usize>,
+    chosen: Chosen,
     folder: String,
     open: Vec<String>,
     pub opened: Option<String>,
@@ -34,7 +35,7 @@ impl Default for Files {
             order: (0..COUNT as u32).collect(),
             sorted: Some((0, true)),
             widths: [200.0, 110.0, 110.0],
-            chosen: None,
+            chosen: Chosen::default(),
             folder: "Pictures".into(),
             open: vec!["Home".into()],
             opened: None,
@@ -65,7 +66,7 @@ const FOLDERS: [(&str, &str, bool); 7] = [
 impl Files {
     pub fn update(&mut self, m: Msg) {
         match m {
-            Msg::Choose(row) => self.chosen = Some(row),
+            Msg::Choose(m) => self.chosen.update(m),
             Msg::Open(row) => self.opened = self.order.get(row).map(|f| name(*f)),
             Msg::Width(column, width) => self.widths[column] = width,
             Msg::Folder(id) => self.folder = id,
@@ -78,7 +79,7 @@ impl Files {
             }
             Msg::Sort(column) => {
                 let up = self.sorted != Some((column, true));
-                let file = self.chosen.and_then(|r| self.order.get(r).copied());
+                let files: HashSet<u32> = self.chosen.rows().map(|r| self.order[r]).collect();
                 let mut order: Vec<u32> = (0..COUNT as u32).collect();
                 match column {
                     0 => {}
@@ -87,8 +88,8 @@ impl Files {
                 if !up {
                     order.reverse();
                 }
-                // The same file stays chosen.
-                self.chosen = file.and_then(|f| order.iter().position(|o| *o == f));
+                // The same files stay chosen.
+                self.chosen = Chosen::these((0..COUNT).filter(|r| files.contains(&order[*r])));
                 (self.order, self.sorted) = (order.into(), Some((column, up)));
             }
         }
@@ -123,7 +124,7 @@ impl Files {
             text(words).truncate()
         };
         let table = Table::new(env, "Files", columns, COUNT, cell)
-            .choose(self.chosen, Msg::Choose)
+            .choose_many(&self.chosen, Msg::Choose)
             .open(Msg::Open)
             .sort(self.sorted, Msg::Sort)
             .resize(Msg::Width)

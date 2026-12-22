@@ -1,3 +1,5 @@
+use everglass_core::Mods;
+
 /// Where something is let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -32,6 +34,8 @@ pub enum Step {
     Until(String),
     /// Changes the situation: `set size 375x812, dark`.
     Set(String),
+    /// Presses an element while keys are held: `shift-click #row`, `primary-click #row`.
+    ClickWith(Mods, String),
     /// Opens the context menu of an element.
     RightClick(String),
     /// Puts the pointer over an element.
@@ -73,12 +77,18 @@ fn carry(s: &str) -> Option<Step> {
     Some(Step::Carry(s[..at].trim().into(), place, s[at + word.len()..].trim().into()))
 }
 
+/// The key that shortcuts are pressed with on this system.
+fn primary() -> Mods {
+    let apple = cfg!(any(target_os = "macos", target_os = "ios"));
+    Mods { meta: apple, ctrl: !apple, ..Mods::default() }
+}
+
 fn paths(s: &str) -> Vec<String> {
     s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(Into::into).collect()
 }
 
 impl Step {
-    /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
+    /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
     /// `choose File > Save`, `window settings` or `close`.
@@ -99,6 +109,8 @@ impl Step {
         }
         Ok(match verb {
             "click" => Step::Click(rest.into()),
+            "shift-click" => Step::ClickWith(Mods { shift: true, ..Mods::default() }, rest.into()),
+            "primary-click" => Step::ClickWith(primary(), rest.into()),
             "fill" => match rest.split_once('=') {
                 Some((s, t)) => Step::Fill(s.trim().into(), t.trim().replace("\\n", "\n")),
                 None => return bad("write fill #field = text"),
@@ -152,7 +164,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, global, open, window, close, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, global, open, window, close, wait, until and set",
                 );
             }
         })
@@ -185,6 +197,7 @@ impl std::fmt::Display for Step {
             Step::Zoom(s, by) => write!(f, "zoom {s} {by}"),
             Step::Until(s) => write!(f, "until {s}"),
             Step::Set(w) => write!(f, "set {w}"),
+            Step::ClickWith(m, s) => write!(f, "{}-click {s}", if m.shift { "shift" } else { "primary" }),
             Step::RightClick(s) => write!(f, "right-click {s}"),
             Step::Hover(s) => write!(f, "hover {s}"),
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),

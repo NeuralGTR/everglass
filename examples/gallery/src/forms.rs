@@ -11,6 +11,9 @@ pub enum Msg {
     City(String),
     Found(usize),
     Day(DateMsg),
+    Time(u16),
+    Paint(Color),
+    More(bool),
     Second,
     Clock(bool),
     Answer(bool),
@@ -24,6 +27,9 @@ pub struct Forms {
     pub weight: f64,
     pub city: String,
     pub day: DateField,
+    pub time: u16,
+    pub paint: Color,
+    more: bool,
     pub seconds: u32,
     clock: bool,
     pub answer: String,
@@ -40,6 +46,9 @@ impl Default for Forms {
             weight: 1.5,
             city: String::new(),
             day: DateField::new(Date::new(2026, 12, 22).expect("a day")),
+            time: 9 * 60 + 30,
+            paint: Color::from_rgb8(37, 99, 235),
+            more: false,
             seconds: 0,
             clock: false,
             answer: String::new(),
@@ -105,6 +114,9 @@ impl Forms {
             Msg::City(s) => self.city = s,
             Msg::Found(i) => self.city = found(&self.city)[i].into(),
             Msg::Day(m) => self.day.update(m),
+            Msg::Time(m) => self.time = m,
+            Msg::Paint(c) => self.paint = c,
+            Msg::More(open) => self.more = open,
             Msg::Second => self.seconds += 1,
             Msg::Clock(on) => {
                 self.clock = on;
@@ -144,6 +156,9 @@ impl Forms {
                 combo(env, "City", self.city.clone(), cities, Msg::City, Msg::Found).placeholder("Type a few letters").key("city"),
             ),
             line("Day", self.day.view(env, "Day", Msg::Day)),
+            line("Time", ui::time(env, "Time", self.time, Msg::Time)),
+            line("Color", ui::color(env, "Color", self.paint, Msg::Paint)),
+            ui::section(t, "More", self.more, Msg::More(!self.more), text("What is seldom needed waits here.")).fixed(),
         ];
         let say = self.words.of(env);
         let at = self.words.languages().iter().position(|l| env.language.starts_with(l.as_str())).unwrap_or_default();

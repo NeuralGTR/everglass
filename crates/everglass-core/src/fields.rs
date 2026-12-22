@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use accesskit::Role;
+use peniko::Color;
 
 use crate::app::Env;
 use crate::el::{Align, El, Side, col, icon, input, row, text};
 use crate::input::Key;
-use crate::ui::{Glyph, icon_button, menu, quiet};
+use crate::ui::{Glyph, icon_button, menu, quiet, slider};
 
 fn boxed<M>(env: &Env, el: El<M>) -> El<M> {
     let t = &env.theme;
@@ -76,6 +77,111 @@ pub fn number<M: Clone + 'static>(
             .child(icon(glyph.icon(), 16.0).color(env.theme.muted))
     };
     boxed(env, row()).pe(2.0).child(field).child(turn(Glyph::Minus, -step)).child(turn(Glyph::Plus, step))
+}
+
+/// A time of day as minutes after midnight, typed as `14:30`, `1430` or `2:30 pm`. Up and Down change it by a minute,
+/// Page Up and Page Down by an hour. What is typed counts when Enter is pressed or the field is left; what is no time
+/// changes nothing.
+#[track_caller]
+pub fn time<M: Clone + 'static>(env: &Env, label: impl Into<String>, minutes: u16, set: impl Fn(u16) -> M + Clone + 'static) -> El<M> {
+    let (typed, keys) = (set.clone(), set);
+    let field = input(format!("{:02}:{:02}", minutes / 60, minutes % 60))
+        .label(label)
+        .on_commit(move |s| typed(read_time(&s).unwrap_or(minutes)))
+        .on_key(move |k, mods| {
+            let by = match k {
+                Key::Up => 1,
+                Key::Down => -1,
+                Key::PageUp => 60,
+                Key::PageDown => -60,
+                _ => return None,
+            };
+            (mods == Default::default()).then(|| keys((i32::from(minutes) + by).rem_euclid(24 * 60) as u16))
+        })
+        .target()
+        .px(12.0)
+        .py(7.0)
+        .grow()
+        .min_w(60.0);
+    boxed(env, row()).child(field)
+}
+
+fn read_time(s: &str) -> Option<u16> {
+    let s = s.trim().to_lowercase().replace('.', "");
+    let half = ["am", "pm"].iter().position(|h| s.ends_with(h));
+    let s = if half.is_some() { s[..s.len() - 2].trim_end() } else { &s };
+    let (h, m) = match s.split_once(':') {
+        Some(parts) => parts,
+        None if s.len() > 2 && s.is_ascii() => s.split_at(s.len() - 2),
+        None => (s, "0"),
+    };
+    let digits = |s: &str| s.parse::<u16>().ok().filter(|_| s.bytes().all(|b| b.is_ascii_digit()));
+    let (h, m) = (digits(h)?, digits(m)?);
+    let h = match half {
+        Some(half) if (1..=12).contains(&h) => h % 12 + 12 * half as u16,
+        None if h < 24 => h,
+        _ => return None,
+    };
+    (m < 60).then_some(h * 60 + m)
+}
+
+/// A colour, typed as `#2563eb` or chosen with sliders for red, green and blue that open below it.
+#[track_caller]
+pub fn color<M: Clone + 'static>(env: &Env, label: impl Into<String>, value: Color, set: impl Fn(Color) -> M + Clone + 'static) -> El<M> {
+    let label = label.into();
+    let rgba = value.to_rgba8();
+    let hex = format!("#{:02x}{:02x}{:02x}", rgba.r, rgba.g, rgba.b);
+    let typed = set.clone();
+    let field = input(hex.clone())
+        .label(label.clone())
+        .on_commit(move |s| typed(read_color(&s).unwrap_or(value)))
+        .target()
+        .px(12.0)
+        .py(7.0)
+        .grow()
+        .min_w(80.0);
+    let inner = env.clone();
+    let open = row()
+        .key("swatch")
+        .fixed()
+        .center()
+        .size(32.0, 32.0)
+        .target()
+        .radius(8.0)
+        .hover_fill(quiet(&env.theme))
+        .label(format!("{label}, {hex}"))
+        .child(row().fixed().size(20.0, 20.0).radius(6.0).fill(value.with_alpha(1.0)).border(1.0, env.theme.border))
+        .popup(Side::Below, move || {
+            let t = &inner.theme;
+            let parts = [("Red", rgba.r), ("Green", rgba.g), ("Blue", rgba.b)];
+            let lines = parts.into_iter().enumerate().map(|(i, (name, now))| {
+                let set = set.clone();
+                let to = move |v: f64| {
+                    let mut c = [rgba.r, rgba.g, rgba.b];
+                    c[i] = v as u8;
+                    set(Color::from_rgb8(c[0], c[1], c[2]))
+                };
+                row()
+                    .gap(10.0)
+                    .child(text(name).fixed().min_w(48.0))
+                    .child(slider(t, name, f64::from(now), (0.0, 255.0), 1.0, to).grow().min_h(32.0))
+                    .child(text(now.to_string()).fixed().min_w(30.0))
+            });
+            menu(t).role(Role::Dialog).label(label.clone()).stays_open().w(280.0).p(12.0).gap(4.0).align(Align::Stretch).children(lines)
+        });
+    boxed(env, row()).pe(2.0).child(field).child(open)
+}
+
+fn read_color(s: &str) -> Option<Color> {
+    let s = s.trim().trim_start_matches('#');
+    let full = match s.len() {
+        _ if !s.bytes().all(|b| b.is_ascii_hexdigit()) => return None,
+        3 => s.chars().flat_map(|c| [c, c]).collect(),
+        6 => s.to_owned(),
+        _ => return None,
+    };
+    let n = u32::from_str_radix(&full, 16).ok()?;
+    Some(Color::from_rgb8((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
 /// One of many, found by typing. The app keeps what is `typed`, and gives the `choices` that fit it. They are shown below
@@ -384,6 +490,19 @@ impl DateField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_and_colours_are_read_as_people_type_them() {
+        for (s, minutes) in [("14:30", 870), ("1430", 870), ("2:30 pm", 870), ("12 a.m.", 0), ("12pm", 720), ("7", 420), ("930", 570)] {
+            assert_eq!(read_time(s), Some(minutes), "{s}");
+        }
+        for s in ["", "24:00", "12:60", "13 pm", "0 am", "+1:20", "noon", "é1"] {
+            assert_eq!(read_time(s), None, "{s}");
+        }
+        assert_eq!(read_color("#2563eb"), Some(Color::from_rgb8(0x25, 0x63, 0xeb)));
+        assert_eq!(read_color("fa0"), Some(Color::from_rgb8(0xff, 0xaa, 0)));
+        assert!(["", "#12", "zzz", "#1234567", "é1"].iter().all(|s| read_color(s).is_none()));
+    }
 
     #[test]
     fn days_are_counted_as_calendars_do() {

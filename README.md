@@ -99,6 +99,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
 | One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. A link that macOS opens doesn't reach the app yet |
+| Fields for a time and for a color; parts of a page that open and close | tested without a window; not yet tried by hand |
 | Keys that work while another app is in front | the system on macOS takes them, not yet pressed by hand; on Linux they need X11 |
 | Tabs that scroll, close and are carried, edges of panels that are dragged, buttons seen when the pointer is near | tested without a window; not yet tried by hand |
 | Boxes behind words in a text or a field, and lines cut at their start or in the middle | tested without a window |
@@ -113,7 +114,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Drawing of an app's own, and charts: lines, areas and bars over one scale, each point named for screen readers and agents | tested without a window. No pies, no zooming |
 | Work on other threads that sends many messages and can be stopped, and messages that come every so often | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
-| Lists that go to a row and tell which ones are seen; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row is chosen at a time |
+| Lists that go to a row and tell which ones are seen; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row or several can be chosen |
 | What a terminal needs: lines of letters in columns, wide ones and other fonts too, any number of them, selected and copied; taking what is typed and pasted; knowing how many letters fit | tested without a window; not yet tried by hand |
 | Files and pictures pasted; files dropped, and shown where they would go while held | tested without a window; not yet tried by hand. No dropped files on Wayland |
 | Things carried from place to place in a window, with the pointer, the arrow keys, a screen reader or by an agent | tested without a window; not yet tried by hand, or with a finger. Nothing is dragged out to other apps |

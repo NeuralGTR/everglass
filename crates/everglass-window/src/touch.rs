@@ -1,4 +1,4 @@
-use everglass_core::{Drive, Input, Point, Vec2, WheelUnit};
+use everglass_core::{Drive, Input, Mods, Point, Vec2, WheelUnit};
 use winit::event::TouchPhase;
 
 /// Turns one finger into presses and scrolling. A finger that moves scrolls, and what it threw keeps going.
@@ -43,7 +43,7 @@ impl Touches {
                 self.thrown = None;
                 let drags = app.drags(p);
                 if drags {
-                    app.handle(Input::Down { at: p, clicks: 1, shift: false });
+                    app.handle(Input::Down { at: p, clicks: 1, mods: Mods::default() });
                 }
                 self.finger =
                     Some(Finger { id, from: p, last: p, at: now, speed: Vec2::ZERO, scrolling: false, drags, selects: false, since: now });
@@ -80,13 +80,13 @@ impl Touches {
             // One that rested on something that can be carried picks it up.
             (TouchPhase::Moved, Some(f)) if f.id == id && !f.scrolling && now - f.since > HOLD && app.carries(f.from) => {
                 f.drags = true;
-                app.handle(Input::Down { at: f.from, clicks: 1, shift: false });
+                app.handle(Input::Down { at: f.from, clicks: 1, mods: Mods::default() });
                 app.handle(Input::Move(p));
             }
             // One that rested on a text selects it word by word.
             (TouchPhase::Moved, Some(f)) if f.id == id && !f.scrolling && now - f.since > HOLD && app.selects(f.from) => {
                 (f.drags, f.selects) = (true, true);
-                app.handle(Input::Down { at: f.from, clicks: 2, shift: false });
+                app.handle(Input::Down { at: f.from, clicks: 2, mods: Mods::default() });
                 app.handle(Input::Move(p));
             }
             (TouchPhase::Moved, Some(f)) if f.id == id => {
@@ -103,7 +103,7 @@ impl Touches {
                 if !f.scrolling && now - f.since > HOLD {
                     app.handle(Input::Context(p));
                 } else if !f.scrolling {
-                    app.handle(Input::Down { at: p, clicks: 1, shift: false });
+                    app.handle(Input::Down { at: p, clicks: 1, mods: Mods::default() });
                     app.handle(Input::Up(p));
                     app.handle(Input::Leave);
                 } else if f.speed.hypot() > 60.0 && now - f.at < 0.1 {

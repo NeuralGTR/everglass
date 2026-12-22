@@ -246,7 +246,7 @@ impl Session {
 
     fn press_at(&mut self, at: Point, clicks: u8) {
         self.app().handle(Input::Move(at));
-        self.app().handle(Input::Down { at, clicks, shift: false });
+        self.app().handle(Input::Down { at, clicks, mods: Mods::default() });
         self.app().handle(Input::Up(at));
         self.settle();
     }
@@ -305,6 +305,15 @@ impl Session {
                 }
                 self.press_at(at, 1);
             }
+            Step::ClickWith(mods, s) => {
+                let (n, at) = self.reach(s)?;
+                if n.disabled {
+                    return Err(format!("{n} is disabled."));
+                }
+                self.app().handle(Input::Move(at));
+                self.app().handle(Input::Down { at, clicks: 1, mods: *mods });
+                self.app().handle(Input::Up(at));
+            }
             Step::RightClick(s) => {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));
@@ -317,7 +326,7 @@ impl Session {
             Step::Drag(s, x, y) => {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));
-                self.app().handle(Input::Down { at, clicks: 1, shift: false });
+                self.app().handle(Input::Down { at, clicks: 1, mods: Mods::default() });
                 for k in 1..=10 {
                     let to = at + Vec2::new(*x, *y) * (f64::from(k) / 10.0);
                     self.app().handle(Input::Move(to));
@@ -460,7 +469,7 @@ impl Session {
         let target = self.find(to)?;
         let (n, at) = self.reach(what)?;
         self.app().handle(Input::Move(at));
-        self.app().handle(Input::Down { at, clicks: 1, shift: false });
+        self.app().handle(Input::Down { at, clicks: 1, mods: Mods::default() });
         self.app().handle(Input::Move(at + Vec2::new(4.0, 4.0)));
         if self.app().carrying().is_none_or(|c| c.0 != n.id) {
             self.app().handle(Input::Up(at));

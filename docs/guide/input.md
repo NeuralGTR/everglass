@@ -54,7 +54,7 @@ s.key("enter").unwrap();
 assert!(s.find("label \"Welcome\"").is_ok());
 ```
 
-`secret` hides what is typed from the screen, and leaves it out of pictures, recordings and every text an agent gets. `multiline` makes a field with several lines. `ui::number`, `ui::combo` and `everglass::DateField` are fields for numbers, choices and dates.
+`secret` hides what is typed from the screen, and leaves it out of pictures, recordings and every text an agent gets. `multiline` makes a field with several lines. `ui::number`, `ui::combo`, `ui::DateField`, `ui::time` and `ui::color` are fields for numbers, choices, dates, times and colors.
 
 ## Keys
 
@@ -112,3 +112,5 @@ assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok())
 | pasting files or pictures | `on_paste` |
 | two fingers or the wheel to zoom | `on_zoom` |
 | a menu for the right mouse button or a long press | `context_menu` |
+
+`on_press_with` is `on_press` for what depends on the keys that are held. `ui::Table` uses it to choose several rows, which the app keeps in a `ui::Chosen`.

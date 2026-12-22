@@ -1,11 +1,12 @@
 //! Tables and trees: many rows, of which only those in sight are made, used with the arrow keys as one element.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use accesskit::Role;
 
 use crate::app::Env;
-use crate::el::{Align, El, Justify, Pointer, col, icon, list, row, text};
+use crate::el::{Align, El, Justify, Pointer, Side, col, icon, list, row, text};
 use crate::input::Key;
 use crate::theme::over;
 use crate::ui::{Glyph, divider, quiet};
@@ -43,8 +44,74 @@ impl Column {
     }
 }
 
+/// Which rows of a [`Table`] are chosen, when it can be several. The app keeps this and hands it what it is told.
+///
+/// A press chooses one row, with Command or Control one more or one less, and with Shift all up to it. On a touch screen
+/// each press is one more or one less. On the keyboard Shift goes with the keys that go to a row, Space chooses or leaves
+/// the row that is gone to, and Command or Control with A chooses all.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chosen {
+    rows: Rc<BTreeSet<usize>>,
+    at: Option<usize>,
+    from: Option<usize>,
+}
+
+/// What happened to the rows that are [`Chosen`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChosenMsg {
+    /// This row and no other.
+    Only(usize),
+    /// This row too, or no longer.
+    Turn(usize),
+    /// All between the one that was chosen first and this one.
+    UpTo(usize),
+    /// All of so many rows.
+    All(usize),
+}
+
+impl Chosen {
+    /// These rows, the keyboard being on the first of them. For when the rows change their order.
+    pub fn these(rows: impl IntoIterator<Item = usize>) -> Self {
+        let rows: BTreeSet<usize> = rows.into_iter().collect();
+        let at = rows.first().copied();
+        Self { rows: rows.into(), at, from: at }
+    }
+    /// The rows, from the top.
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.rows.iter().copied()
+    }
+    /// Whether this row is one of them.
+    pub fn has(&self, row: usize) -> bool {
+        self.rows.contains(&row)
+    }
+    /// The row the keyboard is on.
+    pub fn at(&self) -> Option<usize> {
+        self.at
+    }
+    /// Takes what happened.
+    pub fn update(&mut self, m: ChosenMsg) {
+        match m {
+            ChosenMsg::Only(r) => *self = Self::these([r]),
+            ChosenMsg::Turn(r) => {
+                let rows = Rc::make_mut(&mut self.rows);
+                if !rows.remove(&r) {
+                    rows.insert(r);
+                }
+                (self.at, self.from) = (Some(r), Some(r));
+            }
+            ChosenMsg::UpTo(r) => {
+                let from = self.from.unwrap_or(r);
+                self.rows = Rc::new((from.min(r)..=from.max(r)).collect());
+                (self.at, self.from) = (Some(r), Some(from));
+            }
+            ChosenMsg::All(count) => self.rows = Rc::new((0..count).collect()),
+        }
+    }
+}
+
 type Cell<M> = Rc<dyn Fn(usize, usize) -> El<M>>;
 type Pick<M> = Rc<dyn Fn(usize) -> M>;
+type Turn<M> = Rc<dyn Fn(ChosenMsg) -> M>;
 type Size<M> = Rc<dyn Fn(usize, f32) -> M>;
 
 /// A table of any number of rows, with a head that stays. The app keeps the rows, their order, the widths and which one is
@@ -62,6 +129,7 @@ pub struct Table<M> {
     sort: Option<Pick<M>>,
     chosen: Option<usize>,
     choose: Option<Pick<M>>,
+    many: Option<(Chosen, Turn<M>)>,
     open: Option<Pick<M>>,
     size: Option<Size<M>>,
 }
@@ -85,6 +153,7 @@ impl<M: Clone + 'static> Table<M> {
             sort: None,
             chosen: None,
             choose: None,
+            many: None,
             open: None,
             size: None,
         }
@@ -99,6 +168,12 @@ impl<M: Clone + 'static> Table<M> {
     pub fn choose(mut self, row: Option<usize>, press: impl Fn(usize) -> M + 'static) -> Self {
         self.chosen = row;
         self.choose = Some(Rc::new(press));
+        self
+    }
+    /// The rows that are chosen, when it can be several.
+    pub fn choose_many(mut self, chosen: &Chosen, map: impl Fn(ChosenMsg) -> M + 'static) -> Self {
+        self.chosen = chosen.at;
+        self.many = Some((chosen.clone(), Rc::new(map)));
         self
     }
     /// What Enter does with the chosen row.
@@ -121,25 +196,51 @@ impl<M: Clone + 'static> Table<M> {
         let head = self.columns.iter().enumerate().map(|(i, c)| self.head(i, c));
         let head = row().role(Role::Row).fixed().h(tall).fill(over(t.text.with_alpha(0.04), t.raised)).children(head);
         let (columns, cell, choose, chosen) = (self.columns.clone(), self.cell.clone(), self.choose.clone(), self.chosen);
+        let (many, touch) = (self.many.clone(), self.env.touch);
         let rows = list(self.rows, tall, move |r| {
-            let on = chosen == Some(r);
+            let on = many.as_ref().map_or(chosen == Some(r), |(c, _)| c.has(r));
             let cells = columns.iter().enumerate().map(|(i, c)| place(c).role(Role::Cell).px(10.0).child(cell(r, i)));
             let line = row().role(Role::Row).focusable(false).children(cells).when(on, |l| l.fill(t.selection));
+            if let Some((_, f)) = &many {
+                let f = f.clone();
+                let line = line.checked(on).when(!on, |l| l.hover_fill(quiet(&t)));
+                // The keyboard can be on a row that isn't chosen.
+                return line.when(!on && chosen == Some(r), |l| l.edge(Side::Before, 3.0, t.accent)).on_press_with(move |mods| {
+                    f(match () {
+                        () if mods.shift => ChosenMsg::UpTo(r),
+                        () if mods.primary() || touch => ChosenMsg::Turn(r),
+                        () => ChosenMsg::Only(r),
+                    })
+                });
+            }
             match &choose {
                 Some(f) => line.checked(on).when(!on, |l| l.hover_fill(quiet(&t))).on_press(f(r)),
                 None => line,
             }
         });
         let (choose, open, last) = (self.choose.clone(), self.open.clone(), self.rows.saturating_sub(1));
+        let (many, count) = (self.many.clone(), self.rows);
         let rows = rows
+            .when(many.is_some(), El::many)
             .key("rows")
             .label(self.label.clone())
             .role(Role::Grid)
             .grow()
             .align(Align::Stretch)
             .follow_row(chosen)
-            .focusable(choose.is_some())
+            .focusable(choose.is_some() || many.is_some())
             .on_key(move |k, mods| {
+                if let Some((_, f)) = &many {
+                    let to = match k {
+                        Key::Char('a') if mods.primary() && count > 0 => Some(ChosenMsg::All(count)),
+                        _ if mods.alt || mods.primary() => None,
+                        Key::Char(' ') => chosen.map(ChosenMsg::Turn),
+                        _ => step(k, chosen, last).map(if mods.shift { ChosenMsg::UpTo } else { ChosenMsg::Only }),
+                    };
+                    if let Some(m) = to {
+                        return Some(f(m));
+                    }
+                }
                 if mods.alt || mods.primary() {
                     return None;
                 }
