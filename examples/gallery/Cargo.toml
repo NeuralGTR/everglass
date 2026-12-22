@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 everglass = { workspace = true, features = ["languages"] }
 
+[dev-dependencies]
+png.workspace = true
+
 [lints]
 workspace = true
 

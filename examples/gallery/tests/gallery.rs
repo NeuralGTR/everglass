@@ -1107,3 +1107,38 @@ fn what_changed_in_the_program_is_shown() {
     s.click("switch \"Changes\"").unwrap();
     assert!(s.find("#code").is_ok());
 }
+
+#[test]
+fn a_clip_shows_what_the_steps_did() {
+    let clip = || {
+        let mut s = app();
+        s.film();
+        s.click("switch \"Keep in step\"").unwrap();
+        s.click("tab \"Fields\"").unwrap();
+        let last = s.picture();
+        (s.clip().unwrap(), last, s.clip())
+    };
+    let (bytes, last, after) = clip();
+    assert_eq!(bytes, clip().0, "the same steps give the same clip");
+    assert!(after.is_none(), "it ended");
+    // Put together again, its pictures lead to the last screen.
+    let mut r = png::Decoder::new(std::io::Cursor::new(&bytes)).read_info().unwrap();
+    let count = r.info().animation_control.unwrap().num_frames;
+    assert!(count > 5, "the switch slides: {count}");
+    let (w, mut seconds) = (usize::from(last.width) * 4, 0.0);
+    let mut screen = vec![0; w * usize::from(last.height)];
+    for _ in 0..count {
+        let mut part = vec![0; screen.len()];
+        r.next_frame(&mut part).unwrap();
+        let f = *r.info().frame_control.as_ref().unwrap();
+        seconds += f64::from(f.delay_num) / f64::from(f.delay_den);
+        let wide = f.width as usize * 4;
+        for (y, row) in part.chunks_exact(wide).take(f.height as usize).enumerate() {
+            let at = (y + f.y_offset as usize) * w + f.x_offset as usize * 4;
+            screen[at..at + wide].copy_from_slice(row);
+        }
+    }
+    assert!((2.0..6.0).contains(&seconds), "{seconds}");
+    let unlike = screen.as_chunks::<4>().0.iter().zip(last.rgba.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+    assert!((50..600).contains(&unlike), "only the ring of the pointer is more: {unlike}");
+}

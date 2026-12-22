@@ -5,7 +5,7 @@ What each project says about itself on its own pages, read on 2026-12-22, and wh
 | | What it says it is | Has, and Everglass doesn't | License |
 | --- | --- | --- | --- |
 | [GPUI](https://github.com/zed-industries/gpui) | Zed's framework: macOS, Windows, Linux, FreeBSD and the web; iOS experimental | proven in large apps, the web, custom shaders | Apache-2.0 |
-| [Rune](https://github.com/anomalyco/rune) | GPU-drawn, for macOS, Windows, Linux, iOS, Android and the web | the web, phones that run, changing code while the app runs, video and sound, clips of an app, packages for every system, spell checking, more services of the system such as stored passwords, diagrams, and [many more controls](https://github.com/anomalyco/rune/blob/dev/crates/rune-kit/README.md) | MIT |
+| [Rune](https://github.com/anomalyco/rune) | GPU-drawn, for macOS, Windows, Linux, iOS, Android and the web | the web, phones that run, changing code while the app runs, video and sound, packages for every system, spell checking, more services of the system such as stored passwords, diagrams, and [many more controls](https://github.com/anomalyco/rune/blob/dev/crates/rune-kit/README.md) | MIT |
 | [Slint](https://github.com/slint-ui/slint) | its own design language with Rust, C++, JavaScript and Python; desktop, phones, web, embedded | other languages, embedded devices, the web, a live viewer | GPL-3.0, royalty-free or paid |
 | [egui](https://github.com/emilk/egui) | immediate mode, simple and portable, in apps and game engines | the web, game engines, a large ecosystem | MIT or Apache-2.0 |
 | [Iced](https://github.com/iced-rs/iced) | simple and type-safe, in the style of Elm; Windows, macOS, Linux, web | the web, years of use | MIT |

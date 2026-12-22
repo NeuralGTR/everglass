@@ -220,6 +220,8 @@ pub trait Drive {
     fn tick(&mut self, now: f64);
     /// The app's clock, in seconds.
     fn now(&self) -> f64;
+    /// Where the pointer is, when it is in the window.
+    fn pointer_at(&self) -> Option<Point>;
     /// Takes messages from other threads. True when there were any.
     fn poll(&mut self) -> bool;
     /// Work started with [`Cx::spawn`] that isn't back yet.
@@ -2830,6 +2832,10 @@ impl<A: App> Drive for Runtime<A> {
         if let Some((m, true, _)) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item) {
             self.send(m);
         }
+    }
+
+    fn pointer_at(&self) -> Option<Point> {
+        self.pointer
     }
 
     fn global_keys(&self) -> Vec<String> {

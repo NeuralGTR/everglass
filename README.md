@@ -55,6 +55,7 @@ To use it in a project you already have, run `cargo add everglass`. While the AP
 - **An agent can't press what a person couldn't.** Steps go through the same hit test as a mouse, so a covered button is reported as covered, and by what.
 - **What was tried becomes a test.** The steps an agent took can be written out as a Rust test. `--record` writes down what a person does in the real window, and `--replay` does it again without one.
 - **From a pixel to the code.** Every element knows the file and line that made it. In a debug build, Command+Shift+I (Control+Shift+I) shows it for what is under the pointer.
+- **A clip of any change.** `--clip` saves what the steps do as a moving picture, without a window. It is the same each time.
 - **Secrets stay secret.** A field marked `.secret()` is left out of the text, the recordings and the pictures an agent gets.
 - **The same everywhere.** Without a window an app has its own clock and built-in fonts, so the same steps make the same picture each time.
 - **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate. What leaves can animate too.

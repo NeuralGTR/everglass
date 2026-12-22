@@ -5,6 +5,7 @@
 //! Context Protocol.
 #![warn(missing_docs)]
 
+mod clip;
 mod mcp;
 mod record;
 mod step;
@@ -32,6 +33,7 @@ pub struct Session {
     copied: String,
     picture_copied: Option<Image>,
     opened: Vec<String>,
+    clip: Option<clip::Clip>,
 }
 
 /// One problem, and every situation it shows up in.
@@ -57,6 +59,7 @@ impl Session {
             copied: String::new(),
             picture_copied: None,
             opened: Vec::new(),
+            clip: None,
         };
         s.settle();
         s.seen = s.app().nodes();
@@ -151,6 +154,7 @@ impl Session {
             if self.app().animating() && self.app().now() < until {
                 let next = self.app().now() + FRAME;
                 self.app().tick(next);
+                self.shoot(false);
             } else if self.app().tasks() > 0 && start.elapsed() < Duration::from_secs(10) {
                 std::thread::sleep(Duration::from_millis(1));
             } else if !news {
@@ -167,7 +171,33 @@ impl Session {
             self.app().tick(next);
             self.app().poll();
             self.effects();
+            self.shoot(false);
         }
+    }
+
+    /// Begins a moving picture of everything that is done from now on. Secrets are covered, and a ring shows the pointer.
+    pub fn film(&mut self) {
+        self.clip = Some(clip::Clip::default());
+        self.shoot(true);
+    }
+
+    /// Ends the moving picture that [`film`](Self::film) began: the bytes of a PNG that moves, which browsers show.
+    pub fn clip(&mut self) -> Option<Vec<u8>> {
+        self.shoot(true);
+        self.clip.take().map(|c| c.bytes())
+    }
+
+    fn shoot(&mut self, now: bool) {
+        let Some(mut c) = self.clip.take() else { return };
+        let (at, scale) = (self.app().now(), self.app().env().scale);
+        if now || c.due(at) {
+            let (picture, pointer) = (self.picture(), self.app().pointer_at());
+            c.add(at, picture, pointer, scale);
+            if now {
+                c.rest();
+            }
+        }
+        self.clip = Some(c);
     }
 
     /// Finds one element.
@@ -460,6 +490,7 @@ impl Session {
         if !matches!(step, Step::Wait(_)) {
             self.settle();
         }
+        self.shoot(true);
         self.steps.push(step);
         Ok(())
     }

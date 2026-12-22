@@ -53,6 +53,16 @@ let picture = || everglass::test(Counter::default()).png();
 assert_eq!(picture(), picture());
 ```
 
+## Clips
+
+`film` begins a moving picture and `clip` gives it, as a PNG that browsers play. On the command line it is `--clip`:
+
+```bash
+cargo run -- --do 'click "More"' --do 'click "More"' --clip more.png
+```
+
+The same steps give the same clip each time, and secrets are covered in it.
+
 ## From using it to a test
 
 Start the app with `--record steps.txt`, use it, and close it. `--replay steps.txt` does the same again without a window, and `Session::as_test` writes the steps of a session as a Rust test. Neither holds what was typed into a `secret` field.

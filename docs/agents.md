@@ -57,6 +57,7 @@ Any app that starts with `everglass::run` takes these. `--help-agent` lists them
 | `--agent` | serves the Model Context Protocol on standard input and output |
 | `--look` | prints the screen as text |
 | `--picture FILE` | saves a PNG |
+| `--clip FILE` | saves what the steps do as a PNG that moves (APNG), 20 pictures a second, with a ring for the pointer; browsers show it |
 | `--audit`, `--audit-everywhere` | prints problems, and fails when there are any |
 | `--set`, `--do` | go before these, in any number; situations first, then steps in order |
 | `--replay FILE` | does the steps of a recording |

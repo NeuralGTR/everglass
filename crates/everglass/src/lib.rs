@@ -86,6 +86,7 @@ mod command {
   --agent              serve an AI agent over the Model Context Protocol, on standard input and output
   --look               print the screen as text
   --picture FILE       save a picture of it as a PNG
+  --clip FILE          save what the steps do as a PNG that moves
   --audit              print problems on it; the program fails when there are any
   --audit-everywhere   the same on phone, tablet and computer sizes, dark, with large text, translated, right to left
 First, in any number:
@@ -168,13 +169,14 @@ With a window:
         let mut args = std::env::args().skip(1);
         let (mut env, mut fonts, mut steps, mut then, mut agent) =
             (Env { size: app.first_window().size, ..Env::default() }, Fonts::Bundled, Vec::new(), Vec::new(), false);
-        let (mut ours, mut replay) = (false, None);
+        let (mut ours, mut replay, mut clip) = (false, None, None);
         while let Some(a) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{a} needs something after it.\n\n{HELP}"));
             match a.as_str() {
                 "--agent" => agent = true,
                 "--look" => then.push(Then::Look),
                 "--picture" => then.push(Then::Picture(value()?)),
+                "--clip" => clip = Some(value()?),
                 "--audit" => then.push(Then::Audit),
                 "--audit-everywhere" => then.push(Then::Everywhere),
                 "--set" => env = situation(&env, &value()?)?,
@@ -196,16 +198,22 @@ With a window:
         if !ours {
             return Ok(Some(app));
         }
-        if !agent && then.is_empty() && replay.is_none() {
-            return Err(format!("Say what to do with it: --look, --picture, --audit or --agent.\n\n{HELP}").into());
+        if !agent && then.is_empty() && replay.is_none() && clip.is_none() {
+            return Err(format!("Say what to do with it: --look, --picture, --clip, --audit or --agent.\n\n{HELP}").into());
         }
         let mut s = Session::new(Runtime::new(app, env, fonts));
+        if clip.is_some() {
+            s.film();
+        }
         for step in steps {
             let said = step.to_string();
             s.run(step).map_err(|e| format!("{said}: {e}"))?;
         }
         if let Some(lines) = replay {
             s.replay(&lines)?;
+        }
+        if let (Some(file), Some(bytes)) = (clip, s.clip()) {
+            std::fs::write(&file, bytes).map_err(|e| format!("{file}: {e}"))?;
         }
         let mut problems = 0;
         for t in then {
