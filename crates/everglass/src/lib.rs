@@ -37,8 +37,8 @@ pub use everglass_agent as agent;
 pub mod prelude {
     pub use everglass_core::{
         Align, App, Color, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Fit, Icon, Image, Item, Justify, Key, Menu, Mods, Pasted, Phase,
-        Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Tray, Window, col, feed, grid, icon, image, input, list, rich, row,
-        spacer, stack, text, ui, ui::Glyph,
+        Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Tray, Window, col, feed, grid, icon, image, input, lines, list, rich,
+        row, spacer, stack, text, ui, ui::Glyph,
     };
 }
 

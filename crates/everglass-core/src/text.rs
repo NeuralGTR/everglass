@@ -1,11 +1,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
 use parley::style::{FontStyle, FontWeight};
 use parley::{Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext, LineHeight, StyleProperty};
 use peniko::Color;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{FontUse, Fonts};
 use crate::el::{Look, Span};
@@ -57,7 +59,7 @@ impl TextEngine {
     pub fn new(which: Fonts) -> Self {
         let mut fonts = FontContext::new();
         let (sans, mono) = match which {
-            Fonts::System => ("system-ui, sans-serif", "ui-monospace, monospace"),
+            Fonts::System => ("system-ui, sans-serif", "ui-monospace, SF Mono, Menlo, Cascadia Mono, Consolas, monospace"),
             Fonts::Bundled => {
                 fonts.collection =
                     parley::fontique::Collection::new(parley::fontique::CollectionOptions { system_fonts: false, ..Default::default() });
@@ -107,7 +109,7 @@ impl TextEngine {
                 .hash(&mut h);
         }
         let l = ask.look;
-        (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.center_text).hash(&mut h);
+        (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
         (bytes(ask.color), bytes(ask.link), ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
         let key = h.finish();
         if let Some((layout, used)) = self.cache.get_mut(&key) {
@@ -121,7 +123,18 @@ impl TextEngine {
 
     fn shape(&mut self, ask: &Ask<'_>, width: Option<f32>) -> TextLayout {
         let all: String = ask.spans.iter().map(|s| s.text.as_str()).collect();
-        let mut b = self.layouts.ranged_builder(&mut self.fonts, &all, 1.0, false);
+        let free = self.shape_with(ask, &all, width, &[]);
+        if !ask.look.cells || all.is_empty() {
+            return free;
+        }
+        let one = self.letter(ask.look, ask.scale).0 as f32;
+        let more = off_columns(&free, &all, one);
+        if more.is_empty() { free } else { self.shape_with(ask, &all, width, &more) }
+    }
+
+    /// `more` is the room that parts of the text take besides their own.
+    fn shape_with(&mut self, ask: &Ask<'_>, all: &str, width: Option<f32>, more: &[(Range<usize>, f32)]) -> TextLayout {
+        let mut b = self.layouts.ranged_builder(&mut self.fonts, all, 1.0, false);
         let family = if ask.look.mono { self.mono.as_str() } else { self.sans.as_str() };
         b.push_default(FontFamily::Source(family.into()));
         b.push_default(StyleProperty::FontSize(ask.look.size * ask.scale));
@@ -173,7 +186,10 @@ impl TextEngine {
                 b.push(StyleProperty::Brush(Ink { behind, ..ink(color.unwrap_or(ask.color)) }), range);
             }
         }
-        let mut layout = b.build(&all);
+        for (range, by) in more {
+            b.push(StyleProperty::LetterSpacing(*by), range.clone());
+        }
+        let mut layout = b.build(all);
         let alignment = if ask.look.center_text { Alignment::Center } else { Alignment::Start };
         // First: lines are placed as they are broken.
         layout.set_alignment(alignment, AlignmentOptions::default());
@@ -185,6 +201,8 @@ impl TextEngine {
     pub fn letter(&mut self, look: &Look, scale: f32) -> (f64, f64) {
         const MANY: usize = 64;
         let spans = Cow::Owned(vec![Span::new("0".repeat(MANY))]);
+        // Its own letters say how wide a column is.
+        let look = &Look { cells: false, ..look.clone() };
         let row = self.layout(&Ask { spans, look, color: Color::BLACK, scale, link: Color::BLACK }, None);
         (f64::from(row.full_width()) / MANY as f64, f64::from(row.height()))
     }
@@ -209,6 +227,26 @@ impl TextEngine {
     }
 }
 
+/// The letters that aren't as wide as their columns, such as those another font had to help out with, and by how much.
+fn off_columns(layout: &TextLayout, text: &str, one: f32) -> Vec<(Range<usize>, f32)> {
+    let mut out: Vec<(Range<usize>, f32)> = Vec::new();
+    for item in layout.lines().flat_map(|l| l.runs().collect::<Vec<_>>()) {
+        for c in item.clusters() {
+            let range = c.text_range();
+            let columns = text.get(range.clone()).map_or(1, |t| if t.chars().all(char::is_control) { 0 } else { t.width() });
+            let by = columns as f32 * one - c.advance();
+            if by.abs() < 0.01 || columns == 0 {
+                continue;
+            }
+            match out.last_mut() {
+                Some((r, last)) if r.end == range.start && (*last - by).abs() < 0.01 => r.end = range.end,
+                _ => out.push((range, by)),
+            }
+        }
+    }
+    out
+}
+
 fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
     let mut left = chars;
     let mut spans = Vec::new();
@@ -224,4 +262,29 @@ fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
         last.text = format!("{}…", last.text.trim_end());
     }
     Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parley::{Affinity, Cursor};
+
+    /// Where each `|` of a text starts.
+    fn bars(text: &str, cells: bool) -> Vec<f32> {
+        let mut engine = TextEngine::new(Fonts::Bundled);
+        let look = crate::el::text::<()>("").mono().when(cells, |t| t.cells()).look;
+        let spans = vec![Span::new(text)];
+        let l = engine.layout(&Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK }, None);
+        let at = |i| Cursor::from_byte_index(&l, i, Affinity::Downstream).geometry(&l, 1.0).x0 as f32;
+        text.match_indices('|').map(|(i, _)| at(i)).collect()
+    }
+
+    #[test]
+    fn letters_of_any_font_keep_to_their_columns() {
+        let (wide, plain) = ("|日本語| 🙂 |e\u{301}|", "|123456| 12 |e|");
+        assert_eq!(bars(plain, false), bars(plain, true));
+        let off = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off(&bars(wide, false), &bars(plain, false)) > 1.0, "the fonts would do it by themselves");
+        assert!(off(&bars(wide, true), &bars(plain, true)) < 0.1, "{:?} {:?}", bars(wide, true), bars(plain, true));
+    }
 }

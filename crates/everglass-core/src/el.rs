@@ -190,6 +190,19 @@ pub struct Range {
     pub max: f64,
 }
 
+/// What a [`lines`] element knows about its lines without laying them out.
+#[derive(Clone)]
+pub(crate) struct Lines {
+    pub words: Rc<dyn Fn(usize) -> Vec<Span>>,
+    pub goes_on: Option<Rc<dyn Fn(usize) -> bool>>,
+}
+
+/// The look of one of its lines: its letters, and nothing of its box.
+pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
+    let plain = make::<()>(Kind::Box, FlexDirection::Row).look;
+    Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, ..plain }
+}
+
 type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
 
 pub(crate) struct Popup<M> {
@@ -262,6 +275,8 @@ pub(crate) struct Look {
     pub weight: f32,
     pub line_height: f32,
     pub mono: bool,
+    /// Every letter in a column of its own.
+    pub cells: bool,
     pub center_text: bool,
     pub truncate: bool,
 }
@@ -306,6 +321,8 @@ pub struct El<M> {
     pub(crate) pulse: Option<(f64, f64)>,
     pub(crate) anchor: Option<Anchor>,
     pub(crate) exit: Option<Enter>,
+    /// Its rows are lines of text in its own font, and whether one goes on in the next.
+    pub(crate) lines: Option<Lines>,
     pub(crate) scroll_x: bool,
     pub(crate) clip: bool,
     pub(crate) is_stack: bool,
@@ -345,6 +362,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             weight: 400.0,
             line_height: 1.45,
             mono: false,
+            cells: false,
             center_text: false,
             truncate: false,
         },
@@ -377,6 +395,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         pulse: None,
         anchor: None,
         exit: None,
+        lines: None,
         scroll_x: false,
         clip: false,
         is_stack: false,
@@ -488,6 +507,22 @@ pub fn list<M: 'static>(count: usize, row_height: f32, row: impl Fn(usize) -> El
 #[track_caller]
 pub fn feed<M: 'static>(count: usize, guess: f32, row: impl Fn(usize) -> El<M> + 'static) -> El<M> {
     make(Kind::List { count, row_height: guess, row: Rc::new(row), fitted: true }, FlexDirection::Column).align(Align::Stretch).scroll()
+}
+
+/// `count` lines of letters in columns, in a box that scrolls: a terminal with everything it said before, a log. Only the
+/// lines in sight are laid out. All of them can be selected and copied.
+///
+/// The lines have the font size and line height of the element, and are never wrapped. Use [`Span::behind`] for a cursor
+/// and [`El::on_letters`] to learn how many letters fit.
+#[track_caller]
+pub fn lines<M: 'static>(count: usize, line: impl Fn(usize) -> Vec<Span> + 'static) -> El<M> {
+    let words: Rc<dyn Fn(usize) -> Vec<Span>> = Rc::new(line);
+    let each = words.clone();
+    let row = Rc::new(move |i| rich(each(i)));
+    let mut el = make(Kind::List { count, row_height: 0.0, row, fitted: false }, FlexDirection::Column).scroll().cells();
+    el.look.line_height = 1.3;
+    el.lines = Some(Lines { words, goes_on: None });
+    el
 }
 
 impl<M> El<M> {
@@ -671,6 +706,18 @@ impl<M> El<M> {
     }
     pub fn mono(mut self) -> Self {
         self.look.mono = true;
+        self
+    }
+    /// Every letter in a column of its own, and wide ones in two, whatever font they come from. The font is that for code.
+    pub fn cells(mut self) -> Self {
+        self.look.cells = true;
+        self.mono()
+    }
+    /// Which of its [`lines`] go on in the next one, because they were too long: those are copied as one.
+    pub fn goes_on(mut self, f: impl Fn(usize) -> bool + 'static) -> Self {
+        if let Some(l) = &mut self.lines {
+            l.goes_on = Some(Rc::new(f));
+        }
         self
     }
     pub fn line_height(mut self, times: f32) -> Self {
@@ -1032,6 +1079,7 @@ impl<M> El<M> {
             pulse: self.pulse,
             anchor: self.anchor,
             exit: self.exit,
+            lines: self.lines,
             scroll_x: self.scroll_x,
             clip: self.clip,
             is_stack: self.is_stack,

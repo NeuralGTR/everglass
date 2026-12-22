@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use everglass::prelude::*;
 
+pub mod screen;
+
 pub struct Gallery {
     tab: usize,
     wrap: bool,
@@ -196,12 +198,13 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Log"], self.tab, Msg::Tab));
+            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Log"], self.tab, Msg::Tab));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),
             2 => self.words(env),
             3 => self.keys(env),
+            4 => self.screen(env),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);
@@ -359,7 +362,7 @@ impl Gallery {
         )
     }
 
-    /// A field with names that go as one, and a screen that takes every key.
+    /// A field with names that go as one.
     fn keys(&self, env: &Env) -> El<Msg> {
         let t = &env.theme;
         let note = input(&self.note)
@@ -374,28 +377,14 @@ impl Gallery {
             .fill(t.raised)
             .border(1.0, t.border);
         let names = row().gap(8.0).wrap().children(PEOPLE.map(|p| ui::button(t, p, Msg::Name(p))));
+        page().child(note).child(names)
+    }
+
+    fn screen(&self, env: &Env) -> El<Msg> {
         let (wide, tall) = self.room;
-        let screen = col()
-            .key("screen")
-            .role(Role::Terminal)
-            .label("A screen that takes every key")
-            .align(Align::Stretch)
-            .h(180.0)
-            .fixed()
-            .p(12.0)
-            .radius(12.0)
-            .fill(t.surface)
-            .mono()
-            .on_letters(Msg::Room)
-            .on_text(Msg::Typed)
-            .on_key(|key, _| match key {
-                Key::Enter => Some(Msg::Typed("\n".into())),
-                Key::Backspace => Some(Msg::Back),
-                _ => None,
-            })
-            .clip()
-            .child(rich(vec![Span::new(&self.typed), Span::new(" ").behind(t.text)]).key("typed").mono());
-        page().child(note).child(names).child(screen).child(text(format!("{wide} by {tall} letters fit")).color(t.muted))
+        let screen = screen::screen(env, &self.typed, Msg::Room, Msg::Typed, Msg::Back);
+        let below = text(format!("{wide} by {tall} letters fit")).color(env.theme.muted);
+        col().grow().align(Align::Stretch).p(20.0).gap(12.0).child(screen).child(below)
     }
 
     fn words(&self, env: &Env) -> El<Msg> {

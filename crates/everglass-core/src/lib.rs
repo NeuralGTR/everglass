@@ -28,8 +28,8 @@ pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass};
 pub use audit::{Finding, Rule};
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
-    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, col, feed, grid, icon, image, input, list,
-    rich, row, spacer, stack, text,
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, col, feed, grid, icon, image, input,
+    lines, list, rich, row, spacer, stack, text,
 };
 pub use image::Image;
 pub use input::{Input, Key, Mods, Pasted, WheelUnit};

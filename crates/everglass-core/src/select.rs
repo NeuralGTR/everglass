@@ -20,6 +20,18 @@ struct Place {
     row: Option<(u64, usize)>,
 }
 
+/// An element, and its line when it has lines.
+type Spot = (usize, usize);
+/// Two spots, each with how far into its text.
+type Ends = ((Spot, usize), (Spot, usize));
+
+/// How much of the text at a spot, which is `len` long, is between the ends of a selection.
+fn part((a, b): Ends, at: Spot, len: usize) -> Option<Range<usize>> {
+    let from = if at == a.0 { a.1.min(len) } else { 0 };
+    let to = if at == b.0 { b.1.min(len) } else { len };
+    (a.0 <= at && at <= b.0).then_some(from..to.max(from))
+}
+
 /// The text the user selected, from one element to another.
 #[derive(Clone, Debug)]
 pub(crate) struct Selected {
@@ -59,6 +71,10 @@ impl<A: App> Runtime<A> {
         if !matches!(n.el.kind, Kind::Text(_)) || n.secret || n.el.passive {
             return false;
         }
+        self.can_select_in(i)
+    }
+
+    fn can_select_in(&self, i: usize) -> bool {
         let said = self.up(i, |n| n.el.selectable.is_some()).and_then(|k| self.nodes[k].el.selectable);
         said.unwrap_or_else(|| self.up(i, |n| pressable(n) || n.disabled || n.popup_of.is_some() || n.el.on_drag.is_some()).is_none())
     }
@@ -138,29 +154,55 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    pub(crate) fn select_all(&mut self) {
-        let all: Vec<usize> = (0..self.nodes.len()).filter(|i| self.selectable(*i)).collect();
+    /// Selects everything, or everything in one element.
+    pub(crate) fn select_all(&mut self, inside: Option<usize>) {
+        let within = |i: usize| inside.is_none_or(|t| self.up(i, |n| n.id == self.nodes[t].id).is_some());
+        let all: Vec<usize> = (0..self.nodes.len()).filter(|i| self.selectable(*i) && within(*i)).collect();
         if let (Some(a), Some(b)) = (all.first(), all.last()) {
-            let (from, to) = (self.place_of(*a, 0), self.place_of(*b, self.words_of(*b).len()));
+            let (mut from, mut to) = (self.place_of(*a, 0), self.place_of(*b, self.words_of(*b).len()));
+            // All lines, not only those in sight.
+            for (p, end) in [(&mut from, false), (&mut to, true)] {
+                if let Some(l) = p.row.as_ref().and_then(|(l, _)| self.index(*l)).filter(|l| self.nodes[*l].el.lines.is_some())
+                    && let Kind::List { count, .. } = self.nodes[l].el.kind
+                {
+                    p.row = Some((self.nodes[l].id, if end { count.saturating_sub(1) } else { 0 }));
+                    p.byte = if end { usize::MAX } else { 0 };
+                }
+            }
             self.selected = Some(Selected { from, to, dragging: false });
             self.redraw = true;
         }
     }
 
+    /// Where a place comes in the order of the screen. A line of text has one also while it isn't laid out.
+    fn spot(&self, p: &Place) -> Option<Spot> {
+        if let Some((list, row)) = p.row
+            && let Some(l) = self.index(list).filter(|l| self.nodes[*l].el.lines.is_some())
+        {
+            return Some((l, row));
+        }
+        Some((self.index(p.id)?, 0))
+    }
+
+    fn spot_of(&self, i: usize) -> Spot {
+        let lines = self.nodes[i].parent.filter(|p| self.nodes[*p].el.lines.is_some());
+        match lines.and_then(|p| Some((p, self.nodes[p].children.iter().position(|c| *c == i)?))) {
+            Some((p, nth)) => (p, self.first_row(p) + nth),
+            None => (i, 0),
+        }
+    }
+
     /// Both ends of the selection, the one that comes first on screen first.
-    fn ends(&self) -> Option<((usize, usize), (usize, usize))> {
+    fn ends(&self) -> Option<Ends> {
         let s = self.selected.as_ref()?;
-        let a = (self.index(s.from.id)?, s.from.byte);
-        let b = (self.index(s.to.id)?, s.to.byte);
+        let a = (self.spot(&s.from)?, s.from.byte);
+        let b = (self.spot(&s.to)?, s.to.byte);
         (a != b).then(|| if a <= b { (a, b) } else { (b, a) })
     }
 
     fn selected_bytes(&self, i: usize) -> Option<Range<usize>> {
-        let (a, b) = self.ends()?;
-        if i < a.0 || i > b.0 || !self.selectable(i) {
-            return None;
-        }
-        Some(if i == a.0 { a.1 } else { 0 }..if i == b.0 { b.1 } else { self.words_of(i).len() })
+        let ends = self.ends()?;
+        self.selectable(i).then(|| part(ends, self.spot_of(i), self.words_of(i).len()))?
     }
 
     pub(crate) fn selection_in(&self, i: usize) -> Option<Selection> {
@@ -174,26 +216,57 @@ impl<A: App> Runtime<A> {
     pub(crate) fn selected_text(&self) -> String {
         let mut out = String::new();
         let mut last: Option<Rect> = None;
+        let Some(ends) = self.ends() else { return out };
         for i in 0..self.nodes.len() {
-            let Some(r) = self.selected_bytes(i) else { continue };
-            let words = self.words_of(i);
-            let Some(part) = words.get(r.start.min(words.len())..r.end.min(words.len())).filter(|p| !p.is_empty()) else { continue };
+            let part = if self.nodes[i].el.lines.is_some() {
+                self.selected_lines(i, ends)
+            } else if self.nodes[i].parent.is_some_and(|p| self.nodes[p].el.lines.is_some()) {
+                continue;
+            } else {
+                self.selected_bytes(i).and_then(|r| Some(self.words_of(i).get(r)?.to_owned()))
+            };
+            let Some(part) = part.filter(|p| !p.is_empty()) else { continue };
             let here = self.nodes[i].rect;
             if let Some(l) = last {
                 let beside = here.y0 < l.y1 - 1.0 && l.y0 < here.y1 - 1.0;
                 out.push(if beside { ' ' } else { '\n' });
             }
-            out.push_str(part);
+            out.push_str(&part);
             last = Some(here);
         }
         out
+    }
+
+    /// The selected part of an element with lines, those that aren't laid out too. The spaces that fill a line up are left
+    /// out, and one that goes on in the next is not broken.
+    fn selected_lines(&self, i: usize, ends: Ends) -> Option<String> {
+        let n = &self.nodes[i];
+        let (Kind::List { count, .. }, Some(lines)) = (&n.el.kind, &n.el.lines) else { return None };
+        if n.secret || !self.can_select_in(i) || *count == 0 {
+            return None;
+        }
+        let (first, last) = (ends.0.0.max((i, 0)), ends.1.0.min((i, count - 1)));
+        if first.0 != i || last.0 != i {
+            return None;
+        }
+        let mut out = String::new();
+        for row in first.1..=last.1 {
+            let words: String = (lines.words)(row).iter().map(|s| s.text.as_str()).collect();
+            let words = part(ends, (i, row), words.len()).and_then(|r| words.get(r)).unwrap_or_default();
+            let goes_on = lines.goes_on.as_ref().is_some_and(|f| f(row));
+            out.push_str(if goes_on { words } else { words.trim_end() });
+            if !goes_on && row < last.1 {
+                out.push('\n');
+            }
+        }
+        Some(out)
     }
 
     /// The box to scroll, and how fast, while a selection is dragged past its edge.
     fn past_edge(&self) -> Option<(usize, f64)> {
         let s = self.selected.as_ref().filter(|s| s.dragging)?;
         let at = self.pointer?;
-        let i = self.index(s.to.id)?;
+        let i = self.index(s.to.id).or_else(|| self.index(s.to.row?.0))?;
         let b = self.up(i, |n| n.el.scroll)?;
         let r = self.nodes[b].rect;
         let by = if at.y < r.y0 { at.y - r.y0 } else { (at.y - r.y1).max(0.0) };

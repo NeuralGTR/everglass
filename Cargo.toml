@@ -30,6 +30,7 @@ png = "0.18"
 taffy = "0.17"
 vello_cpu = "0.5"
 vello_gpu = "0.5"
+unicode-width = "0.2"
 winit = "0.30"
 
 [workspace.lints.rust]

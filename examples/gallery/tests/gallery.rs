@@ -201,50 +201,90 @@ fn a_name_is_written_at_the_caret_and_goes_as_one() {
     assert_eq!(note(&mut s), "");
 }
 
+/// The last line of the screen that takes every key.
+fn last_line(s: &mut Session) -> String {
+    s.nodes().into_iter().rfind(|n| n.name.starts_with("$ ")).unwrap().name
+}
+
 #[test]
 fn something_that_is_no_field_takes_what_is_typed() {
     let mut s = tab("Keys");
-    assert!(s.type_text("lost").is_err());
-    s.click("#screen").unwrap();
-    s.type_text("ls -la").unwrap();
-    s.key("shift+x").unwrap();
-    s.key("enter").unwrap();
-    s.key("a").unwrap();
-    s.key("b").unwrap();
-    s.key("backspace").unwrap();
-    assert_eq!(s.find("#typed").unwrap().name, "ls -laX\na ");
     // What was copied is pasted into it.
     s.fill("#note", "echo hi").unwrap();
     s.key("primary+a").unwrap();
     s.key("primary+c").unwrap();
+    s.click("tab \"Screen\"").unwrap();
+    assert!(s.type_text("lost").is_err());
     s.click("#screen").unwrap();
+    s.type_text("ls -la").unwrap();
+    s.key("shift+x").unwrap();
+    assert_eq!(last_line(&mut s), "$ ls -laX ");
+    s.key("enter").unwrap();
+    s.key("a").unwrap();
+    s.key("b").unwrap();
+    s.key("backspace").unwrap();
+    assert_eq!(last_line(&mut s), "$ a ");
     s.key("primary+v").unwrap();
-    assert!(s.find("#typed").unwrap().name.ends_with("aecho hi "), "{}", s.look());
+    assert_eq!(last_line(&mut s), "$ aecho hi ");
 }
 
 #[test]
 fn an_element_knows_how_many_letters_fit_in_it() {
-    let mut s = tab("Keys");
+    let mut s = tab("Screen");
     let room = |s: &mut Session| {
         let n = s.nodes().into_iter().find(|n| n.name.ends_with("letters fit")).unwrap().name;
         let mut n = n.split(' ').filter_map(|w| w.parse::<usize>().ok());
         (n.next().unwrap(), n.next().unwrap())
     };
     let (wide, tall) = room(&mut s);
-    s.click("#screen").unwrap();
-    // A line that long is one line; one letter more, and it is two.
-    let high = |s: &mut Session| s.find("#typed").unwrap().rect.height();
-    let one = high(&mut s);
-    s.type_text(&"m".repeat(wide - 1)).unwrap();
-    assert_eq!(high(&mut s), one);
-    s.type_text("mm").unwrap();
-    assert!(high(&mut s) > one * 1.5);
-    assert_eq!(tall, (156.0 / one).floor() as usize);
+    // 12 pixels are free on each side. Lines are whole pixels high, so they touch.
+    let screen = s.find("#screen").unwrap().rect;
+    let line = s.nodes().into_iter().rfind(|n| n.name.starts_with("$ ")).unwrap().rect;
+    assert_eq!(line.height(), line.height().round());
+    assert_eq!(tall, ((screen.height() - 24.0) / line.height()).floor() as usize);
+    let before = (wide, tall);
     s.set("size 375x812").unwrap();
     assert!(room(&mut s).0 < wide);
-    let before = room(&mut s);
+    s.set("size 1100x720").unwrap();
+    assert_eq!(room(&mut s), before);
     s.set("text 1.5").unwrap();
     assert!(room(&mut s).0 < before.0 && room(&mut s).1 < before.1);
+}
+
+#[test]
+fn all_a_terminal_ever_said_can_be_copied_though_only_a_few_lines_are_laid_out() {
+    let mut s = tab("Screen");
+    s.click("#screen").unwrap();
+    s.type_text("the end").unwrap();
+    assert!(s.nodes().len() < 120);
+    s.key("primary+a").unwrap();
+    s.key("primary+c").unwrap();
+    assert!(s.nodes().len() < 120);
+    let all: Vec<&str> = s.copied().lines().collect();
+    assert_eq!(all.len(), gallery::screen::SAID + 1);
+    // Empty lines are kept, and what only fills a line up is not.
+    assert_eq!(&all[..6], ["$ build --part 0", "   Compiling part-0 v0.1.0", all[2], "│12345 │ 1234 │ 1 │ 12 │", all[4], ""]);
+    assert_eq!(*all.last().unwrap(), "$ the end");
+}
+
+#[test]
+fn lines_are_selected_with_the_mouse_and_stay_selected_when_scrolled_away() {
+    let mut s = tab("Screen");
+    let line = |s: &mut Session, words: &str| s.find(&format!("\"{words}\"")).unwrap().rect;
+    let (a, b) = (line(&mut s, "$ build --part 3330"), line(&mut s, "$ build --part 3332"));
+    let letter = 13.0 * 0.602;
+    let app = s.app();
+    app.handle(Input::Down { at: Point::new(a.x0 + letter * 2.0, a.center().y), clicks: 1, shift: false });
+    app.handle(Input::Move(Point::new(b.x0 + letter * 7.0, b.center().y)));
+    app.handle(Input::Up(Point::new(b.x0 + letter * 7.0, b.center().y)));
+    s.key("primary+c").unwrap();
+    let copied = s.copied().to_owned();
+    assert!(copied.starts_with("build --part 3330\n") && copied.ends_with("\n\n$ build"), "{copied}");
+    // It has the keyboard as well.
+    assert!(s.find("#screen").unwrap().focused);
+    s.scroll("#screen", -100_000.0).unwrap();
+    s.key("primary+c").unwrap();
+    assert_eq!(s.copied(), copied);
 }
 
 #[test]

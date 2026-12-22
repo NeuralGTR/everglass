@@ -407,6 +407,7 @@ impl<A: App> Runtime<A> {
             let n = &self.nodes[i];
             let Some(f) = &n.el.on_letters else { continue };
             let (wide, tall) = self.shared.borrow_mut().text.letter(&n.el.look, self.env.text_scale);
+            let tall = if n.el.lines.is_some() { tall.round().max(1.0) } else { tall };
             let room = inner(n);
             // A letter that fits to a hair fits.
             let fits = |room: f64, one: f64| (room / one.max(1.0) + 0.001).floor().max(0.0) as usize;
@@ -579,6 +580,12 @@ impl<A: App> Runtime<A> {
         if parent.is_none() {
             el.style.size = taffy::Size::from_lengths(self.env.size.width as f32, self.env.size.height as f32);
         }
+        if let (Some(_), Kind::List { row_height, .. }) = (&el.lines, &mut el.kind) {
+            // A line of its own font, and whole pixels, so that lines touch.
+            *row_height = self.shared.borrow_mut().text.letter(&el.look, self.env.text_scale).1.round().max(1.0) as f32;
+        }
+        let text_scale = self.env.text_scale;
+        let (lines, line_look, source) = (el.lines.is_some(), el.look.clone(), el.source);
         // Only the rows in sight, and a few around them.
         let (mut first, mut above, mut content) = (0, 0.0, 0.0);
         let rows: Vec<El<A::Msg>> = match &el.kind {
@@ -607,14 +614,17 @@ impl<A: App> Runtime<A> {
                     first = ((scroll / guess) as usize).saturating_sub(3).min(*count);
                     (((scroll + tall) / guess).ceil() as usize + 3).min(*count)
                 };
-                // Rows with selected text stay, so it can be copied.
-                let (first, last) = self.selected.as_ref().map_or((first, last), |s| s.widen(id, first, last, *count));
+                // Rows with selected text stay, so it can be copied. Lines are known without that.
+                let (first, last) = self.selected.as_ref().filter(|_| !lines).map_or((first, last), |s| s.widen(id, first, last, *count));
                 above = if *fitted { (0..first).map(each).sum() } else { guess * first as f64 };
                 let (row, fitted, height) = (row.clone(), *fitted, *row_height);
                 (first..last)
                     .map(|i| {
                         let mut r = row(i);
                         r.key.get_or_insert_with(|| i.to_string());
+                        if lines {
+                            (r.look, r.source) = (crate::el::line_of(&line_look, height / (line_look.size * text_scale)), source);
+                        }
                         if fitted { r.fixed() } else { r.h(height).fixed() }
                     })
                     .collect()
@@ -692,7 +702,8 @@ impl<A: App> Runtime<A> {
                         return taffy::Size { width, height: known.height.unwrap_or(width * h / w) };
                     }
                     let ask = ask(node, env);
-                    let one_line = node.el.look.truncate || matches!(node.el.kind, Kind::Input { multiline: false, .. });
+                    let one_line =
+                        node.el.look.truncate || node.el.look.cells || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
                         _ if one_line => None,
                         (Some(w), _) => Some(w),
@@ -826,7 +837,7 @@ impl<A: App> Runtime<A> {
             let width = inner(node).width() as f32;
             let shown = match &node.el.kind {
                 Kind::Text(_) if node.el.look.truncate => text.truncated(&ask(node, env), width),
-                Kind::Text(_) => text.layout(&ask(node, env), Some(width)),
+                Kind::Text(_) => text.layout(&ask(node, env), (!node.el.look.cells).then_some(width)),
                 Kind::Input { value, multiline, .. } => {
                     let layout = text.layout(&ask(node, env), multiline.then_some(width));
                     if let Some(s) = states.get_mut(&node.id) {
@@ -1271,7 +1282,7 @@ impl<A: App> Runtime<A> {
             Key::Char('v') if mods.primary() && (self.typist().is_some() || self.paster().is_some()) => {
                 return self.effect(Effect::Paste);
             }
-            Key::Char('a') if mods.primary() && self.field().is_none() => return self.select_all(),
+            Key::Char('a') if mods.primary() && self.field().is_none() => return self.select_all(self.typist()),
             _ => {}
         }
         if self.key_in_menus(&key, mods) {
@@ -1323,10 +1334,12 @@ impl<A: App> Runtime<A> {
         self.hover = hit.map(|i| self.nodes[i].id);
         let target = hit.and_then(|i| self.up(i, |n| focusable(n) || n.el.on_drag.is_some() || n.disabled && pressable(n)));
         let target = target.filter(|i| !self.nodes[*i].disabled);
+        let typist = target.is_some_and(|i| self.nodes[i].el.on_text.is_some() && self.nodes[i].el.on_drag.is_none());
         self.pressed = target.map(|i| self.nodes[i].id);
         self.focused = self.pressed.filter(|id| self.can_focus(*id));
         self.drag(at, Phase::Start);
-        if target.is_none() {
+        // What a terminal shows can be selected, and it has the keyboard too.
+        if target.is_none() || typist && hit.is_some_and(|i| self.selectable(i)) {
             self.start_selecting(at, clicks);
         }
         if let Some(i) = target
