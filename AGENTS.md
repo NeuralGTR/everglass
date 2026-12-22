@@ -53,6 +53,7 @@ crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen reader
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
 examples/gallery, notes, chat   apps that are also the behaviour tests
+docs/guide               the guide; its Rust examples run as tests
 docs/agents.md           steps, options and tools
 docs/speed.md            how fast it is, beside others, and how that was measured
 examples/bench           the scenes behind it

@@ -29,6 +29,10 @@
 //! serves an AI agent instead.
 #![warn(missing_docs)]
 
+// `cargo test --workspace` has all of these; a test of this crate alone needs `--features languages`.
+#[cfg(all(doctest, feature = "agent", feature = "window", feature = "languages"))]
+mod guide;
+
 pub use everglass_core::*;
 
 #[cfg(feature = "agent")]

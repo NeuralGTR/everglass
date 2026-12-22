@@ -10,7 +10,7 @@ You write an app once. It opens in a window drawn by the graphics card, and the 
 
 ## An app
 
-```rust
+```rust,no_run
 use everglass::prelude::*;
 
 #[derive(Default)]
@@ -43,6 +43,8 @@ everglass new my-app
 ```
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, an archive with a desktop entry on Linux, a plain program on Windows.
+
+The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents and packaging.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -78,7 +80,7 @@ cargo run -p chat -- --set 'size 375x812, touch, dark' --audit
 
 To give an app to an AI agent, add it as an MCP server whose command is your program with `--agent`. In a test:
 
-```rust
+```rust,ignore
 let mut s = everglass::test(Notes::default());
 s.fill("#draft", "Buy milk")?;
 s.key("enter")?;

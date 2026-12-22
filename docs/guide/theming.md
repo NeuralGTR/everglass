@@ -1,0 +1,50 @@
+# Theming
+
+`env.theme` has the colours, light or dark as the user's system is. Take colours from it, and both fit. The ready-made controls do the same, so your own theme changes them too:
+
+```rust
+use everglass::prelude::*;
+
+struct Green;
+
+impl App for Green {
+    type Msg = ();
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+    fn theme(&self, dark: bool) -> Theme {
+        if dark {
+            Theme { accent: Color::from_rgb8(110, 220, 150), on_accent: Color::from_rgb8(0, 30, 10), ..Theme::dark() }
+        } else {
+            Theme { accent: Color::from_rgb8(0, 100, 50), ..Theme::light() }
+        }
+    }
+    fn view(&self, env: &Env) -> El<()> {
+        col().w_full().h_full().center().fill(env.theme.background).child(ui::primary(&env.theme, "Plant a tree", ()))
+    }
+}
+
+let found = everglass::test(Green).audit_everywhere();
+assert!(found.is_empty(), "{found:#?}");
+```
+
+The audit in the last lines measures the contrast of text in the light and in the dark, so a colour that can't be read is found.
+
+| colour | for |
+|---|---|
+| `background` | behind everything |
+| `surface` | panels, a little apart from the background |
+| `raised` | what lies on top: fields, cards, menus |
+| `border` | lines around things |
+| `text`, `muted` | text, and text that matters less |
+| `accent`, `on_accent` | what stands out, and the text on it |
+| `danger` | errors, and what can't be undone |
+| `selection` | behind selected text |
+
+## Looks of your own
+
+`fill`, `gradient`, `glass`, `border`, `edge`, `radius`, `corners`, `shadow` and `opacity` are on every element, and `hover_fill` and `press_fill` answer the pointer. A control of your own is a function that returns an `El`. For anything else, `canvas` gives you a pen.
+
+`App::fonts` brings your own fonts. `icon` draws an `Icon`, which you make from the path of an SVG with `Icon::filled` or `Icon::lines`.
+
+## Motion
+
+`motion(Spring::snappy())` lets an element glide to where it goes next. `enter` and `exit` say how it comes and goes. When the user asked their system for less motion, everything is in its place at once.

@@ -1,0 +1,114 @@
+# Input
+
+## Pressing
+
+`on_press` sends a message when an element is pressed with a mouse, a finger, the keyboard or a screen reader. That makes it a button to all of them. `disabled(true)` turns it off.
+
+## Fields
+
+The app keeps the text of a field, and gets every change:
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Login {
+    name: String,
+    password: String,
+    sent: bool,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Name(String),
+    Password(String),
+    Send,
+}
+
+impl App for Login {
+    type Msg = Msg;
+    fn update(&mut self, msg: Msg, _: &mut Cx<Msg>) {
+        match msg {
+            // The app may change what was typed, or not take it.
+            Msg::Name(s) => self.name = s.to_lowercase(),
+            Msg::Password(s) => self.password = s,
+            Msg::Send => self.sent = true,
+        }
+    }
+    fn view(&self, env: &Env) -> El<Msg> {
+        col()
+            .gap(8.0)
+            .child(input(&self.name).key("name").label("Name").autofocus().on_input(Msg::Name))
+            .child(input(&self.password).key("password").label("Password").secret().on_input(Msg::Password).on_submit(Msg::Send))
+            .child(ui::primary(&env.theme, "Sign in", Msg::Send).disabled(self.name.is_empty()))
+            .maybe(self.sent.then(|| text("Welcome")))
+    }
+}
+
+let mut s = everglass::test(Login::default());
+s.type_text("Ada").unwrap();
+assert_eq!(s.find("#name").unwrap().value.as_deref(), Some("ada"));
+s.fill("#password", "correct horse").unwrap();
+assert!(!s.look().contains("correct horse"));
+s.key("enter").unwrap();
+assert!(s.find("label \"Welcome\"").is_ok());
+```
+
+`secret` hides what is typed from the screen, and leaves it out of pictures, recordings and every text an agent gets. `multiline` makes a field with several lines. `ui::number`, `ui::combo` and `everglass::DateField` are fields for numbers, choices and dates.
+
+## Keys
+
+`App::key` gets the keys that nothing on screen took. `primary` is Command on a Mac and Control elsewhere. A key in the menu bar works by itself:
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Editor {
+    saved: bool,
+    closed: bool,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Save,
+    Close,
+}
+
+impl App for Editor {
+    type Msg = Msg;
+    fn update(&mut self, msg: Msg, _: &mut Cx<Msg>) {
+        match msg {
+            Msg::Save => self.saved = true,
+            Msg::Close => self.closed = true,
+        }
+    }
+    fn menus(&self) -> Vec<Menu<Msg>> {
+        vec![Menu::new("File").item(Item::new("Save", Msg::Save).keys("primary+s"))]
+    }
+    fn key(&self, key: &Key, _: Mods) -> Option<Msg> {
+        (*key == Key::Escape).then_some(Msg::Close)
+    }
+    fn view(&self, _: &Env) -> El<Msg> {
+        col().maybe(self.saved.then(|| text("Saved"))).maybe(self.closed.then(|| text("Closed")))
+    }
+}
+
+let mut s = everglass::test(Editor::default());
+s.key("primary+s").unwrap();
+s.key("escape").unwrap();
+assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok());
+```
+
+`on_key` on an element gets keys while the keyboard is in it. `App::global_keys` lists keys that work while another app is in front.
+
+## Dragging, files and more
+
+| for | use |
+|---|---|
+| moving something with the pointer | `on_drag` |
+| carrying something from one place to another | `carries` and `takes` |
+| files let go over an element | `on_drop`, and `on_files_over` to show that it takes them |
+| pasting files or pictures | `on_paste` |
+| two fingers or the wheel to zoom | `on_zoom` |
+| a menu for the right mouse button or a long press | `context_menu` |
