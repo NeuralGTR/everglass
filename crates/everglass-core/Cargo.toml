@@ -1,0 +1,21 @@
+[package]
+name = "everglass-core"
+description = "The windowless heart of Everglass: elements, layout, text, input, motion, accessibility and audits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+accesskit.workspace = true
+kurbo.workspace = true
+fontique.workspace = true
+parley.workspace = true
+peniko.workspace = true
+taffy.workspace = true
+# Fonts for runs without a screen, so a picture is the same on every machine.
+epaint_default_fonts = "0.36"
+
+[lints]
+workspace = true

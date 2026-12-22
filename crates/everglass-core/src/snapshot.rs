@@ -1,0 +1,224 @@
+use accesskit::Role;
+use kurbo::Rect;
+
+use crate::el::Kind;
+use crate::runtime::{App, Node, NodeInfo, Runtime};
+
+/// What is different about an element between two moments.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Added(NodeInfo),
+    Removed(NodeInfo),
+    Moved { node: NodeInfo, from: Rect },
+    Renamed { node: NodeInfo, from: String },
+    Value { node: NodeInfo, from: Option<String> },
+    State { node: NodeInfo, what: String },
+}
+
+pub(crate) const HIDDEN: &str = "[secret]";
+
+impl Change {
+    /// What changed from `old` to `new`, in the order it is on screen.
+    pub fn between(old: &[NodeInfo], new: &[NodeInfo]) -> Vec<Change> {
+        let mut out = Vec::new();
+        // What came or went with something that already says its name needs no line of its own.
+        let told = |n: &NodeInfo, side: &[NodeInfo], other: &[NodeInfo]| {
+            let mut at = n.parent;
+            while let Some(p) = at.and_then(|p| side.iter().find(|n| n.id == p)).filter(|p| !other.iter().any(|o| o.id == p.id)) {
+                if !p.name.is_empty() {
+                    return true;
+                }
+                at = p.parent;
+            }
+            // A box that only arranges is told by what is in it.
+            n.name.is_empty() && n.value.is_none() && n.key.is_none() && n.role == accesskit::Role::GenericContainer
+        };
+        for n in new {
+            let Some(o) = old.iter().find(|o| o.id == n.id) else {
+                if !told(n, new, old) {
+                    out.push(Change::Added(n.clone()));
+                }
+                continue;
+            };
+            if o.name != n.name {
+                out.push(Change::Renamed { node: n.clone(), from: o.name.clone() });
+            }
+            if o.value != n.value {
+                out.push(Change::Value { node: n.clone(), from: o.value.clone() });
+            }
+            let mut what = Vec::new();
+            for (was, is, yes, no) in [
+                (o.focused, n.focused, "focused", "not focused"),
+                (o.disabled, n.disabled, "disabled", "enabled"),
+                (o.checked == Some(true), n.checked == Some(true), "on", "off"),
+            ] {
+                if was != is {
+                    what.push(if is { yes } else { no }.to_owned());
+                }
+            }
+            if let (Some(a), Some(b)) = (o.scroll, n.scroll)
+                && (a.0 - b.0).abs() > 0.5
+            {
+                what.push(format!("scrolled {:.0} to {:.0} of {:.0}", a.0, b.0, b.1));
+            }
+            if !what.is_empty() {
+                out.push(Change::State { node: n.clone(), what: what.join(", ") });
+            }
+            // Moved on its own, not along with what it is in.
+            let shift = |a: &NodeInfo, b: &NodeInfo| (b.rect.origin() - a.rect.origin(), b.rect.size() - a.rect.size());
+            let parents = n.parent.and_then(|p| Some((old.iter().find(|o| o.id == p)?, new.iter().find(|o| o.id == p)?)));
+            let (by, grown) = shift(o, n);
+            let along = parents.is_some_and(|(a, b)| {
+                let scrolled = b.scroll.map_or(0.0, |s| s.0) - a.scroll.map_or(0.0, |s| s.0);
+                let v = shift(a, b).0 - by;
+                v.x.abs() < 0.5 && (v.y - scrolled).abs() < 0.5
+            });
+            if (by.hypot() > 0.5 && !along) || grown.to_vec2().hypot() > 0.5 {
+                out.push(Change::Moved { node: n.clone(), from: o.rect });
+            }
+        }
+        for o in old.iter().filter(|o| !new.iter().any(|n| n.id == o.id)) {
+            if !told(o, old, new) {
+                out.push(Change::Removed(o.clone()));
+            }
+        }
+        out
+    }
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let who = |n: &NodeInfo| n.to_string();
+        let r = |r: &Rect| format!("{:.0},{:.0} {:.0}x{:.0}", r.x0, r.y0, r.width(), r.height());
+        match self {
+            Change::Added(n) => write!(f, "+ {}", who(n)),
+            Change::Removed(n) => write!(f, "- {}", who(n)),
+            Change::Moved { node, from } => write!(f, "~ {} moved from {}", who(node), r(from)),
+            Change::Renamed { node, from } => write!(f, "~ {} was {from:?}", who(node)),
+            Change::Value { node, from } => write!(f, "~ {} had {:?}", who(node), from.as_deref().unwrap_or("")),
+            Change::State { node, what } => write!(f, "~ {} is now {what}", who(node)),
+        }
+    }
+}
+
+/// One line: what it is, its name, how to refer to it, where it is and what state it is in.
+impl std::fmt::Display for NodeInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", role_name(self.role))?;
+        if !self.name.is_empty() {
+            write!(f, " {:?}", self.name)?;
+        }
+        if let Some(v) = &self.value {
+            write!(f, " = {v:?}")?;
+        }
+        write!(f, " {}", self.reference())?;
+        if let Some(k) = &self.key {
+            write!(f, " #{k}")?;
+        }
+        let r = self.rect;
+        write!(f, " {:.0},{:.0} {:.0}x{:.0}", r.x0, r.y0, r.width(), r.height())?;
+        let mut marks = Vec::new();
+        if self.focused {
+            marks.push("focused".to_owned());
+        }
+        if self.disabled {
+            marks.push("disabled".to_owned());
+        }
+        if let Some(c) = self.checked {
+            marks.push(if c { "on" } else { "off" }.to_owned());
+        }
+        if self.visible.area() <= 0.0 && r.area() > 0.0 {
+            marks.push("out of sight".to_owned());
+        }
+        if let Some((y, most)) = self.scroll.filter(|s| s.1 > 0.0) {
+            marks.push(format!("scrolled {y:.0} of {most:.0}"));
+        }
+        if !marks.is_empty() {
+            write!(f, " [{}]", marks.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+/// `TextInput` as `text-input`.
+pub(crate) fn role_name(r: Role) -> String {
+    let mut out = String::new();
+    for (i, c) in format!("{r:?}").chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('-');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+pub(crate) fn role<M>(n: &Node<M>) -> Role {
+    if let Some(r) = n.el.role {
+        return r;
+    }
+    match &n.el.kind {
+        _ if n.el.dismiss.is_some() => Role::Dialog,
+        _ if n.el.press.is_some() => Role::Button,
+        Kind::Text(_) => Role::Label,
+        Kind::Input { .. } if n.el.secret => Role::PasswordInput,
+        Kind::Input { multiline: true, .. } => Role::MultilineTextInput,
+        Kind::Input { .. } => Role::TextInput,
+        Kind::List { .. } => Role::List,
+        Kind::Box if n.el.scroll => Role::ScrollView,
+        Kind::Box => Role::GenericContainer,
+    }
+}
+
+impl<A: App> Runtime<A> {
+    fn words(&self, i: usize, out: &mut Vec<String>) {
+        let n = &self.nodes[i];
+        if let Kind::Text(spans) = &n.el.kind {
+            out.push(if n.secret { HIDDEN.to_owned() } else { spans.iter().map(|s| s.text.as_str()).collect() });
+        }
+        for c in &n.children {
+            self.words(*c, out);
+        }
+    }
+
+    pub(crate) fn name(&self, i: usize) -> String {
+        let n = &self.nodes[i];
+        if let Some(l) = &n.el.label {
+            return l.clone();
+        }
+        if let Kind::Input { placeholder, .. } = &n.el.kind {
+            return placeholder.clone();
+        }
+        if n.el.press.is_some() || matches!(n.el.kind, Kind::Text(_)) {
+            let mut words = Vec::new();
+            self.words(i, &mut words);
+            return words.join(" ");
+        }
+        String::new()
+    }
+
+    pub(crate) fn info(&self, i: usize) -> NodeInfo {
+        let n = &self.nodes[i];
+        let value = match &n.el.kind {
+            Kind::Input { value, .. } if n.secret && !value.is_empty() => Some(HIDDEN.to_owned()),
+            Kind::Input { value, .. } => Some(value.clone()),
+            _ => None,
+        };
+        let visible = n.rect.intersect(n.clip).intersect(Rect::from_origin_size((0.0, 0.0), self.env.size));
+        NodeInfo {
+            id: n.id,
+            parent: n.parent.map(|p| self.nodes[p].id),
+            key: n.el.key.clone(),
+            role: role(n),
+            name: self.name(i),
+            value,
+            rect: n.rect,
+            visible,
+            source: n.el.source,
+            pressable: n.el.press.is_some(),
+            focused: self.focused == Some(n.id),
+            disabled: n.disabled,
+            checked: n.el.checked,
+            scroll: self.scroll_of(i),
+        }
+    }
+}

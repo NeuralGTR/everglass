@@ -1,0 +1,18 @@
+[package]
+name = "everglass-agent"
+description = "Lets AI agents and tests use an Everglass app without a screen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+everglass-core.workspace = true
+everglass-paint.workspace = true
+png.workspace = true
+serde_json.workspace = true
+base64 = "0.22"

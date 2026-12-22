@@ -1,0 +1,60 @@
+# Using an app without a screen
+
+How AI agents, scripts and tests use an Everglass app.
+
+## Naming an element
+
+| Written | Finds |
+| --- | --- |
+| `#save` | the element with the key `save` |
+| `button "Save"` | a role and a name |
+| `"Save"` | a name; a part of it is enough when only one element has it |
+| `@k3f9ab` | a reference from `look`, which stays the same while the element does |
+
+When more than one element matches, nothing is done and the answer lists them.
+
+## Steps
+
+| Step | Does |
+| --- | --- |
+| `click #save` | brings it into sight and presses it |
+| `fill #name = Ada` | replaces the text of a field; `\n` is a new line |
+| `type hello` | types where the keyboard is |
+| `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
+| `scroll #list 300` | scrolls down so many pixels, or up when negative |
+| `wait 0.5` | lets the app's clock run |
+| `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
+
+After each step the app runs until nothing moves and its background work is back, for at most ten seconds.
+
+## On the command line
+
+Any app that starts with `everglass::run` takes these. `--help-agent` lists them.
+
+| Option | Does |
+| --- | --- |
+| `--agent` | serves the Model Context Protocol on standard input and output |
+| `--look` | prints the screen as text |
+| `--picture FILE` | saves a PNG |
+| `--audit`, `--audit-everywhere` | prints problems, and fails when there are any |
+| `--set`, `--do` | go before these, in any number; situations first, then steps in order |
+| `--system-fonts` | uses the computer's fonts instead of the built-in ones |
+
+An app served with `--agent` must not print to standard output itself; use standard error.
+
+To leave this out of a release, turn off the `agent` feature.
+
+## Tools over MCP
+
+| Tool | Gives |
+| --- | --- |
+| `look` | the screen as text |
+| `do` | takes steps, and says what changed |
+| `picture` | a PNG with secrets covered |
+| `audit` | problems, here or everywhere, with the line of code |
+| `source` | what is at a point, or an element, and the code that made it |
+| `as_test` | the steps so far as a Rust test |
+
+## What an agent can do
+
+An agent that uses an app does what a person at the keyboard could: the app's own work, such as saving files or sending requests, is real. Copying and opening links are not; they stay inside the session. Give an agent an app with test data when its actions matter.

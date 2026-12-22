@@ -1,0 +1,165 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
+use parley::style::{FontStyle, FontWeight};
+use parley::{Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext, LineHeight, StyleProperty};
+use peniko::Color;
+
+use crate::el::{Look, Span};
+use crate::runtime::Fonts;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Ink(pub [u8; 4]);
+
+pub(crate) type TextLayout = Layout<Ink>;
+
+pub(crate) fn ink(c: Color) -> Ink {
+    let c = c.to_rgba8();
+    Ink([c.r, c.g, c.b, c.a])
+}
+
+/// Everything needed to lay out a piece of text, apart from how wide it may be.
+pub(crate) struct Ask<'a> {
+    pub spans: Cow<'a, [Span]>,
+    pub look: &'a Look,
+    pub color: Color,
+    pub scale: f32,
+}
+
+/// Shapes text, and keeps what it shaped for the next frame.
+pub(crate) struct TextEngine {
+    fonts: FontContext,
+    layouts: LayoutContext<Ink>,
+    cache: HashMap<u64, (Rc<TextLayout>, u64)>,
+    frame: u64,
+    sans: &'static str,
+    mono: &'static str,
+}
+
+impl TextEngine {
+    pub fn new(which: Fonts) -> Self {
+        let mut fonts = FontContext::new();
+        let (sans, mono) = match which {
+            Fonts::System => ("system-ui, sans-serif", "ui-monospace, monospace"),
+            Fonts::Bundled => {
+                fonts.collection =
+                    parley::fontique::Collection::new(parley::fontique::CollectionOptions { system_fonts: false, ..Default::default() });
+                for data in [epaint_default_fonts::UBUNTU_LIGHT, epaint_default_fonts::HACK_REGULAR] {
+                    fonts.collection.register_fonts(peniko::Blob::from(data.to_vec()), None);
+                }
+                ("Ubuntu, Hack", "Hack")
+            }
+        };
+        Self { fonts, layouts: LayoutContext::new(), cache: HashMap::new(), frame: 0, sans, mono }
+    }
+
+    /// Forgets text that wasn't used lately.
+    pub fn next_frame(&mut self) {
+        self.frame += 1;
+        if self.cache.len() > 2000 {
+            let old = self.frame.saturating_sub(120);
+            self.cache.retain(|_, (_, used)| *used > old);
+        }
+    }
+
+    pub fn layout(&mut self, ask: &Ask<'_>, width: Option<f32>) -> Rc<TextLayout> {
+        let width = width.map(|w| w.max(0.0));
+        let mut h = DefaultHasher::new();
+        for s in ask.spans.iter() {
+            s.text.hash(&mut h);
+            (s.bold, s.italic, s.mono, s.underline, s.strike, s.color.map(|c| ink(c).0)).hash(&mut h);
+        }
+        let l = ask.look;
+        (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.center_text).hash(&mut h);
+        (ink(ask.color).0, ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
+        let key = h.finish();
+        if let Some((layout, used)) = self.cache.get_mut(&key) {
+            *used = self.frame;
+            return layout.clone();
+        }
+        let layout = Rc::new(self.shape(ask, width));
+        self.cache.insert(key, (layout.clone(), self.frame));
+        layout
+    }
+
+    fn shape(&mut self, ask: &Ask<'_>, width: Option<f32>) -> TextLayout {
+        let all: String = ask.spans.iter().map(|s| s.text.as_str()).collect();
+        let mut b = self.layouts.ranged_builder(&mut self.fonts, &all, 1.0, false);
+        let family = if ask.look.mono { self.mono } else { self.sans };
+        b.push_default(FontFamily::Source(family.into()));
+        b.push_default(StyleProperty::FontSize(ask.look.size * ask.scale));
+        b.push_default(StyleProperty::FontWeight(FontWeight::new(ask.look.weight)));
+        b.push_default(LineHeight::FontSizeRelative(ask.look.line_height));
+        b.push_default(StyleProperty::Brush(ink(ask.color)));
+        b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
+        let mut at = 0;
+        for s in ask.spans.iter() {
+            let range = at..at + s.text.len();
+            at = range.end;
+            if range.is_empty() {
+                continue;
+            }
+            if s.bold {
+                b.push(StyleProperty::FontWeight(FontWeight::new(ask.look.weight.max(650.0))), range.clone());
+            }
+            if s.italic {
+                b.push(StyleProperty::FontStyle(FontStyle::Italic), range.clone());
+            }
+            if s.mono {
+                b.push(FontFamily::Source(self.mono.into()), range.clone());
+            }
+            if s.underline {
+                b.push(StyleProperty::Underline(true), range.clone());
+            }
+            if s.strike {
+                b.push(StyleProperty::Strikethrough(true), range.clone());
+            }
+            if let Some(c) = s.color {
+                b.push(StyleProperty::Brush(ink(c)), range);
+            }
+        }
+        let mut layout = b.build(&all);
+        layout.break_all_lines(width);
+        let alignment = if ask.look.center_text { Alignment::Center } else { Alignment::Start };
+        layout.set_alignment(alignment, AlignmentOptions::default());
+        layout
+    }
+
+    /// One line that ends in an ellipsis when it is wider than `width`.
+    pub fn truncated(&mut self, ask: &Ask<'_>, width: f32) -> Rc<TextLayout> {
+        let whole = self.layout(ask, None);
+        if whole.full_width() <= width + 0.5 {
+            return whole;
+        }
+        let total: usize = ask.spans.iter().map(|s| s.text.chars().count()).sum();
+        let (mut lo, mut hi) = (0, total);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.layout(&cut(ask, mid), None).full_width() <= width {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        self.layout(&cut(ask, lo), None)
+    }
+}
+
+fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
+    let mut left = chars;
+    let mut spans = Vec::new();
+    for s in ask.spans.iter() {
+        let kept: String = s.text.chars().take(left).collect();
+        left -= kept.chars().count();
+        spans.push(Span { text: kept, ..s.clone() });
+        if left == 0 {
+            break;
+        }
+    }
+    if let Some(last) = spans.last_mut() {
+        last.text = format!("{}…", last.text.trim_end());
+    }
+    Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale }
+}

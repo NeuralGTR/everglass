@@ -1,0 +1,26 @@
+[package]
+name = "everglass-window"
+description = "Windows, graphics and system services for Everglass apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+everglass-core.workspace = true
+everglass-paint = { workspace = true, features = ["gpu"] }
+accesskit_winit.workspace = true
+kurbo.workspace = true
+pollster = "0.4"
+winit.workspace = true
+wgpu = "30"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+arboard = { workspace = true, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+
+[lints]
+workspace = true

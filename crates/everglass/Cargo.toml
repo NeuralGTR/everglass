@@ -1,0 +1,24 @@
+[package]
+name = "everglass"
+description = "A Rust UI framework for apps that people and AI agents can both use"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+
+[features]
+default = ["window", "agent"]
+# Opens windows. Without it an app only runs for agents and tests.
+window = ["dep:everglass-window"]
+# Lets an app be used without a screen: --agent, --look, --picture, --audit and --do.
+agent = ["dep:everglass-agent"]
+
+[dependencies]
+everglass-core.workspace = true
+everglass-agent = { workspace = true, optional = true }
+everglass-window = { workspace = true, optional = true }
+
+[lints]
+workspace = true

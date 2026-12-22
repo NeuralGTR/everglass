@@ -1,0 +1,99 @@
+# Everglass
+
+A Rust UI framework for apps that people and AI agents can both use.
+
+You write an app once. It opens in a window drawn by the graphics card, and the same program can be read, used, looked at and checked by an AI agent or a test on a machine with no screen.
+
+![A chat app made with Everglass](docs/images/chat.png)
+
+**Status: early.** The API will change. See [what works today](#what-works-today) before you build on it.
+
+## An app
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Counter(i32);
+
+impl App for Counter {
+    type Msg = i32;
+    fn update(&mut self, by: i32, _: &mut Cx<i32>) {
+        self.0 += by;
+    }
+    fn view(&self, env: &Env) -> El<i32> {
+        let button = |label, by| text(label).p(12.0).radius(8.0).fill(env.theme.surface).on_press(by);
+        row().center().gap(12.0).child(button("Less", -1)).child(text(self.0.to_string())).child(button("More", 1))
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    everglass::run("Counter", Counter::default())
+}
+```
+
+## What is different
+
+- **Every app is an agent's tool.** Start any app with `--agent` and it serves the Model Context Protocol: an agent can read the screen, press, type, take a picture and ask what changed. You write nothing for it.
+- **The audit is built in.** `--audit-everywhere` checks a screen on phone, tablet and computer sizes, each also dark, with large text, with longer (translated) words and right to left. It finds cut-off text, low contrast, small targets, missing names, overlaps and things out of the window, and gives the line of code for each.
+- **From a pixel to the code.** Every element knows the file and line that made it.
+- **An agent can't press what a person couldn't.** Steps go through the same hit test as a mouse, so a covered button is reported as covered, and by what.
+- **Secrets stay secret.** A field marked `.secret()` is left out of the text and covered in the pictures an agent gets.
+- **What was tried becomes a test.** The steps an agent took can be written out as a Rust test.
+- **The same everywhere.** Without a window an app has its own clock and built-in fonts, so the same steps make the same picture each time.
+- **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate.
+
+## Without a screen
+
+```bash
+cargo run -p notes -- --look
+```
+
+```bash
+cargo run -p notes -- --do 'fill #draft = Buy milk' --do 'key enter' --picture notes.png
+```
+
+```bash
+cargo run -p chat -- --set 'size 375x812, touch, dark' --audit
+```
+
+To give an app to an AI agent, add it as an MCP server whose command is your program with `--agent`. In a test:
+
+```rust
+let mut s = everglass::test(Notes::default());
+s.fill("#draft", "Buy milk")?;
+s.key("enter")?;
+s.click("check-box \"Buy milk\"")?;
+assert!(s.audit_everywhere().is_empty());
+```
+
+See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements are named.
+
+## What works today
+
+| | |
+| --- | --- |
+| Layout, text, styling, shadows, clipping, opacity | works |
+| Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
+| Scrolling, lists of any length, dialogs and drawers, keyboard focus, springs | works |
+| Screen readers | connected through AccessKit; not yet tried with each reader |
+| macOS | runs |
+| Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
+| iOS, Android | compile checks only; never run on a phone, and no packaging yet |
+| Images, selectable text outside fields, blur behind elements, several windows, menus | not there yet |
+
+## Crates
+
+| Crate | What it is |
+| --- | --- |
+| `everglass` | what an app depends on |
+| `everglass-core` | the app, layout, text, input, motion and audit; knows no window |
+| `everglass-paint` | drawing, on the processor or the graphics card |
+| `everglass-window` | windows, touch, clipboard and screen readers |
+| `everglass-agent` | use without a screen, and the MCP server |
+
+It stands on [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley), [Vello](https://github.com/linebender/vello), [winit](https://github.com/rust-windowing/winit), [wgpu](https://github.com/gfx-rs/wgpu) and [AccessKit](https://github.com/AccessKit/accesskit).
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you like. The built-in fonts come from `epaint_default_fonts` and keep their own licenses.
