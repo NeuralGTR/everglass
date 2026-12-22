@@ -88,6 +88,31 @@ fn text_and_pictures_with_room_inside_are_as_tall_as_what_is_in_them() {
 }
 
 #[test]
+fn lines_reach_the_end_of_the_longest_and_of_the_box() {
+    let page = || {
+        let line = |k: &str, words: String| row().key(k).fixed().child(text(words).mono().no_wrap());
+        let lines = |a: &str, b: &str| {
+            col().w_content().align(Align::Stretch).child(line(a, "short".into())).child(line(b, "a long line ".repeat(20)))
+        };
+        let few = |k: &str| col().w_content().align(Align::Stretch).child(line(k, "short".into()));
+        col()
+            .w(300.0)
+            .align(Align::Stretch)
+            .child(row().fixed().scroll_x().child(lines("a", "b")))
+            .child(col().fixed().scroll_x().child(lines("c", "d")))
+            .child(row().fixed().scroll_x().child(few("e")))
+            .child(col().fixed().scroll_x().child(few("f")))
+    };
+    let mut s = everglass::test(Shows(page));
+    let mut at = |k: &str| s.find(&format!("#{k}")).unwrap().rect;
+    for (short, long) in [("a", "b"), ("c", "d")] {
+        assert!(at(long).width() > 1000.0 && at(long).height() < 30.0, "{}", at(long));
+        assert_eq!(at(short).width(), at(long).width());
+    }
+    assert_eq!((at("e").width(), at("f").width()), (300.0, 300.0));
+}
+
+#[test]
 fn control_and_tab_are_the_apps_own_also_from_a_field() {
     #[derive(Default)]
     struct Tabs(i32, String);

@@ -1038,7 +1038,8 @@ impl<A: App> Runtime<A> {
             Kind::Code { look, .. } => self.states.get(&n.id).map_or(0, |s| s.code.size(look).1.to_bits()),
             kind => {
                 words = ask(n, &self.env).key();
-                let one_line = n.el.look.cut.is_some() || n.el.look.cells || matches!(kind, Kind::Input { multiline: false, .. });
+                let one_line =
+                    n.el.look.cut.is_some() || n.el.look.cells || n.el.look.no_wrap || matches!(kind, Kind::Input { multiline: false, .. });
                 let mut h = FxHasher::default();
                 (words, one_line, matches!(kind, Kind::Input { .. })).hash(&mut h);
                 h.finish()
@@ -1122,8 +1123,10 @@ impl<A: App> Runtime<A> {
                         };
                     }
                     let words = || Cow::Owned(ask(node, env));
-                    let one_line =
-                        node.el.look.cut.is_some() || node.el.look.cells || matches!(node.el.kind, Kind::Input { multiline: false, .. });
+                    let one_line = node.el.look.cut.is_some()
+                        || node.el.look.cells
+                        || node.el.look.no_wrap
+                        || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
                         _ if one_line => None,
                         (Some(w), _) => Some(w),
@@ -1288,7 +1291,11 @@ impl<A: App> Runtime<A> {
                     short = !Rc::ptr_eq(&shown, &text.layout(&ask, None));
                     shown
                 }
-                Kind::Text(_) => text.layout_known(node.words, || Cow::Owned(ask(node, env)), (!node.el.look.cells).then_some(width)),
+                Kind::Text(_) => text.layout_known(
+                    node.words,
+                    || Cow::Owned(ask(node, env)),
+                    (!node.el.look.cells && !node.el.look.no_wrap).then_some(width),
+                ),
                 Kind::Input { value, multiline, .. } => {
                     let layout = text.layout_known(node.words, || Cow::Owned(ask(node, env)), multiline.then_some(width));
                     if let Some(s) = states.get_mut(&node.id) {
@@ -1987,7 +1994,7 @@ impl<A: App> Runtime<A> {
         let mut o = r.origin();
         let Some(l) = &n.shown else { return o };
         let field = matches!(n.el.kind, Kind::Input { multiline: false, .. });
-        if self.env.right_to_left && (field || n.el.look.cut.is_some() && !n.el.look.cells) {
+        if self.env.right_to_left && (field || (n.el.look.cut.is_some() || n.el.look.no_wrap) && !n.el.look.cells) {
             // One line knows nothing of the room beside it.
             o.x += (r.width() - f64::from(l.full_width())).max(0.0);
         }

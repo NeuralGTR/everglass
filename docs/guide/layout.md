@@ -91,6 +91,8 @@ assert!(s.find("label \"Row 40000\"").is_ok());
 
 A list needs a height: from `h`, `h_full` or `grow`.
 
+For code or a table that scrolls sideways, put a `col().w_content()` in the box with `scroll_x`. It is as wide as its widest line and never narrower than the box, so what fills the shorter lines reaches the end too. `no_wrap` keeps text from breaking.
+
 ## Over everything
 
-`popup` opens a box beside an element and keeps it inside the window. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.
+`popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.

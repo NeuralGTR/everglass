@@ -417,6 +417,8 @@ pub(crate) struct Look {
     pub mono: bool,
     /// Every letter in a column of its own.
     pub cells: bool,
+    /// Lines end only where the text says so.
+    pub no_wrap: bool,
     pub center_text: bool,
     pub cut: Option<Cut>,
 }
@@ -580,6 +582,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             line_height: 1.45,
             mono: false,
             cells: false,
+            no_wrap: false,
             center_text: false,
             cut: None,
         },
@@ -969,6 +972,13 @@ impl<M> El<M> {
         self.style.size.width = percent(part);
         self
     }
+    /// As wide as its widest child needs, and never narrower than what it is in. In a box that
+    /// [scrolls sideways](Self::scroll_x), what fills its lines then reaches the end of the longest.
+    pub fn w_content(mut self) -> Self {
+        self.style.flex_shrink = 0.0;
+        self.style.min_size.width = percent(1.0_f32);
+        self.align_self(Align::Start)
+    }
     /// As tall as this part of what it is in. That has to have a height of its own.
     pub fn h_part(mut self, part: f32) -> Self {
         self.style.size.height = percent(part);
@@ -1116,6 +1126,12 @@ impl<M> El<M> {
     /// Its lines are in the middle.
     pub fn text_center(mut self) -> Self {
         self.look.center_text = true;
+        self
+    }
+    /// Its lines end only where the text has a new line, and none is cut: put it in something that scrolls sideways when it
+    /// can be too long.
+    pub fn no_wrap(mut self) -> Self {
+        self.look.no_wrap = true;
         self
     }
     /// One line, cut with an ellipsis when it doesn't fit.
