@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use peniko::Color;
 
+use crate::app::App;
 use crate::el::{Kind, Source};
-use crate::runtime::{App, Runtime, focusable, inner, reference};
+use crate::runtime::{Runtime, focusable, inner, pressable, reference};
 use crate::theme::{contrast, over};
 
 /// Something that is wrong with a screen whatever the app is.
@@ -21,6 +22,8 @@ pub enum Rule {
     NoName,
     /// Two things to press lie over each other.
     Overlap,
+    /// An element is larger than the box it is in, and lies over what comes next.
+    Spills,
     /// Siblings with one key: they would share their state.
     SameKey,
 }
@@ -61,10 +64,11 @@ impl<A: App> Runtime<A> {
             };
             let r = n.rect;
             let inside = |k: usize| self.nodes[k].el.scroll;
-            let mut scrolls = false;
+            let (mut scrolls, mut slides) = (false, false);
             let mut at = n.parent;
             while let Some(k) = at {
                 scrolls |= inside(k);
+                slides |= self.nodes[k].el.scroll_x;
                 at = self.nodes[k].parent;
             }
             if let (Kind::Text(_), Some(l)) = (&n.el.kind, &n.shown) {
@@ -83,9 +87,29 @@ impl<A: App> Runtime<A> {
                     say(Rule::Contrast, format!("{ratio:.1} to 1, needs {least}"));
                 }
             }
-            let shows = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. }) || n.el.press.is_some();
+            let shows = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. }) || pressable(n);
             let out_by = [window.x0 - r.x0, r.x1 - window.x1, window.y0 - r.y0, r.y1 - window.y1];
-            let worst = if scrolls { out_by[0].max(out_by[1]) } else { out_by.into_iter().fold(0.0, f64::max) };
+            let (across, along) = (out_by[0].max(out_by[1]), out_by[2].max(out_by[3]));
+            let worst = if slides { 0.0_f64 } else { across }.max(if scrolls { 0.0 } else { along });
+            if matches!(n.el.kind, Kind::Image { .. }) && info.name.trim().is_empty() && self.up(i, pressable).is_none() {
+                say(Rule::NoName, "say what the picture shows with a label".into());
+            }
+            let draws = shows || matches!(n.el.kind, Kind::Image { .. }) || n.el.look.fill.is_some() || n.el.look.paint.is_some();
+            let placed = n.el.layer || n.el.style.position == taffy::Position::Absolute;
+            if n.el.style.position == taffy::Position::Absolute
+                && n.el.anchor.is_none()
+                && n.parent.is_some_and(|p| r.area() > 0.0 && self.nodes[p].rect.intersect(r).area() <= 0.0)
+            {
+                say(Rule::Spills, "placed outside its box altogether".into());
+            }
+            if let Some(p) = n.parent.map(|p| &self.nodes[p]).filter(|_| draws && !placed && r.area() > 0.0) {
+                let cuts = p.el.scroll || p.el.scroll_x || p.el.clip;
+                let b = p.rect;
+                let by = [b.x0 - r.x0, r.x1 - b.x1, b.y0 - r.y0, r.y1 - b.y1].into_iter().fold(0.0, f64::max);
+                if by > 1.0 && !cuts {
+                    say(Rule::Spills, format!("{by:.0} outside its box"));
+                }
+            }
             if shows && r.area() > 0.0 && worst > 1.0 {
                 say(Rule::OffScreen, format!("{worst:.0} outside the window"));
             }

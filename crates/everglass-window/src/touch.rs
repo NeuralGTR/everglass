@@ -15,6 +15,9 @@ struct Finger {
     at: f64,
     speed: Vec2,
     scrolling: bool,
+    /// It holds something that is dragged.
+    drags: bool,
+    since: f64,
 }
 
 struct Thrown {
@@ -26,12 +29,25 @@ struct Thrown {
 /// How far a finger may slip and still be pressing.
 const SLIP: f64 = 8.0;
 
+/// How long a finger rests to mean the other mouse button.
+const HOLD: f64 = 0.5;
+
 impl Touches {
     pub fn touch(&mut self, id: u64, phase: TouchPhase, p: Point, now: f64, app: &mut dyn Drive) {
         match (phase, &mut self.finger) {
             (TouchPhase::Started, None) => {
                 self.thrown = None;
-                self.finger = Some(Finger { id, from: p, last: p, at: now, speed: Vec2::ZERO, scrolling: false });
+                let drags = app.drags(p);
+                if drags {
+                    app.handle(Input::Down { at: p, clicks: 1, shift: false });
+                }
+                self.finger = Some(Finger { id, from: p, last: p, at: now, speed: Vec2::ZERO, scrolling: false, drags, since: now });
+            }
+            (TouchPhase::Moved, Some(f)) if f.id == id && f.drags => app.handle(Input::Move(p)),
+            (TouchPhase::Ended | TouchPhase::Cancelled, Some(f)) if f.id == id && f.drags => {
+                app.handle(Input::Up(p));
+                app.handle(Input::Leave);
+                self.finger = None;
             }
             (TouchPhase::Moved, Some(f)) if f.id == id => {
                 f.scrolling |= (p - f.from).hypot() > SLIP;
@@ -44,7 +60,9 @@ impl Touches {
                 }
             }
             (TouchPhase::Ended, Some(f)) if f.id == id => {
-                if !f.scrolling {
+                if !f.scrolling && now - f.since > HOLD {
+                    app.handle(Input::Context(p));
+                } else if !f.scrolling {
                     app.handle(Input::Down { at: p, clicks: 1, shift: false });
                     app.handle(Input::Up(p));
                     app.handle(Input::Leave);

@@ -8,16 +8,42 @@ pub enum Step {
     Scroll(String, f64),
     Wait(f64),
     Set(String),
+    RightClick(String),
+    Hover(String),
+    /// By so many pixels right and down.
+    Drag(String, f64, f64),
+    /// Sets the number of a slider.
+    Put(String, f64),
+    /// Lets files go over an element.
+    Drop(String, Vec<String>),
+    /// Answers the app's question for files; none cancels.
+    Files(Vec<String>),
+    /// Chooses from the menu bar: `File > Save`.
+    Choose(String),
+    /// Goes to another window of the app: its key, or `main`.
+    Window(String),
+    /// Closes the window in front.
+    Close,
+}
+
+fn paths(s: &str) -> Vec<String> {
+    s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(Into::into).collect()
 }
 
 impl Step {
     /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `wait 0.5`
-    /// or `set size 375x812, dark`.
+    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `put #volume = 30`,
+    /// `drop #photos = a.png, b.png`, `files a.png`, `choose File > Save`, `window settings` or `close`.
     pub fn parse(line: &str) -> Result<Step, String> {
         let line = line.trim();
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
         let bad = |why: &str| Err(format!("Can't read the step {line:?}: {why}."));
+        match verb {
+            "close" => return Ok(Step::Close),
+            "files" => return Ok(Step::Files(paths(rest))),
+            _ => {}
+        }
         if rest.is_empty() {
             return bad("it is a verb and what to do it to, like click #save");
         }
@@ -38,7 +64,31 @@ impl Step {
                 _ => return bad("write wait 0.5, in seconds"),
             },
             "set" => Step::Set(rest.into()),
-            _ => return bad("the verbs are click, fill, type, key, scroll, wait and set"),
+            "right-click" => Step::RightClick(rest.into()),
+            "hover" => Step::Hover(rest.into()),
+            "drag" => {
+                let mut parts = rest.rsplitn(3, ' ');
+                let (y, x, s) = (parts.next(), parts.next(), parts.next());
+                match (s, x.and_then(|x| x.parse().ok()), y.and_then(|y| y.parse().ok())) {
+                    (Some(s), Some(x), Some(y)) => Step::Drag(s.trim().into(), x, y),
+                    _ => return bad("write drag #handle 40 0, in pixels right and down"),
+                }
+            }
+            "put" => match rest.rsplit_once('=').and_then(|(s, v)| Some((s, v.trim().parse().ok()?))) {
+                Some((s, v)) => Step::Put(s.trim().into(), v),
+                None => return bad("write put #volume = 30"),
+            },
+            "drop" => match rest.split_once('=') {
+                Some((s, f)) if !paths(f).is_empty() => Step::Drop(s.trim().into(), paths(f)),
+                _ => return bad("write drop #photos = a.png, b.png"),
+            },
+            "choose" => Step::Choose(rest.into()),
+            "window" => Step::Window(rest.into()),
+            _ => {
+                return bad(
+                    "the verbs are click, right-click, hover, drag, fill, type, key, scroll, put, drop, files, choose, window, close, wait and set",
+                );
+            }
         })
     }
 
@@ -51,6 +101,7 @@ impl Step {
             Step::Scroll(s, by) => format!("s.scroll({s:?}, {by:?}).unwrap()"),
             Step::Wait(t) => format!("s.wait({t:?})"),
             Step::Set(w) => format!("s.set({w:?}).unwrap()"),
+            other => format!("s.step({:?}).unwrap()", other.to_string()),
         }
     }
 }
@@ -65,6 +116,15 @@ impl std::fmt::Display for Step {
             Step::Scroll(s, by) => write!(f, "scroll {s} {by}"),
             Step::Wait(t) => write!(f, "wait {t}"),
             Step::Set(w) => write!(f, "set {w}"),
+            Step::RightClick(s) => write!(f, "right-click {s}"),
+            Step::Hover(s) => write!(f, "hover {s}"),
+            Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),
+            Step::Put(s, v) => write!(f, "put {s} = {v}"),
+            Step::Drop(s, p) => write!(f, "drop {s} = {}", p.join(", ")),
+            Step::Files(p) => write!(f, "files {}", p.join(", ")),
+            Step::Choose(p) => write!(f, "choose {p}"),
+            Step::Window(k) => write!(f, "window {k}"),
+            Step::Close => write!(f, "close"),
         }
     }
 }

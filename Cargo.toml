@@ -19,6 +19,7 @@ accesskit = "0.25"
 accesskit_winit = "0.34"
 arboard = { version = "3", default-features = false }
 glifo = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 kurbo = "0.13"
 # Finds the system's fonts through a library loaded at run time, so Linux needs nothing installed to build.
 fontique = { version = "0.14", features = ["fontconfig-dlopen"] }

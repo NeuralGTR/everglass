@@ -3,105 +3,233 @@
 //! The processor and the graphics card are driven by the same drawing code, so a picture made without a screen shows
 //! what the window shows.
 
-use everglass_core::{Canvas, Color, GlyphRun, Rect};
+use everglass_core::{Drawing, Image, Op, Paint, Rect};
 use kurbo::{Affine, Diagonal2, RoundedRect, Shape, Stroke};
-
-macro_rules! painter {
-    ($(#[$doc:meta])* $name:ident, $scene:ty, $resources:ty) => {
-        $(#[$doc])*
-        pub struct $name<'a> {
-            scene: &'a mut $scene,
-            resources: &'a mut $resources,
-        }
-
-        impl<'a> $name<'a> {
-            /// `scale` is how many physical pixels a logical one is.
-            pub fn new(scene: &'a mut $scene, resources: &'a mut $resources, scale: f64) -> Self {
-                scene.set_transform(Affine::scale(scale));
-                Self { scene, resources }
-            }
-        }
-
-        impl Canvas for $name<'_> {
-            fn fill(&mut self, rect: Rect, radius: f64, color: Color) {
-                self.scene.set_paint(color);
-                if radius > 0.0 {
-                    self.scene.fill_path(&rounded(rect, radius));
-                } else {
-                    self.scene.fill_rect(&rect);
-                }
-            }
-
-            fn stroke(&mut self, rect: Rect, radius: f64, width: f64, color: Color) {
-                self.scene.set_paint(color);
-                self.scene.set_stroke(Stroke::new(width));
-                // Inside the box, as its layout counts it.
-                let r = rect.inset(-width / 2.0);
-                self.scene.stroke_path(&rounded(r, (radius - width / 2.0).max(0.0)));
-            }
-
-            fn shadow(&mut self, rect: Rect, radius: f64, blur: f64, color: Color) {
-                self.scene.set_paint(color);
-                self.scene.fill_blurred_rounded_rect(&rect, radius as f32, (blur / 2.0) as f32);
-            }
-
-            fn glyphs(&mut self, run: GlyphRun<'_>) {
-                self.scene.set_paint(run.color);
-                let mut b = self.scene.glyph_run(self.resources, run.font).font_size(run.size).hint(false).normalized_coords(run.coords);
-                if let Some(degrees) = run.skew {
-                    b = b.glyph_transform(Affine::skew(f64::from(degrees).to_radians().tan(), 0.0));
-                }
-                if run.embolden {
-                    let by = f64::from(run.size) / 48.0;
-                    b = b.font_embolden(glifo::FontEmbolden::new(Diagonal2::new(by, by)));
-                }
-                // A letter that can't be drawn leaves a gap; the rest of the text still shows.
-                let _ = b.fill_glyphs(run.glyphs.iter().map(|(id, x, y)| glifo::Glyph { id: *id, x: *x, y: *y }));
-            }
-
-            fn push_clip(&mut self, rect: Rect, radius: f64) {
-                if radius > 0.0 {
-                    self.scene.push_clip_path(&rounded(rect, radius));
-                } else {
-                    self.scene.push_clip_rect(&rect);
-                }
-            }
-
-            fn pop_clip(&mut self) {
-                self.scene.pop_clip();
-            }
-
-            fn push_opacity(&mut self, opacity: f32) {
-                self.scene.push_opacity_layer(opacity);
-            }
-
-            fn pop_opacity(&mut self) {
-                self.scene.pop_layer();
-            }
-        }
-    };
-}
+use peniko::color::DynamicColor;
+use peniko::{ColorStop, Gradient, ImageBrush, ImageQuality, ImageSampler};
 
 fn rounded(r: Rect, radius: f64) -> kurbo::BezPath {
     let radius = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
     RoundedRect::from_rect(r, radius).to_path(0.05)
 }
 
+/// The colours along a line through the middle of the box, long enough to reach its corners.
+fn gradient(rect: Rect, angle: f64, stops: &[(f32, everglass_core::Color)]) -> Gradient {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let half = (rect.width() * cos.abs() + rect.height() * sin.abs()) / 2.0;
+    let by = kurbo::Vec2::new(cos, sin) * half;
+    let mut g = Gradient::new_linear(rect.center() - by, rect.center() + by);
+    g.stops.extend(stops.iter().map(|(at, c)| ColorStop { offset: at.clamp(0.0, 1.0), color: DynamicColor::from_alpha_color(*c) }));
+    g
+}
+
+/// How the pushes that are open at a point have to be undone.
+#[derive(Clone, Copy)]
+enum Open {
+    Clip,
+    Opacity,
+    Move(Affine),
+}
+
+macro_rules! painter {
+    ($(#[$doc:meta])* $name:ident, $vello:ident, $source:expr) => {
+        $(#[$doc])*
+        pub fn $name(scene: &mut $vello::Scene2, resources: &mut $vello::Resources, scale: f64, drawing: &Drawing) {
+            use $vello::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+            type Scene = $vello::Scene2;
+            type Resources = $vello::Resources;
+
+            fn play(scene: &mut Scene, resources: &mut Resources, scale: f64, ops: &[Op], only: Option<Rect>, depth: u8) {
+                let base = Affine::scale(scale);
+                let mut to = base;
+                let mut open: Vec<Open> = Vec::new();
+                scene.set_transform(to);
+                for (k, op) in ops.iter().enumerate() {
+                    if let (Some(only), Some(b)) = (only, op.bounds())
+                        && (to.transform_rect_bbox(b)).intersect(only).area() <= 0.0
+                    {
+                        continue;
+                    }
+                    match op {
+                        Op::Fill { rect, radius, paint } => {
+                            match paint {
+                                Paint::Solid(c) => scene.set_paint(*c),
+                                Paint::Linear { angle, stops } => scene.set_paint(gradient(*rect, *angle, stops)),
+                            }
+                            if *radius > 0.0 { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
+                        }
+                        Op::Stroke { rect, radius, width, color } => {
+                            scene.set_paint(*color);
+                            scene.set_stroke(Stroke::new(*width));
+                            // Inside the box, as its layout counts it.
+                            scene.stroke_path(&rounded(rect.inset(-width / 2.0), (radius - width / 2.0).max(0.0)));
+                        }
+                        Op::Shadow { rect, radius, blur, color } => {
+                            scene.set_paint(*color);
+                            scene.fill_blurred_rounded_rect(rect, *radius as f32, (blur / 2.0) as f32);
+                        }
+                        Op::Words(words) => {
+                            let mut lines = Vec::new();
+                            words.each(
+                                |run| {
+                                    scene.set_paint(run.color);
+                                    let mut b =
+                                        scene.glyph_run(resources, run.font).font_size(run.size).hint(false).normalized_coords(run.coords);
+                                    if let Some(degrees) = run.skew {
+                                        b = b.glyph_transform(Affine::skew(f64::from(degrees).to_radians().tan(), 0.0));
+                                    }
+                                    if run.embolden {
+                                        let by = f64::from(run.size) / 48.0;
+                                        b = b.font_embolden(glifo::FontEmbolden::new(Diagonal2::new(by, by)));
+                                    }
+                                    // A letter that can't be drawn leaves a gap; the rest of the text still shows.
+                                    let _ = b.fill_glyphs(run.glyphs.iter().map(|(id, x, y)| glifo::Glyph { id: *id, x: *x, y: *y }));
+                                },
+                                |rect, color| lines.push((rect, color)),
+                            );
+                            for (rect, color) in lines {
+                                scene.set_paint(color);
+                                scene.fill_rect(&rect);
+                            }
+                        }
+                        Op::Image { image, rect, radius } => {
+                            let image = image.at_width(rect.width() * scale);
+                            let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+                            let sampler = ImageSampler { quality: ImageQuality::Medium, ..Default::default() };
+                            scene.set_paint(ImageBrush { image: $source(&image), sampler });
+                            scene.set_paint_transform(
+                                Affine::translate(rect.origin().to_vec2()) * Affine::scale_non_uniform(rect.width() / w, rect.height() / h),
+                            );
+                            if *radius > 0.0 { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
+                            scene.reset_paint_transform();
+                        }
+                        Op::Path { path, to: place, width, color } => {
+                            scene.set_paint(*color);
+                            scene.set_transform(to * *place);
+                            match width {
+                                Some(w) => {
+                                    scene.set_stroke(Stroke::new(*w).with_caps(kurbo::Cap::Round).with_join(kurbo::Join::Round));
+                                    scene.stroke_path(path);
+                                }
+                                None => scene.fill_path(path),
+                            }
+                            scene.set_transform(to);
+                        }
+                        // What is behind is drawn once more, blurred. Glass behind glass is left out of that.
+                        Op::Glass { rect, radius, blur } if depth == 0 => {
+                            let deviation = blur / 2.0 * scale;
+                            // A plain clip doesn't hold what a filter spreads; a layer does.
+                            scene.push_clip_layer(&rounded(*rect, *radius));
+                            scene.set_transform(base);
+                            scene.push_filter_layer(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+                                deviation as f32,
+                                EdgeMode::None,
+                            )));
+                            let near = to.transform_rect_bbox(*rect).inflate(deviation * 3.0, deviation * 3.0);
+                            // It reaches past the window's edge too, or the blur would fade there.
+                            if let Some(Op::Fill { paint: Paint::Solid(c), .. }) = ops.first() {
+                                scene.set_transform(Affine::IDENTITY);
+                                scene.set_paint(*c);
+                                scene.fill_rect(&near);
+                            }
+                            play(scene, resources, scale, &ops[..k], Some(near), depth + 1);
+                            scene.pop_layer();
+                            scene.pop_layer();
+                            scene.set_transform(to);
+                        }
+                        Op::Glass { .. } => {}
+                        Op::PushClip { rect, radius } => {
+                            if *radius > 0.0 { scene.push_clip_path(&rounded(*rect, *radius)) } else { scene.push_clip_rect(rect) }
+                            open.push(Open::Clip);
+                        }
+                        Op::PushOpacity(o) => {
+                            scene.push_opacity_layer(*o);
+                            open.push(Open::Opacity);
+                        }
+                        Op::PushMove(by) => {
+                            open.push(Open::Move(to));
+                            to *= *by;
+                            scene.set_transform(to);
+                        }
+                        Op::Pop => match open.pop() {
+                            Some(Open::Clip) => scene.pop_clip(),
+                            Some(Open::Opacity) => scene.pop_layer(),
+                            Some(Open::Move(was)) => {
+                                to = was;
+                                scene.set_transform(to);
+                            }
+                            None => {}
+                        },
+                    }
+                }
+                for o in open.into_iter().rev() {
+                    match o {
+                        Open::Clip => scene.pop_clip(),
+                        Open::Opacity => scene.pop_layer(),
+                        Open::Move(_) => {}
+                    }
+                }
+            }
+            play(scene, resources, scale, drawing, None, 0);
+        }
+    };
+}
+
+#[cfg(feature = "cpu")]
+mod cpu {
+    pub use vello_cpu::*;
+    pub type Scene2 = vello_cpu::RenderContext;
+
+    pub fn source(i: &super::Image) -> ImageSource {
+        let about = PixelMetadata { may_have_transparency: i.has_clear_parts(), alpha_type: peniko::ImageAlphaType::AlphaPremultiplied };
+        let pixels = Pixmap::from_parts(i.pixels().as_ref().clone(), i.width() as u16, i.height() as u16, about);
+        ImageSource::Pixmap(std::sync::Arc::new(pixels))
+    }
+}
+
+#[cfg(feature = "gpu")]
+mod gpu {
+    pub use vello_gpu::*;
+    pub type Scene2 = vello_gpu::Scene;
+
+    pub fn source(i: &super::Image) -> ImageSource {
+        ImageSource::ExternalTexture {
+            id: TextureId(i.id()),
+            source_region: TextureRegion::Full,
+            may_have_transparency: i.has_clear_parts(),
+        }
+    }
+}
+
 #[cfg(feature = "cpu")]
 painter!(
     /// Paints with the processor: no window, screen or graphics card needed.
-    CpuCanvas,
-    vello_cpu::RenderContext,
-    vello_cpu::Resources
+    paint_cpu,
+    cpu,
+    cpu::source
 );
 
 #[cfg(feature = "gpu")]
 painter!(
-    /// Paints with the graphics card.
-    GpuCanvas,
-    vello_gpu::Scene,
-    vello_gpu::Resources
+    /// Paints with the graphics card. Pictures have to be bound as textures under their [`id`](Image::id).
+    paint_gpu,
+    gpu,
+    gpu::source
 );
+
+/// The pictures a drawing shows, at the size it shows them.
+pub fn images(drawing: &Drawing, scale: f64) -> Vec<Image> {
+    let mut out: Vec<Image> = Vec::new();
+    for op in drawing {
+        if let Op::Image { image, rect, .. } = op {
+            let image = image.at_width(rect.width() * scale);
+            if !out.contains(&image) {
+                out.push(image);
+            }
+        }
+    }
+    out
+}
 
 #[cfg(feature = "cpu")]
 pub use vello_cpu;
@@ -120,14 +248,50 @@ pub struct Picture {
 /// Paints the app as it is now, without a screen.
 #[cfg(feature = "cpu")]
 pub fn picture(app: &mut dyn everglass_core::Drive, mode: everglass_core::PaintMode) -> Picture {
+    let drawing = app.paint(mode);
     let (size, scale) = (app.env().size, app.env().scale);
     let side = |v: f64| (v * scale).round().clamp(1.0, 16384.0) as u16;
     let (width, height) = (side(size.width), side(size.height));
     let mut scene = vello_cpu::RenderContext::new(width, height);
     let mut resources = vello_cpu::Resources::new();
-    app.paint(&mut CpuCanvas::new(&mut scene, &mut resources, scale), mode);
+    paint_cpu(&mut scene, &mut resources, scale, &drawing);
     let mut out = vello_cpu::Pixmap::new(width, height);
     scene.flush();
     scene.render(&mut out, &mut resources);
     Picture { width, height, rgba: out.take_rgba8(peniko::ImageAlphaType::Alpha) }
+}
+
+#[cfg(all(test, feature = "cpu"))]
+mod tests {
+    use super::*;
+    use everglass_core::{Color, Size};
+
+    fn draw(drawing: &Drawing) -> Vec<[u8; 4]> {
+        let size = Size::new(80.0, 40.0);
+        let mut scene = vello_cpu::RenderContext::new(size.width as u16, size.height as u16);
+        let mut resources = vello_cpu::Resources::new();
+        paint_cpu(&mut scene, &mut resources, 1.0, drawing);
+        let mut out = vello_cpu::Pixmap::new(size.width as u16, size.height as u16);
+        scene.flush();
+        scene.render(&mut out, &mut resources);
+        out.take_rgba8(peniko::ImageAlphaType::Alpha).as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn glass_blurs_what_is_behind_it_and_nothing_else() {
+        let fill = |rect, c| Op::Fill { rect, radius: 0.0, paint: Paint::Solid(c) };
+        // Black on the left, white on the right.
+        let mut drawing = vec![fill(Rect::new(0.0, 0.0, 80.0, 40.0), Color::BLACK), fill(Rect::new(40.0, 0.0, 80.0, 40.0), Color::WHITE)];
+        let plain = draw(&drawing);
+        drawing.push(Op::Glass { rect: Rect::new(20.0, 10.0, 60.0, 30.0), radius: 0.0, blur: 12.0 });
+        let glass = draw(&drawing);
+        let at = |x: usize, y: usize| glass[y * 80 + x][0];
+        assert!((40..120).contains(&at(38, 20)) && (135..215).contains(&at(42, 20)), "{} {}", at(38, 20), at(42, 20));
+        for (i, (a, b)) in plain.iter().zip(&glass).enumerate() {
+            let (x, y) = (i % 80, i / 80);
+            if !(20..60).contains(&x) || !(10..30).contains(&y) {
+                assert_eq!(a, b, "at {x},{y}");
+            }
+        }
+    }
 }

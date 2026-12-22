@@ -1,0 +1,178 @@
+use std::rc::Rc;
+use std::sync::Arc;
+
+use kurbo::{Affine, BezPath, Point, Rect, Shape};
+use parley::PositionedLayoutItem;
+use peniko::{Color, FontData};
+
+use crate::image::Image;
+use crate::text::{Ink, TextLayout};
+
+/// Who a picture is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaintMode {
+    /// The person at the screen.
+    Screen,
+    /// An agent, a test or a bug report: anything marked [`secret`](crate::El::secret) is covered.
+    Shared,
+}
+
+/// What an area is painted with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paint {
+    Solid(Color),
+    /// Colours along a line. The angle is in degrees: 0 runs to the right, 90 down.
+    Linear {
+        angle: f64,
+        stops: Vec<(f32, Color)>,
+    },
+}
+
+/// Letters of one font, ready to draw.
+pub struct GlyphRun<'a> {
+    pub font: &'a FontData,
+    pub size: f32,
+    pub coords: &'a [i16],
+    /// Slant a font without an italic, in degrees.
+    pub skew: Option<f32>,
+    /// Thicken a font without a bold.
+    pub embolden: bool,
+    pub color: Color,
+    /// Glyph id, x and y of its origin.
+    pub glyphs: &'a [(u32, f32, f32)],
+}
+
+/// Text that was laid out, at a place.
+#[derive(Clone)]
+pub struct Words {
+    pub(crate) layout: Rc<TextLayout>,
+    pub at: Point,
+}
+
+impl PartialEq for Words {
+    fn eq(&self, o: &Self) -> bool {
+        // Layouts are kept from frame to frame, so the same text is the same layout.
+        Rc::ptr_eq(&self.layout, &o.layout) && self.at == o.at
+    }
+}
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Words at {:?}", self.at)
+    }
+}
+
+/// One thing to draw. Coordinates are logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Fill {
+        rect: Rect,
+        radius: f64,
+        paint: Paint,
+    },
+    Stroke {
+        rect: Rect,
+        radius: f64,
+        width: f64,
+        color: Color,
+    },
+    Shadow {
+        rect: Rect,
+        radius: f64,
+        blur: f64,
+        color: Color,
+    },
+    Words(Words),
+    Image {
+        image: Image,
+        rect: Rect,
+        radius: f64,
+    },
+    Path {
+        path: Arc<BezPath>,
+        to: Affine,
+        /// Drawn as a line this wide, or filled.
+        width: Option<f64>,
+        color: Color,
+    },
+    /// Blurs everything drawn so far, inside this box: glass.
+    Glass {
+        rect: Rect,
+        radius: f64,
+        blur: f64,
+    },
+    PushClip {
+        rect: Rect,
+        radius: f64,
+    },
+    PushOpacity(f32),
+    PushMove(Affine),
+    /// Ends the last clip, opacity or move.
+    Pop,
+}
+
+impl Op {
+    pub fn is_push(&self) -> bool {
+        matches!(self, Op::PushClip { .. } | Op::PushOpacity(_) | Op::PushMove(_))
+    }
+
+    /// The box it draws in; none for what changes how others draw.
+    pub fn bounds(&self) -> Option<Rect> {
+        Some(match self {
+            Op::Fill { rect, .. } | Op::Stroke { rect, .. } | Op::Image { rect, .. } | Op::Glass { rect, .. } => *rect,
+            Op::Shadow { rect, blur, .. } => rect.inflate(*blur * 1.5, *blur * 1.5),
+            Op::Words(w) => {
+                let (wide, tall) = (f64::from(w.layout.width().max(w.layout.full_width())), f64::from(w.layout.height()));
+                // Letters may lean out of their box.
+                Rect::from_origin_size(w.at, (wide, tall)).inflate(tall.min(24.0), 4.0)
+            }
+            Op::Path { path, to, width, .. } => {
+                let w = width.unwrap_or(0.0);
+                to.transform_rect_bbox(path.bounding_box().inflate(w, w))
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// A frame: what to draw, in order. Two frames that are equal look the same.
+pub type Drawing = Vec<Op>;
+
+impl Words {
+    /// Hands over the letters, run by run, and the lines under and through them.
+    pub fn each(&self, mut letters: impl FnMut(GlyphRun<'_>), mut line: impl FnMut(Rect, Color)) {
+        let o = self.at;
+        let mut glyphs = Vec::new();
+        for item in self.layout.lines().flat_map(|l| l.items().collect::<Vec<_>>()) {
+            let PositionedLayoutItem::GlyphRun(g) = item else { continue };
+            let (run, style) = (g.run(), g.style());
+            let Ink([r, gr, b, a]) = style.brush;
+            let color = Color::from_rgba8(r, gr, b, a);
+            glyphs.clear();
+            glyphs.extend(g.positioned_glyphs().map(|p| (p.id, p.x + o.x as f32, p.y + o.y as f32)));
+            let how = run.synthesis();
+            let coords: Vec<i16> = run.normalized_coords().iter().map(|c| c.to_bits()).collect();
+            letters(GlyphRun {
+                font: run.font(),
+                size: run.font_size(),
+                coords: &coords,
+                skew: how.skew(),
+                embolden: how.embolden(),
+                color,
+                glyphs: &glyphs,
+            });
+            let m = run.font_metrics();
+            let mut rule = |offset: f32, size: f32| {
+                let x = o.x + f64::from(g.offset());
+                let y = o.y + f64::from(g.baseline() - offset);
+                line(Rect::new(x, y, x + f64::from(g.advance()), y + f64::from(size.max(1.0))), color);
+            };
+            if style.underline.is_some() {
+                rule(m.underline_offset, m.underline_size);
+            }
+            if style.strikethrough.is_some() {
+                rule(m.strikethrough_offset, m.strikethrough_size);
+            }
+        }
+    }
+}

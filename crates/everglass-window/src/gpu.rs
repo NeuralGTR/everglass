@@ -1,9 +1,9 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use everglass_core::{Drive, PaintMode};
-use everglass_paint::GpuCanvas;
+use everglass_core::{Drawing, Image};
 use everglass_paint::vello_gpu::{
-    RenderOptions, RenderSize, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings,
+    RenderOptions, RenderSize, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId,
 };
 
 use winit::window::Window;
@@ -18,7 +18,12 @@ struct Painter {
     resources: Resources,
     depth: wgpu::TextureView,
     scene: Scene,
+    /// Pictures on the graphics card, and how many frames ago each was last shown.
+    pictures: HashMap<u64, (wgpu::TextureView, u32)>,
 }
+
+/// A picture leaves the graphics card after this many frames without it.
+const KEEP: u32 = 120;
 
 fn side(v: u32) -> u16 {
     v.clamp(1, 16384) as u16
@@ -34,7 +39,7 @@ impl Painter {
         let (width, height) = (side(width), side(height));
         let (renderer, resources) = Renderer::new(&device, &queue, &RenderTargetConfig { format, width, height });
         let depth = renderer.create_depth_texture_view(&RenderSize { width, height });
-        Ok(Self { device, queue, renderer, resources, depth, scene: Scene::new(width, height) })
+        Ok(Self { device, queue, renderer, resources, depth, scene: Scene::new(width, height), pictures: HashMap::new() })
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -43,15 +48,50 @@ impl Painter {
         self.scene = Scene::new(width, height);
     }
 
-    fn draw(&mut self, app: &mut dyn Drive, onto: &wgpu::Texture) -> Result<(), Error> {
-        let scale = app.env().scale;
+    fn upload(&self, image: &Image) -> wgpu::TextureView {
+        let size = wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(image.width() * 4), rows_per_image: None };
+        self.queue.write_texture(texture.as_image_copy(), image.pixels(), rows, size);
+        texture.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture) -> Result<(), Error> {
+        self.pictures.retain(|_, (_, age)| {
+            *age += 1;
+            *age < KEEP
+        });
+        let mut bound = TextureBindings::new();
+        for image in everglass_paint::images(drawing, scale) {
+            let view = match self.pictures.get_mut(&image.id()) {
+                Some((view, age)) => {
+                    *age = 0;
+                    view.clone()
+                }
+                None => {
+                    let view = self.upload(&image);
+                    self.pictures.insert(image.id(), (view.clone(), 0));
+                    view
+                }
+            };
+            bound.insert(TextureId(image.id()), view);
+        }
         self.scene.reset();
-        app.paint(&mut GpuCanvas::new(&mut self.scene, &mut self.resources, scale), PaintMode::Screen);
+        everglass_paint::paint_gpu(&mut self.scene, &mut self.resources, scale, drawing);
         let view = onto.create_view(&wgpu::TextureViewDescriptor::default());
         let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let target = RenderTarget { view: &view, depth_view: Some(&self.depth) };
         self.renderer
-            .render(&self.scene, &mut self.resources, &mut commands, target, &TextureBindings::new(), RenderOptions::default())
+            .render(&self.scene, &mut self.resources, &mut commands, target, &bound, RenderOptions::default())
             .map_err(|e| Error::new("The window could not be drawn", e))?;
         self.queue.submit([commands.finish()]);
         Ok(())
@@ -102,7 +142,7 @@ impl Gpu {
         self.painter.resize(self.config.width, self.config.height);
     }
 
-    pub fn draw(&mut self, app: &mut dyn Drive) -> Result<Frame, Error> {
+    pub fn draw(&mut self, drawing: &Drawing, scale: f64) -> Result<Frame, Error> {
         use wgpu::CurrentSurfaceTexture as Current;
         let frame = match self.surface.get_current_texture() {
             Current::Success(f) | Current::Suboptimal(f) => f,
@@ -115,7 +155,7 @@ impl Gpu {
             Current::Timeout | Current::Occluded => return Ok(Frame::Missed),
             Current::Validation => return Err(Error::new("The window could not be drawn", "the graphics card refused the frame")),
         };
-        self.painter.draw(app, &frame.texture)?;
+        self.painter.draw(drawing, scale, &frame.texture)?;
         self.painter.queue.present(frame);
         Ok(Frame::Shown)
     }
@@ -124,9 +164,9 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use everglass_core::{App, Color, Cx, El, Env, Fonts, Runtime, col, input, row, text};
+    use everglass_core::{App, Color, Cx, Drive, El, Env, Fonts, Icon, PaintMode, Runtime, col, icon, image, input, row, stack, text};
 
-    struct Sample;
+    struct Sample(Image);
     impl App for Sample {
         type Msg = String;
         fn update(&mut self, _: String, _: &mut Cx<String>) {}
@@ -139,7 +179,20 @@ mod tests {
                 .gap(16.0)
                 .child(text("Drawn twice").font_size(28.0).bold())
                 .child(input("A field").on_input(|s| s).p(12.0).radius(10.0).border(1.0, t.border).fill(t.raised))
-                .child(row().size(200.0, 60.0).radius(16.0).fill(t.accent).shadow(4.0, 24.0, Color::from_rgba8(0, 0, 0, 90)).opacity(0.7))
+                .child(row().size(200.0, 40.0).radius(16.0).fill(t.accent).shadow(4.0, 24.0, Color::from_rgba8(0, 0, 0, 90)).opacity(0.7))
+                .child(
+                    row()
+                        .gap(12.0)
+                        .child(row().size(90.0, 44.0).radius(10.0).gradient(35.0, [(0.0, t.accent), (1.0, t.danger)]))
+                        .child(image(&self.0).size(60.0, 44.0).radius(8.0))
+                        .child(icon(&Icon::lines("M5 12 L10 17 L19 7", 24.0, 3.0).unwrap(), 40.0))
+                        .child(
+                            stack()
+                                .size(120.0, 44.0)
+                                .child(text("Behind glass").bold())
+                                .child(row().size(80.0, 44.0).radius(12.0).glass(8.0).fill(t.raised.with_alpha(0.3)).border(1.0, t.border)),
+                        ),
+                )
         }
     }
 
@@ -152,7 +205,9 @@ mod tests {
             return;
         };
         let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, ..Env::default() };
-        let mut app = Runtime::new(Sample, env, Fonts::Bundled);
+        let pixels =
+            (0..64 * 48_u32).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 5) as u8, 128, if i % 64 < 32 { 255 } else { 120 }]).collect();
+        let mut app = Runtime::new(Sample(Image::from_rgba(64, 48, pixels).unwrap()), env, Fonts::Bundled);
         let cpu = everglass_paint::picture(&mut app, PaintMode::Screen);
         let (width, height) = (u32::from(cpu.width), u32::from(cpu.height));
         let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -168,7 +223,7 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        painter.draw(&mut app, &texture).unwrap();
+        painter.draw(&app.paint(PaintMode::Screen), 2.0, &texture).unwrap();
         // 768 pixels of 4 bytes is a multiple of the 256 a copied row has to be.
         let buffer = painter.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,

@@ -1,5 +1,6 @@
 //! Windows, graphics and system services for Everglass apps, on macOS, Windows, Linux, iOS and Android.
 
+mod desktop;
 mod gpu;
 mod system;
 mod touch;
@@ -8,14 +9,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
-use everglass_core::{App, Drive, Env, Fonts, Input, Key, Mods, Point, Runtime, Size, Theme, Vec2, WheelUnit};
+use everglass_core::{App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Theme, Vec2, WheelUnit};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
+use desktop::Desktop;
 use gpu::{Frame, Gpu};
 use system::Clipboard;
 use touch::Touches;
@@ -25,6 +27,12 @@ enum Event {
     /// A message came from another thread.
     Wake,
     Access(AccessEvent),
+    /// The user answered a file window.
+    Files(Vec<std::path::PathBuf>),
+    /// A choice from the system's menu bar.
+    Menu(usize),
+    /// A choice from the tray's menu.
+    Tray(usize),
 }
 
 impl From<AccessEvent> for Event {
@@ -51,23 +59,49 @@ impl Error {
     }
 }
 
+/// Sees every input before the app does, to write it down.
+pub type Watch = Box<dyn FnMut(&mut dyn Drive, &Input)>;
+
 /// Opens the app in a window and runs it until it is closed.
 pub fn run<A: App>(name: &str, app: A) -> Result<(), Error> {
-    start(name, app, EventLoop::with_user_event().build())
+    run_watched(name, app, None)
+}
+
+/// [`run`], with someone who sees what the user does.
+pub fn run_watched<A: App>(name: &str, app: A, watch: Option<Watch>) -> Result<(), Error> {
+    run_begun(name, Box::new(Runtime::new(app, environment(), Fonts::System)), watch)
+}
+
+/// Opens an app that has been running without a window, as it is.
+pub fn run_begun(name: &str, app: Box<dyn Drive>, watch: Option<Watch>) -> Result<(), Error> {
+    start(name, app, watch, EventLoop::with_user_event().build())
+}
+
+/// What an app is told about this system before its window is open.
+pub fn environment() -> Env {
+    Env {
+        touch: cfg!(any(target_os = "ios", target_os = "android")),
+        menu_bar: cfg!(any(target_os = "windows", target_os = "linux")),
+        ..Env::default()
+    }
 }
 
 /// Runs the app on Android, from `android_main`.
 #[cfg(target_os = "android")]
 pub fn run_android<A: App>(name: &str, app: A, android: winit::platform::android::activity::AndroidApp) -> Result<(), Error> {
     use winit::platform::android::EventLoopBuilderExtAndroid;
-    start(name, app, EventLoop::with_user_event().with_android_app(android).build())
+    let app = Box::new(Runtime::new(app, environment(), Fonts::System));
+    start(name, app, None, EventLoop::with_user_event().with_android_app(android).build())
 }
 
-fn start<A: App>(name: &str, app: A, events: Result<EventLoop<Event>, winit::error::EventLoopError>) -> Result<(), Error> {
+fn start(
+    name: &str,
+    mut app: Box<dyn Drive>,
+    watch: Option<Watch>,
+    events: Result<EventLoop<Event>, winit::error::EventLoopError>,
+) -> Result<(), Error> {
     let events = events.map_err(|e| Error::new("There is no screen to open a window on", e))?;
     let proxy = events.create_proxy();
-    let env = Env { touch: cfg!(any(target_os = "ios", target_os = "android")), ..Env::default() };
-    let mut app = Runtime::new(app, env, Fonts::System);
     let wake = proxy.clone();
     app.set_waker(Box::new(move || {
         // The loop is gone once the app is closing, and then there is no one to wake.
@@ -75,15 +109,15 @@ fn start<A: App>(name: &str, app: A, events: Result<EventLoop<Event>, winit::err
     }));
     let mut shell = Shell {
         name: name.to_owned(),
-        app: Box::new(app),
+        // Its clock goes on from where it is.
+        started: Instant::now().checked_sub(Duration::from_secs_f64(app.now())).unwrap_or_else(Instant::now),
+        waiting: Some(app),
+        desktop: Desktop::new(proxy.clone()),
         proxy,
-        started: Instant::now(),
-        open: None,
+        open: Vec::new(),
         mods: ModifiersState::empty(),
-        pointer: Point::ZERO,
-        last_click: None,
-        touches: Touches::default(),
         clipboard: Clipboard::default(),
+        watch,
         failed: None,
     };
     events.run_app(&mut shell).map_err(|e| Error::new("The window stopped", e))?;
@@ -93,7 +127,10 @@ fn start<A: App>(name: &str, app: A, events: Result<EventLoop<Event>, winit::err
 /// How long to wait before a frame that could not be shown is tried again.
 const RETRY: Duration = Duration::from_millis(100);
 
+/// One window.
 struct Open {
+    key: String,
+    app: Box<dyn Drive>,
     /// Dropped before the window it draws on. None while a phone has the app in the background.
     gpu: Option<Gpu>,
     access: Adapter,
@@ -105,20 +142,172 @@ struct Open {
     owed: bool,
     /// The last frame could not be shown, so the next waits a moment.
     missed: bool,
+    /// What the window shows now; empty when it has to be drawn whatever it is.
+    shown: Drawing,
+    pointer: Point,
+    cursor: Pointer,
+    last_click: Option<(Instant, Point, u8)>,
+    touches: Touches,
+    /// Files being let go over the window, which come one by one.
+    dropped: Vec<std::path::PathBuf>,
+    next_pulse: Instant,
 }
+
+/// Between two frames of something that only pulses.
+const PULSE: Duration = Duration::from_millis(50);
 
 struct Shell {
     name: String,
-    app: Box<dyn Drive>,
+    /// The app, until its first window is open.
+    waiting: Option<Box<dyn Drive>>,
     proxy: EventLoopProxy<Event>,
     started: Instant,
-    open: Option<Open>,
+    /// The first is the app's main window.
+    open: Vec<Open>,
     mods: ModifiersState,
-    pointer: Point,
-    last_click: Option<(Instant, Point, u8)>,
-    touches: Touches,
     clipboard: Clipboard,
+    desktop: Desktop,
+    watch: Option<Watch>,
     failed: Option<Error>,
+}
+
+impl Open {
+    fn new(
+        events: &ActiveEventLoop,
+        proxy: &EventLoopProxy<Event>,
+        key: String,
+        title: &str,
+        size: Size,
+        app: Box<dyn Drive>,
+        now: f64,
+    ) -> Result<Self, Error> {
+        // Assistive technology has to find the window complete, so it is shown after it is connected.
+        let attributes = Window::default_attributes()
+            .with_title(title)
+            .with_visible(false)
+            .with_inner_size(LogicalSize::new(size.width, size.height))
+            .with_min_inner_size(LogicalSize::new(size.width.min(360.0), size.height.min(320.0)));
+        let window = Arc::new(events.create_window(attributes).map_err(|e| Error::new("The window could not be opened", e))?);
+        let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
+        let gpu = Gpu::new(window.clone())?;
+        let mut open = Self {
+            key,
+            app,
+            gpu: Some(gpu),
+            access,
+            window,
+            ime: false,
+            covered: false,
+            owed: true,
+            missed: false,
+            shown: Vec::new(),
+            pointer: Point::ZERO,
+            cursor: Pointer::Arrow,
+            last_click: None,
+            touches: Touches::default(),
+            dropped: Vec::new(),
+            next_pulse: Instant::now(),
+        };
+        open.fit();
+        open.draw(now)?;
+        open.window.set_visible(true);
+        Ok(open)
+    }
+
+    /// Tells the app about its window.
+    fn fit(&mut self) {
+        let scale = self.window.scale_factor();
+        let size = self.window.inner_size().to_logical::<f64>(scale);
+        let dark = self.window.theme() == Some(winit::window::Theme::Dark);
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, theme, ..self.app.env().clone() };
+        self.app.set_env(env);
+        self.shown.clear();
+    }
+
+    fn draw(&mut self, now: f64) -> Result<(), Error> {
+        self.app.tick(now);
+        self.touches.coast(now, &mut *self.app);
+        let news = self.app.take_redraw() || self.owed;
+        let caret = self.app.caret();
+        if let Some(gpu) = &mut self.gpu {
+            let drawing = self.app.paint(PaintMode::Screen);
+            // A frame that looks like the last one doesn't wake the graphics card.
+            if drawing != self.shown {
+                self.missed = gpu.draw(&drawing, self.app.env().scale)? == Frame::Missed;
+                self.shown = if self.missed { Vec::new() } else { drawing };
+            } else {
+                self.missed = false;
+            }
+            self.owed = self.missed;
+        }
+        // A pulse alone changes nothing that a screen reader reads.
+        if news {
+            self.access.update_if_active(|| self.app.access_tree());
+        }
+        if self.ime != caret.is_some() {
+            self.ime = caret.is_some();
+            self.window.set_ime_allowed(self.ime);
+        }
+        if let Some(c) = caret {
+            self.window.set_ime_cursor_area(LogicalPosition::new(c.x0, c.y0), LogicalSize::new(1.0, c.height()));
+        }
+        Ok(())
+    }
+
+    /// Asks for a frame when there is something new to show. Gives when to look again.
+    fn wake(&mut self) -> Option<Instant> {
+        self.owed |= self.app.take_redraw();
+        let cursor = self.app.pointer();
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.window.set_cursor(icon(cursor));
+        }
+        let moving = self.app.animating() || self.touches.coasting();
+        if self.owed && (self.covered || self.missed) {
+            // No one can see it, but a screen reader still reads it.
+            self.access.update_if_active(|| self.app.access_tree());
+        }
+        if self.gpu.is_none() || self.covered {
+            // It is drawn when it comes back.
+        } else if self.missed {
+            return Some(Instant::now() + RETRY);
+        } else if self.owed || moving {
+            self.window.request_redraw();
+        } else if self.app.pulsing() {
+            // Smooth enough for a slow fade, at a third of the work.
+            if Instant::now() >= self.next_pulse {
+                self.next_pulse = Instant::now() + PULSE;
+                self.window.request_redraw();
+            }
+            return Some(self.next_pulse);
+        }
+        None
+    }
+
+    fn clicks(&mut self) -> u8 {
+        let now = Instant::now();
+        let n = match self.last_click {
+            Some((at, p, n)) if now - at < Duration::from_millis(450) && (p - self.pointer).hypot() < 5.0 => n % 3 + 1,
+            _ => 1,
+        };
+        self.last_click = Some((now, self.pointer, n));
+        n
+    }
+}
+
+fn icon(p: Pointer) -> CursorIcon {
+    match p {
+        Pointer::Arrow => CursorIcon::Default,
+        Pointer::Hand => CursorIcon::Pointer,
+        Pointer::Text => CursorIcon::Text,
+        Pointer::Grab => CursorIcon::Grab,
+        Pointer::Grabbing => CursorIcon::Grabbing,
+        Pointer::ResizeX => CursorIcon::ColResize,
+        Pointer::ResizeY => CursorIcon::RowResize,
+        Pointer::Cross => CursorIcon::Crosshair,
+        Pointer::No => CursorIcon::NotAllowed,
+    }
 }
 
 impl Shell {
@@ -127,95 +316,71 @@ impl Shell {
     }
 
     fn open(&mut self, events: &ActiveEventLoop) -> Result<(), Error> {
-        if let Some(open) = &mut self.open {
-            open.gpu = Some(Gpu::new(open.window.clone())?);
-            open.window.request_redraw();
-            return Ok(());
+        for o in &mut self.open {
+            o.gpu = Some(Gpu::new(o.window.clone())?);
+            o.shown.clear();
+            o.window.request_redraw();
         }
-        // Assistive technology has to find the window complete, so it is shown after it is connected.
-        let attributes = Window::default_attributes()
-            .with_title(&self.name)
-            .with_visible(false)
-            .with_inner_size(LogicalSize::new(1100.0, 720.0))
-            .with_min_inner_size(LogicalSize::new(360.0, 320.0));
-        let window = Arc::new(events.create_window(attributes).map_err(|e| Error::new("The window could not be opened", e))?);
-        let access = Adapter::with_event_loop_proxy(events, &window, self.proxy.clone());
-        let gpu = Gpu::new(window.clone())?;
-        self.open = Some(Open { gpu: Some(gpu), access, window, ime: false, covered: false, owed: true, missed: false });
-        self.fit();
-        self.draw()?;
-        if let Some(open) = &self.open {
-            open.window.set_visible(true);
+        if let Some(app) = self.waiting.take() {
+            let now = self.now();
+            let first = Open::new(events, &self.proxy, String::new(), &self.name, Size::new(1100.0, 720.0), app, now)?;
+            self.open.push(first);
         }
         Ok(())
     }
 
-    /// Tells the app about its window.
-    fn fit(&mut self) {
-        let Some(open) = &self.open else { return };
-        let scale = open.window.scale_factor();
-        let size = open.window.inner_size().to_logical::<f64>(scale);
-        let dark = open.window.theme() == Some(winit::window::Theme::Dark);
-        let theme = if dark { Theme::dark() } else { Theme::light() };
-        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, theme, ..self.app.env().clone() };
-        self.app.set_env(env);
-    }
-
-    fn draw(&mut self) -> Result<(), Error> {
+    /// Opens and closes windows as the app says.
+    fn follow_windows(&mut self, events: &ActiveEventLoop) -> Result<(), Error> {
+        let Some(first) = self.open.first() else { return Ok(()) };
+        let wanted = first.app.windows();
+        self.open.retain(|o| o.key.is_empty() || wanted.iter().any(|w| w.key == o.key));
         let now = self.now();
-        self.app.tick(now);
-        self.touches.coast(now, &mut *self.app);
-        self.app.take_redraw();
-        let caret = self.app.caret();
-        let Some(open) = &mut self.open else { return Ok(()) };
-        if let Some(gpu) = &mut open.gpu {
-            open.missed = gpu.draw(&mut *self.app)? == Frame::Missed;
-            open.owed = open.missed;
-        }
-        open.access.update_if_active(|| self.app.access_tree());
-        if open.ime != caret.is_some() {
-            open.ime = caret.is_some();
-            open.window.set_ime_allowed(open.ime);
-        }
-        if let Some(c) = caret {
-            open.window.set_ime_cursor_area(LogicalPosition::new(c.x0, c.y0), LogicalSize::new(1.0, c.height()));
+        for w in wanted {
+            match self.open.iter().find(|o| o.key == w.key) {
+                Some(o) => {
+                    if o.window.title() != w.title {
+                        o.window.set_title(&w.title);
+                    }
+                }
+                None => {
+                    let env = Env { size: w.size, ..self.open[0].app.env().clone() };
+                    let app = self.open[0].app.open_window(&w.key, env);
+                    let open = Open::new(events, &self.proxy, w.key, &w.title, w.size, app, now)?;
+                    self.open.push(open);
+                }
+            }
         }
         Ok(())
     }
 
     /// Does what the app asked for, and draws again when something changed.
     fn follow(&mut self, events: &ActiveEventLoop) {
-        if let Some(t) = self.app.take_copied() {
+        if let Err(e) = self.follow_windows(events) {
+            return self.give_up(events, e);
+        }
+        let front = self.open.iter().position(|o| o.window.has_focus()).unwrap_or(0);
+        let Some(o) = self.open.get_mut(front) else { return };
+        if let Some(t) = o.app.take_copied() {
             self.clipboard.set(t);
         }
-        if self.app.take_paste_request()
+        if o.app.take_paste_request()
             && let Some(t) = self.clipboard.get()
         {
-            self.app.handle(Input::Paste(t));
+            o.app.handle(Input::Paste(t));
         }
-        for url in self.app.take_opened() {
+        for url in o.app.take_opened() {
             system::open(&url);
         }
-        if self.app.quitting() {
+        for n in o.app.take_notices() {
+            desktop::notify(&self.name, n);
+        }
+        self.desktop.follow(&self.name, &mut *o.app, &o.window);
+        if o.app.quitting() {
             events.exit();
         }
-        let mut again = self.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
-        if let Some(open) = &mut self.open {
-            open.owed |= self.app.take_redraw();
-            let moving = self.app.animating() || self.touches.coasting();
-            if open.owed && (open.covered || open.missed) {
-                // No one can see it, but a screen reader still reads it.
-                open.access.update_if_active(|| self.app.access_tree());
-            }
-            if open.gpu.is_none() || open.covered {
-                // It is drawn when it comes back.
-            } else if open.missed {
-                let soon = Instant::now() + RETRY;
-                again = Some(again.map_or(soon, |a| a.min(soon)));
-            } else if open.owed || moving {
-                open.window.request_redraw();
-            }
-        }
+        let timer = o.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
+        let retries = self.open.iter_mut().filter_map(Open::wake);
+        let again = retries.chain(timer).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -230,14 +395,13 @@ impl Shell {
         Mods { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key(), meta: m.super_key() }
     }
 
-    fn clicks(&mut self) -> u8 {
-        let now = Instant::now();
-        let n = match self.last_click {
-            Some((at, p, n)) if now - at < Duration::from_millis(450) && (p - self.pointer).hypot() < 5.0 => n % 3 + 1,
-            _ => 1,
-        };
-        self.last_click = Some((now, self.pointer, n));
-        n
+    /// Hands an input to a window's app.
+    fn handle(&mut self, i: usize, input: Input) {
+        let app = &mut *self.open[i].app;
+        if let Some(watch) = &mut self.watch {
+            watch(app, &input);
+        }
+        app.handle(input);
     }
 }
 
@@ -250,17 +414,17 @@ impl ApplicationHandler<Event> for Shell {
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
-        if let Some(open) = &mut self.open {
-            open.gpu = None;
+        for o in &mut self.open {
+            o.gpu = None;
         }
     }
 
     fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) {
             let now = self.now();
-            self.app.tick(now);
-            if let Some(open) = &mut self.open {
-                open.missed = false;
+            for o in &mut self.open {
+                o.app.tick(now);
+                o.missed = false;
             }
             self.follow(events);
         }
@@ -269,61 +433,101 @@ impl ApplicationHandler<Event> for Shell {
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
         match event {
             Event::Wake => {
-                self.app.poll();
-            }
-            Event::Access(e) => match e.window_event {
-                AccessWindowEvent::InitialTreeRequested => {
-                    if let Some(open) = &mut self.open {
-                        open.access.update_if_active(|| self.app.access_tree());
-                    }
+                if let Some(o) = self.open.first_mut() {
+                    o.app.poll();
                 }
-                AccessWindowEvent::ActionRequested(r) => self.app.access(r),
-                AccessWindowEvent::AccessibilityDeactivated => {}
-            },
+            }
+            Event::Files(files) => {
+                if let Some(o) = self.open.first_mut() {
+                    self.desktop.asking = false;
+                    o.app.answer_files(files);
+                }
+            }
+            Event::Menu(n) => {
+                if let Some(o) = self.open.first_mut() {
+                    o.app.choose(n);
+                }
+            }
+            Event::Tray(n) => {
+                if let Some(o) = self.open.first_mut() {
+                    o.app.choose_tray(n);
+                }
+            }
+            Event::Access(e) => {
+                let Some(o) = self.open.iter_mut().find(|o| o.window.id() == e.window_id) else { return };
+                match e.window_event {
+                    AccessWindowEvent::InitialTreeRequested => o.access.update_if_active(|| o.app.access_tree()),
+                    AccessWindowEvent::ActionRequested(r) => o.app.access(r),
+                    AccessWindowEvent::AccessibilityDeactivated => {}
+                }
+            }
         }
         self.follow(events);
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        if let Some(open) = &mut self.open {
-            open.access.process_event(&open.window, &event);
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        for i in 0..self.open.len() {
+            let files = std::mem::take(&mut self.open[i].dropped);
+            if !files.is_empty() {
+                let at = self.open[i].pointer;
+                self.handle(i, Input::Drop { at, files });
+                self.follow(events);
+            }
         }
-        let scale = self.app.env().scale;
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(i) = self.open.iter().position(|o| o.window.id() == id) else { return };
+        let now = self.now();
+        let mods = self.mods();
+        let o = &mut self.open[i];
+        o.access.process_event(&o.window, &event);
+        let scale = o.app.env().scale;
         match event {
             WindowEvent::Occluded(covered) => {
-                if let Some(open) = &mut self.open {
-                    open.covered = covered;
-                    open.owed |= !covered;
-                    open.missed = false;
+                o.covered = covered;
+                o.missed = false;
+                if !covered {
+                    o.owed = true;
+                    o.shown.clear();
                 }
             }
-            WindowEvent::CloseRequested => return events.exit(),
+            WindowEvent::CloseRequested if i == 0 => return events.exit(),
+            WindowEvent::CloseRequested => {
+                let key = o.key.clone();
+                self.open[0].app.close_window(&key);
+            }
             WindowEvent::RedrawRequested => {
-                if let Err(e) = self.draw() {
+                if let Err(e) = o.draw(now) {
                     return self.give_up(events, e);
                 }
             }
             WindowEvent::Resized(size) => {
-                if let Some(gpu) = self.open.as_mut().and_then(|o| o.gpu.as_mut()) {
+                if let Some(gpu) = &mut o.gpu {
                     gpu.resize(size.width, size.height);
                 }
-                self.fit();
+                o.fit();
             }
-            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_) => self.fit(),
+            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_) => o.fit(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f64>(scale);
-                self.pointer = Point::new(p.x, p.y);
-                self.app.handle(Input::Move(self.pointer));
+                o.pointer = Point::new(p.x, p.y);
+                let to = Input::Move(o.pointer);
+                self.handle(i, to);
             }
-            WindowEvent::CursorLeft { .. } => self.app.handle(Input::Leave),
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                let at = self.pointer;
+            WindowEvent::CursorLeft { .. } => self.handle(i, Input::Leave),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let at = o.pointer;
+                // Control and a press is the other button on a Mac.
+                let other = button == MouseButton::Right || cfg!(target_os = "macos") && button == MouseButton::Left && mods.ctrl;
                 let input = match state {
-                    ElementState::Pressed => Input::Down { at, clicks: self.clicks(), shift: self.mods.shift_key() },
-                    ElementState::Released => Input::Up(at),
+                    ElementState::Pressed if other => Input::Context(at),
+                    ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), shift: mods.shift },
+                    ElementState::Released if button == MouseButton::Left => Input::Up(at),
+                    _ => return,
                 };
-                self.app.handle(input);
+                self.handle(i, input);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (by, unit) = match delta {
@@ -333,27 +537,31 @@ impl ApplicationHandler<Event> for Shell {
                         (Vec2::new(-p.x, -p.y), WheelUnit::Pixels)
                     }
                 };
-                self.app.handle(Input::Wheel { at: self.pointer, by, unit });
+                let at = o.pointer;
+                self.handle(i, Input::Wheel { at, by, unit });
             }
+            WindowEvent::DroppedFile(file) => o.dropped.push(file),
             WindowEvent::Touch(t) => {
                 let p = t.location.to_logical::<f64>(scale);
-                let now = self.now();
-                self.touches.touch(t.id, t.phase, Point::new(p.x, p.y), now, &mut *self.app);
+                o.touches.touch(t.id, t.phase, Point::new(p.x, p.y), now, &mut *o.app);
             }
-            WindowEvent::Ime(Ime::Preedit(t, _)) => self.app.handle(Input::Preedit(t)),
+            WindowEvent::Ime(Ime::Preedit(t, _)) => self.handle(i, Input::Preedit(t)),
             WindowEvent::Ime(Ime::Commit(t)) => {
-                self.app.handle(Input::Preedit(String::new()));
-                self.app.handle(Input::Text(t));
+                self.handle(i, Input::Preedit(String::new()));
+                self.handle(i, Input::Text(t));
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
-                let mods = self.mods();
                 let command = mods.ctrl && !mods.alt || mods.meta;
                 let writes = event.text.as_ref().is_some_and(|t| !t.chars().any(char::is_control));
-                // In a field a letter is text; anywhere else it may be a shortcut.
-                if writes && !command && self.app.caret().is_some() {
-                    self.app.handle(Input::Text(event.text.map(|t| t.to_string()).unwrap_or_default()));
-                } else if let Some(key) = key(&event.logical_key) {
-                    self.app.handle(Input::Key { key, mods });
+                let named = key(&event.logical_key);
+                if cfg!(debug_assertions) && named == Some(Key::Char('i')) && mods.primary() && mods.shift {
+                    let on = !o.app.inspecting();
+                    o.app.set_inspect(on);
+                } else if writes && !command && o.app.caret().is_some() {
+                    // In a field a letter is text; anywhere else it may be a shortcut.
+                    self.handle(i, Input::Text(event.text.map(|t| t.to_string()).unwrap_or_default()));
+                } else if let Some(key) = named {
+                    self.handle(i, Input::Key { key, mods });
                 }
             }
             _ => {}

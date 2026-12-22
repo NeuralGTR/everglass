@@ -1,11 +1,16 @@
 use std::panic::Location;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use accesskit::Role;
-use kurbo::Vec2;
+use kurbo::{BezPath, Point, Vec2};
 use peniko::Color;
 use taffy::prelude::*;
 
+use crate::draw::Paint;
+use crate::image::Image;
+use crate::input::{Key, Mods};
 use crate::motion::Spring;
 
 /// The place in the app's code that made an element.
@@ -31,11 +36,13 @@ pub struct Span {
     pub underline: bool,
     pub strike: bool,
     pub color: Option<Color>,
+    /// Where pressing it leads.
+    pub link: Option<String>,
 }
 
 impl Span {
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), bold: false, italic: false, mono: false, underline: false, strike: false, color: None }
+        Self { text: text.into(), bold: false, italic: false, mono: false, underline: false, strike: false, color: None, link: None }
     }
     pub fn bold(mut self) -> Self {
         self.bold = true;
@@ -61,6 +68,11 @@ impl Span {
         self.color = Some(c);
         self
     }
+    /// Opens this web address in the browser, unless the text has an [`El::on_link`].
+    pub fn link(mut self, url: impl Into<String>) -> Self {
+        self.link = Some(url.into());
+        self
+    }
 }
 
 pub enum Kind<M> {
@@ -76,23 +88,117 @@ pub enum Kind<M> {
         count: usize,
         row_height: f32,
         row: Rc<dyn Fn(usize) -> El<M>>,
+        /// Rows are as tall as what is in them, and `row_height` is only a first guess.
+        fitted: bool,
+    },
+    Image {
+        image: Image,
+        fit: Fit,
+    },
+    Icon {
+        path: Arc<BezPath>,
+        /// The square the path was drawn in.
+        view: f64,
+        /// Drawn as a line this wide in that square, or filled.
+        line: Option<f64>,
     },
 }
 
-/// Where an element comes from the first time it appears.
+/// How a picture fills a box of another shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// All of it shows, with room left over.
+    Contain,
+    /// It fills the box, and what sticks out is cut.
+    Cover,
+}
+
+/// What the mouse pointer looks like over an element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+    #[default]
+    Arrow,
+    Hand,
+    Text,
+    Grab,
+    Grabbing,
+    ResizeX,
+    ResizeY,
+    Cross,
+    No,
+}
+
+/// Where a popup or tooltip goes, next to what it belongs to. It moves to the other side when there is no room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Below,
+    Above,
+    After,
+    Before,
+}
+
+/// A press that moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drag {
+    pub phase: Phase,
+    /// Where the pointer is in the window.
+    pub at: Point,
+    /// How far it went since the last one.
+    pub by: Vec2,
+    /// Where it is across the element, 0 to 1 when inside it, from the side reading starts.
+    pub part: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Start,
+    Move,
+    End,
+}
+
+/// A number in a range, as a slider or a progress bar shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
+
+pub(crate) struct Popup<M> {
+    pub side: Side,
+    /// Opened with the other mouse button, at the pointer.
+    pub context: bool,
+    pub make: Rc<dyn Fn() -> El<M>>,
+}
+
+/// Where a layer is, when its layout doesn't say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Anchor {
+    Side(Side),
+    At(Point),
+}
+
+/// Where an element comes from the first time it appears, or goes to when it leaves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Enter {
     pub opacity: f64,
     pub from: Vec2,
+    pub scale: f64,
 }
 
 impl Enter {
     pub fn fade() -> Self {
-        Self { opacity: 0.0, from: Vec2::ZERO }
+        Self { opacity: 0.0, from: Vec2::ZERO, scale: 1.0 }
+    }
+    /// Fades in while growing from this much of its size.
+    pub fn scale(scale: f64) -> Self {
+        Self { opacity: 0.0, from: Vec2::ZERO, scale }
     }
     /// Fades in while moving from this far away.
     pub fn from(x: f64, y: f64) -> Self {
-        Self { opacity: 0.0, from: Vec2::new(x, y) }
+        Self { opacity: 0.0, from: Vec2::new(x, y), scale: 1.0 }
     }
 }
 
@@ -115,6 +221,10 @@ pub enum Justify {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Look {
     pub fill: Option<Color>,
+    /// Painted over the fill.
+    pub paint: Option<Paint>,
+    /// How much what is behind is blurred.
+    pub glass: Option<f64>,
     pub hover_fill: Option<Color>,
     pub press_fill: Option<Color>,
     pub border: Option<(f32, Color)>,
@@ -145,6 +255,27 @@ pub struct El<M> {
     pub(crate) input: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) submit: Option<M>,
     pub(crate) dismiss: Option<M>,
+    pub(crate) popup: Option<Popup<M>>,
+    pub(crate) tooltip: Option<String>,
+    pub(crate) on_link: Option<Rc<dyn Fn(String) -> M>>,
+    pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
+    pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
+    pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
+    pub(crate) on_key: Option<OnKey<M>>,
+    pub(crate) range: Option<Range>,
+    pub(crate) on_set: Option<Rc<dyn Fn(f64) -> M>>,
+    pub(crate) pointer: Option<Pointer>,
+    pub(crate) selectable: Option<bool>,
+    pub(crate) stays_open: bool,
+    pub(crate) passive: bool,
+    pub(crate) target: bool,
+    /// Seconds a wave takes, and how far into it this starts.
+    pub(crate) pulse: Option<(f64, f64)>,
+    pub(crate) anchor: Option<Anchor>,
+    pub(crate) exit: Option<Enter>,
+    pub(crate) scroll_x: bool,
+    pub(crate) clip: bool,
+    pub(crate) is_stack: bool,
     pub(crate) disabled: bool,
     pub(crate) checked: Option<bool>,
     pub(crate) secret: bool,
@@ -165,9 +296,11 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         kind,
         source: Source { file: at.file(), line: at.line() },
         key: None,
-        style: Style { display: Display::Flex, flex_direction: direction, ..Default::default() },
+        style: Style { display: Display::Flex, position: Position::Relative, flex_direction: direction, ..Default::default() },
         look: Look {
             fill: None,
+            paint: None,
+            glass: None,
             hover_fill: None,
             press_fill: None,
             border: None,
@@ -188,6 +321,26 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         input: None,
         submit: None,
         dismiss: None,
+        popup: None,
+        tooltip: None,
+        on_link: None,
+        on_hover: None,
+        on_drag: None,
+        on_drop: None,
+        on_key: None,
+        range: None,
+        on_set: None,
+        pointer: None,
+        selectable: None,
+        stays_open: false,
+        passive: false,
+        target: false,
+        pulse: None,
+        anchor: None,
+        exit: None,
+        scroll_x: false,
+        clip: false,
+        is_stack: false,
         disabled: false,
         checked: None,
         secret: false,
@@ -219,7 +372,48 @@ pub fn col<M>() -> El<M> {
 pub fn stack<M>() -> El<M> {
     let mut el = make(Kind::Box, FlexDirection::Row);
     el.style.display = Display::Grid;
+    el.is_stack = true;
     el
+}
+
+/// Children in this many columns of one width, row after row.
+#[track_caller]
+pub fn grid<M>(columns: usize) -> El<M> {
+    let mut el = make(Kind::Box, FlexDirection::Row);
+    el.style.display = Display::Grid;
+    el.style.grid_template_columns = vec![minmax(length(0.0_f32), fr(1.0_f32)); columns.max(1)];
+    el
+}
+
+/// A picture. It is as large as its pixels unless it is given a size.
+#[track_caller]
+pub fn image<M>(image: &Image) -> El<M> {
+    make(Kind::Image { image: image.clone(), fit: Fit::Contain }, FlexDirection::Row).role(Role::Image)
+}
+
+/// A shape from SVG path data, in the colour of the text around it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Icon {
+    path: Arc<BezPath>,
+    view: f64,
+    line: Option<f64>,
+}
+
+impl Icon {
+    /// Drawn as lines `line` wide, in a square of `view` by `view`. None when the data can't be read.
+    pub fn lines(svg: &str, view: f64, line: f64) -> Option<Self> {
+        Some(Self { path: Arc::new(BezPath::from_svg(svg).ok()?), view, line: Some(line) })
+    }
+    /// Filled, in a square of `view` by `view`.
+    pub fn filled(svg: &str, view: f64) -> Option<Self> {
+        Some(Self { path: Arc::new(BezPath::from_svg(svg).ok()?), view, line: None })
+    }
+}
+
+/// An icon, `size` wide and tall.
+#[track_caller]
+pub fn icon<M>(i: &Icon, size: f32) -> El<M> {
+    make(Kind::Icon { path: i.path.clone(), view: i.view, line: i.line }, FlexDirection::Row).size(size, size)
 }
 
 /// Takes the space that is left.
@@ -248,7 +442,13 @@ pub fn input<M>(value: impl Into<String>) -> El<M> {
 /// `count` rows of one height, in a box that scrolls. Only the rows in sight are built, so it can hold a million.
 #[track_caller]
 pub fn list<M: 'static>(count: usize, row_height: f32, row: impl Fn(usize) -> El<M> + 'static) -> El<M> {
-    make(Kind::List { count, row_height, row: Rc::new(row) }, FlexDirection::Column).scroll()
+    make(Kind::List { count, row_height, row: Rc::new(row), fitted: false }, FlexDirection::Column).scroll()
+}
+
+/// Like [`list`], with rows as tall as what is in them. `guess` is about how tall one is.
+#[track_caller]
+pub fn feed<M: 'static>(count: usize, guess: f32, row: impl Fn(usize) -> El<M> + 'static) -> El<M> {
+    make(Kind::List { count, row_height: guess, row: Rc::new(row), fitted: true }, FlexDirection::Column).align(Align::Stretch).scroll()
 }
 
 impl<M> El<M> {
@@ -529,6 +729,130 @@ impl<M> El<M> {
         self
     }
 
+    /// Scrolls sideways when its content is wider than it is.
+    pub fn scroll_x(mut self) -> Self {
+        self.scroll_x = true;
+        self.style.overflow.x = taffy::Overflow::Scroll;
+        self.style.min_size.width = length(0.0_f32);
+        self
+    }
+    /// Cuts off what sticks out of it, along its round corners.
+    pub fn clip(mut self) -> Self {
+        self.clip = true;
+        self
+    }
+
+    /// Colours along a line, over the fill. The angle is in degrees: 0 runs to the right, 90 down.
+    pub fn gradient(mut self, angle: f64, stops: impl IntoIterator<Item = (f32, Color)>) -> Self {
+        self.look.paint = Some(Paint::Linear { angle, stops: stops.into_iter().collect() });
+        self
+    }
+    /// Blurs what is behind it, like frosted glass. Give it a fill that can be seen through.
+    pub fn glass(mut self, blur: f64) -> Self {
+        self.look.glass = Some(blur);
+        self
+    }
+    /// How a picture fills its box.
+    pub fn fit(mut self, to: Fit) -> Self {
+        if let Kind::Image { fit, .. } = &mut self.kind {
+            *fit = to;
+        }
+        self
+    }
+    /// As wide as `ratio` times its height.
+    pub fn ratio(mut self, ratio: f32) -> Self {
+        self.style.aspect_ratio = Some(ratio);
+        self
+    }
+    /// Takes this many columns of a [`grid`].
+    pub fn span(mut self, columns: u16) -> Self {
+        self.style.grid_column = taffy::prelude::span(columns);
+        self
+    }
+    /// What the mouse pointer looks like over it.
+    pub fn pointer(mut self, p: Pointer) -> Self {
+        self.pointer = Some(p);
+        self
+    }
+    /// Whether its text can be selected and copied. It can, unless it is in something to press.
+    pub fn selectable(mut self, yes: bool) -> Self {
+        self.selectable = Some(yes);
+        self
+    }
+
+    /// Opens this next to it when it is pressed: a menu, a picker, a small form. It closes with Escape, with a press
+    /// outside it, and when something in it sends a message. The app keeps no state for it.
+    pub fn popup(mut self, side: Side, make: impl Fn() -> El<M> + 'static) -> Self {
+        self.popup = Some(Popup { side, context: false, make: Rc::new(make) });
+        self
+    }
+    /// Opens this at the pointer when it is pressed with the other mouse button.
+    pub fn context_menu(mut self, make: impl Fn() -> El<M> + 'static) -> Self {
+        self.popup = Some(Popup { side: Side::Below, context: true, make: Rc::new(make) });
+        self
+    }
+    /// Messages from inside it don't close the popup it is in.
+    pub fn stays_open(mut self) -> Self {
+        self.stays_open = true;
+        self
+    }
+    /// A few words shown when the pointer rests on it or the keyboard reaches it, and read out by screen readers.
+    pub fn tooltip(mut self, words: impl Into<String>) -> Self {
+        self.tooltip = Some(words.into());
+        self
+    }
+    /// Takes presses on links in this text, instead of the browser.
+    pub fn on_link(mut self, f: impl Fn(String) -> M + 'static) -> Self {
+        self.on_link = Some(Rc::new(f));
+        self
+    }
+    /// The pointer came (true) or left (false).
+    pub fn on_hover(mut self, f: impl Fn(bool) -> M + 'static) -> Self {
+        self.on_hover = Some(Rc::new(f));
+        self
+    }
+    /// It is pressed and moved: sliders, handles, things to drag.
+    pub fn on_drag(mut self, f: impl Fn(Drag) -> M + 'static) -> Self {
+        self.on_drag = Some(Rc::new(f));
+        self
+    }
+    /// Files were dropped on it.
+    pub fn on_drop(mut self, f: impl Fn(Vec<PathBuf>) -> M + 'static) -> Self {
+        self.on_drop = Some(Rc::new(f));
+        self
+    }
+    /// Keys, while the keyboard is on it or in it. None lets the key go on to do what it does.
+    pub fn on_key(mut self, f: impl Fn(&Key, Mods) -> Option<M> + 'static) -> Self {
+        self.on_key = Some(Rc::new(f));
+        self
+    }
+    /// Shows a number, for screen readers and agents.
+    pub fn range(mut self, value: f64, min: f64, max: f64) -> Self {
+        self.range = Some(Range { value, min, max });
+        self
+    }
+    /// Lets screen readers and agents set the number of its [`range`](Self::range).
+    pub fn on_set(mut self, f: impl Fn(f64) -> M + 'static) -> Self {
+        self.on_set = Some(Rc::new(f));
+        self
+    }
+    /// At least 44 by 44 on a touch screen, so a finger can hit it. The ready-made controls all have it.
+    pub fn target(mut self) -> Self {
+        self.target = true;
+        self
+    }
+    /// Fades to and fro for as long as it is shown, once every `seconds`, starting `late` seconds into it. It stands still
+    /// for people who asked for less motion.
+    pub fn pulse(mut self, seconds: f64, late: f64) -> Self {
+        self.pulse = Some((seconds.max(0.1), late));
+        self
+    }
+    /// How it leaves when it is gone from the view. Needs [`motion`](Self::motion).
+    pub fn exit(mut self, e: Enter) -> Self {
+        self.exit = Some(e);
+        self
+    }
+
     /// Moves to a new place or colour with a spring instead of jumping.
     pub fn motion(mut self, s: Spring) -> Self {
         self.motion = Some(s);
@@ -555,17 +879,67 @@ impl<M> El<M> {
             Kind::Box => Kind::Box,
             Kind::Text(s) => Kind::Text(s),
             Kind::Input { value, placeholder, multiline } => Kind::Input { value, placeholder, multiline },
-            Kind::List { count, row_height, row } => {
+            Kind::List { count, row_height, row, fitted } => {
                 let f = f.clone();
-                Kind::List { count, row_height, row: Rc::new(move |i| row(i).map(f.clone())) }
+                Kind::List { count, row_height, row: Rc::new(move |i| row(i).map(f.clone())), fitted }
             }
+            Kind::Image { image, fit } => Kind::Image { image, fit },
+            Kind::Icon { path, view, line } => Kind::Icon { path, view, line },
         };
         let on_input = self.input.map(|g| {
             let f = f.clone();
             Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
         });
+        let on_link = self.on_link.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
+        });
+        let on_hover = self.on_hover.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
+        });
+        let on_drag = self.on_drag.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Drag) -> N>
+        });
+        let on_drop = self.on_drop.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
+        });
+        let on_set = self.on_set.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
+        });
+        let on_key = self.on_key.map(|g| {
+            let f = f.clone();
+            Rc::new(move |k: &Key, m| g(k, m).map(&f)) as OnKey<N>
+        });
+        let popup = self.popup.map(|p| {
+            let f = f.clone();
+            Popup { side: p.side, context: p.context, make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>> }
+        });
         El {
             kind,
+            popup,
+            on_link,
+            on_hover,
+            on_drag,
+            on_drop,
+            on_key,
+            on_set,
+            tooltip: self.tooltip,
+            range: self.range,
+            pointer: self.pointer,
+            selectable: self.selectable,
+            stays_open: self.stays_open,
+            passive: self.passive,
+            target: self.target,
+            pulse: self.pulse,
+            anchor: self.anchor,
+            exit: self.exit,
+            scroll_x: self.scroll_x,
+            clip: self.clip,
+            is_stack: self.is_stack,
             source: self.source,
             key: self.key,
             style: self.style,

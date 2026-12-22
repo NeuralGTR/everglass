@@ -1,0 +1,368 @@
+//! Every ready-made control, and what else an app can use: popups, menus, pictures, glass, selecting, dragging, files,
+//! a second window, a menu bar and the tray.
+
+use std::path::PathBuf;
+
+use everglass::prelude::*;
+
+pub struct Gallery {
+    tab: usize,
+    wrap: bool,
+    sync: bool,
+    size: usize,
+    volume: f64,
+    fruit: usize,
+    asking: bool,
+    toast: Option<String>,
+    files: Vec<PathBuf>,
+    side: f64,
+    settings: bool,
+    followed: String,
+    picture: Image,
+    pin: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Msg {
+    Tab(usize),
+    Wrap,
+    Sync,
+    Size(usize),
+    Volume(f64),
+    Fruit(usize),
+    Ask(bool),
+    Delete,
+    Say(&'static str),
+    Quiet,
+    Pick,
+    Files(Vec<PathBuf>),
+    Side(f64),
+    Settings(bool),
+    Follow(String),
+    Pin(String),
+    Quit,
+}
+
+const FRUIT: [&str; 4] = ["Apple", "Banana", "Cherry", "Damson"];
+
+impl Default for Gallery {
+    fn default() -> Self {
+        // A hill at dusk, drawn here so the example needs no file.
+        let (w, h) = (320_u32, 200_u32);
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+                let hill = 0.62 + 0.12 * (fx * 6.0).sin();
+                let sun = ((fx - 0.7).powi(2) * 2.5 + (fy - 0.4).powi(2)).sqrt() < 0.1;
+                let c = match () {
+                    () if fy > hill => [40.0, 60.0 + 30.0 * fy, 80.0],
+                    () if sun => [255.0, 226.0, 160.0],
+                    () => [70.0 + 170.0 * fy, 80.0 + 60.0 * fy, 150.0 - 30.0 * fy],
+                };
+                pixels.extend(c.map(|v| v as u8));
+                pixels.push(255);
+            }
+        }
+        Self {
+            tab: 0,
+            wrap: true,
+            sync: false,
+            size: 1,
+            volume: 40.0,
+            fruit: 0,
+            asking: false,
+            toast: None,
+            files: Vec::new(),
+            side: 260.0,
+            settings: false,
+            followed: String::new(),
+            picture: Image::from_rgba(w, h, pixels).expect("as many pixels as its size says"),
+            pin: String::new(),
+        }
+    }
+}
+
+impl App for Gallery {
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg, cx: &mut Cx<Msg>) {
+        match msg {
+            Msg::Tab(i) => self.tab = i,
+            Msg::Wrap => self.wrap = !self.wrap,
+            Msg::Sync => self.sync = !self.sync,
+            Msg::Size(i) => self.size = i,
+            Msg::Volume(v) => self.volume = v,
+            Msg::Fruit(i) => self.fruit = i,
+            Msg::Ask(yes) => self.asking = yes,
+            Msg::Delete => {
+                self.asking = false;
+                self.files.clear();
+                self.update(Msg::Say("The files were taken off the list"), cx);
+            }
+            Msg::Say(s) => {
+                self.toast = Some(s.into());
+                cx.after(3.0, Msg::Quiet);
+            }
+            Msg::Quiet => self.toast = None,
+            Msg::Pick => {
+                let ask = FileAsk { title: "Add files".into(), what: FileKind::Many, ..FileAsk::default() };
+                cx.ask_files(ask, Msg::Files);
+            }
+            Msg::Files(f) => {
+                self.files.extend(f);
+                if !self.files.is_empty() {
+                    cx.notify("Files added", format!("{} on the list", self.files.len()));
+                }
+            }
+            Msg::Side(by) => self.side = (self.side + by).clamp(180.0, 420.0),
+            Msg::Settings(yes) => self.settings = yes,
+            Msg::Follow(to) => self.followed = to,
+            Msg::Pin(p) => self.pin = p,
+            Msg::Quit => cx.quit(),
+        }
+    }
+
+    fn menus(&self) -> Vec<Menu<Msg>> {
+        vec![
+            Menu::new("File")
+                .item(Item::new("Add files…", Msg::Pick).keys("primary+o"))
+                .item(Item::new("Clear the list…", Msg::Ask(true)).enabled(!self.files.is_empty()))
+                .line()
+                .item(Item::new("Settings…", Msg::Settings(true)).keys("primary+,")),
+            Menu::new("View")
+                .item(Item::new("Wrap lines", Msg::Wrap).checked(self.wrap))
+                .more(FRUIT.iter().enumerate().fold(Menu::new("Fruit"), |m, (i, f)| m.item(Item::new(*f, Msg::Fruit(i))))),
+        ]
+    }
+
+    fn tray(&self) -> Option<Tray<Msg>> {
+        let menu = Menu::new("Gallery").item(Item::new("Settings…", Msg::Settings(true))).line().item(Item::new("Quit", Msg::Quit));
+        Some(Tray { icon: self.picture.clone(), tooltip: "Gallery".into(), menu })
+    }
+
+    fn windows(&self) -> Vec<Window> {
+        self.settings.then(|| Window::new("settings", "Settings", 460.0, 420.0)).into_iter().collect()
+    }
+
+    fn closed(&self, _: &str) -> Option<Msg> {
+        Some(Msg::Settings(false))
+    }
+
+    fn view(&self, env: &Env) -> El<Msg> {
+        if env.window == "settings" {
+            return self.settings(env);
+        }
+        let t = &env.theme;
+        let head = row()
+            .fixed()
+            .gap(12.0)
+            .px(20.0)
+            .py(12.0)
+            .wrap()
+            .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
+            .child(spacer())
+            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Log"], self.tab, Msg::Tab));
+        let page = match self.tab {
+            0 => self.controls(env),
+            1 => self.pictures(env),
+            2 => self.words(env),
+            _ => log(env),
+        };
+        let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);
+        stack()
+            .w_full()
+            .h_full()
+            .child(body)
+            .maybe(self.asking.then(|| {
+                let buttons = row().gap(8.0).justify(Justify::End).child(ui::button(t, "Keep them", Msg::Ask(false))).child(ui::danger(
+                    t,
+                    "Clear",
+                    Msg::Delete,
+                ));
+                let inside = col()
+                    .align(Align::Stretch)
+                    .gap(16.0)
+                    .child(text("The files stay where they are. Only this list is cleared."))
+                    .child(buttons);
+                ui::dialog(t, "Clear the list?", Msg::Ask(false), inside)
+            }))
+            .maybe(self.toast.as_ref().map(|s| ui::toast(t, s.clone())))
+    }
+}
+
+fn page() -> El<Msg> {
+    col().key("page").role(Role::Main).grow().scroll().align(Align::Stretch).p(20.0).gap(16.0)
+}
+
+impl Gallery {
+    fn settings(&self, env: &Env) -> El<Msg> {
+        let t = &env.theme;
+        page()
+            .h_full()
+            .child(text("Settings").font_size(18.0).bold().role(Role::Heading))
+            .child(ui::switch(t, self.sync, "Keep in step", Msg::Sync))
+            .child(
+                input(self.pin.clone())
+                    .key("pin")
+                    .label("PIN")
+                    .placeholder("PIN")
+                    .secret()
+                    .on_input(Msg::Pin)
+                    .p(10.0)
+                    .radius(9.0)
+                    .fill(t.raised)
+                    .border(1.0, t.border),
+            )
+            .child(row().child(ui::button(t, "Done", Msg::Settings(false))))
+    }
+
+    fn controls(&self, env: &Env) -> El<Msg> {
+        let t = env.theme;
+        let theme = t;
+        let buttons = row()
+            .gap(8.0)
+            .wrap()
+            .child(ui::primary(&t, "Save", Msg::Say("Saved")))
+            .child(ui::button(&t, "Add files", Msg::Pick))
+            .child(ui::danger(&t, "Clear", Msg::Ask(true)).disabled(self.files.is_empty()))
+            .child(ui::icon_button(&t, Glyph::Plus.icon(), "Add", Msg::Pick))
+            .child(
+                row()
+                    .key("more")
+                    .center()
+                    .size(36.0, 36.0)
+                    .target()
+                    .radius(9.0)
+                    .hover_fill(t.surface)
+                    .label("More")
+                    .child(icon(Glyph::More.icon(), 18.0))
+                    .popup(Side::Below, move || {
+                        let inner = theme;
+                        ui::menu(&theme)
+                            .label("More")
+                            .child(ui::menu_item(&theme, "Copy", Msg::Say("Copied")))
+                            .child(ui::menu_item(&theme, "Rename", Msg::Say("Renamed")))
+                            .child(ui::submenu(&theme, "Send to", move || {
+                                ui::menu(&inner)
+                                    .label("Send to")
+                                    .child(ui::menu_item(&inner, "Phone", Msg::Say("Sent to the phone")))
+                                    .child(ui::menu_item(&inner, "Printer", Msg::Say("Sent to the printer")))
+                            }))
+                    }),
+            );
+        let choices = ui::card(&t)
+            .child(ui::checkbox(&t, self.wrap, "Wrap long lines", Msg::Wrap))
+            .child(ui::switch(&t, self.sync, "Keep in step", Msg::Sync))
+            .child(ui::divider(&t))
+            .children(["Small", "Medium", "Large"].iter().enumerate().map(|(i, s)| ui::radio(&t, self.size == i, *s, Msg::Size(i))));
+        let numbers = ui::card(&t)
+            .child(
+                row()
+                    .gap(12.0)
+                    .child(text("Volume").grow())
+                    .child(ui::badge(&t, format!("{:.0}", self.volume)))
+                    .child(ui::spinner(&t, "Working")),
+            )
+            .child(ui::slider(&t, "Volume", self.volume, (0.0, 100.0), 5.0, Msg::Volume).key("volume"))
+            .child(ui::progress(&t, "Done", self.volume / 100.0))
+            .child(
+                ui::select(&t, "Fruit", FRUIT.iter().enumerate().map(|(i, f)| ((*f).to_owned(), Msg::Fruit(i))).collect(), self.fruit)
+                    .key("fruit"),
+            );
+        let list = if self.files.is_empty() {
+            "Drop files here".to_owned()
+        } else {
+            self.files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\n")
+        };
+        let files = col()
+            .key("files")
+            .label("Files")
+            .role(Role::Group)
+            .center()
+            .min_h(90.0)
+            .p(16.0)
+            .radius(14.0)
+            .border(1.5, t.border)
+            .on_drop(Msg::Files)
+            .context_menu(move || ui::menu(&theme).label("Files").child(ui::menu_item(&theme, "Clear the list", Msg::Ask(true))))
+            .child(text(list).color(t.muted));
+        let columns = if env.class() == SizeClass::Compact { 1 } else { 2 };
+        page().child(buttons).child(grid(columns).gap(16.0).align(Align::Start).child(choices).child(numbers)).child(files)
+    }
+
+    fn pictures(&self, env: &Env) -> El<Msg> {
+        let t = &env.theme;
+        let glass = row()
+            .absolute(None, Some(16.0), Some(16.0), Some(16.0))
+            .p(14.0)
+            .radius(14.0)
+            .glass(24.0)
+            .fill(t.raised.with_alpha(0.72))
+            .border(1.0, t.border)
+            .child(text("Glass blurs what is behind it").weight(600.0));
+        let photo = image(&self.picture).label("A hill at dusk").fit(Fit::Cover).radius(18.0);
+        let first = stack().key("photo").fixed().h(260.0).child(photo.w_full().h_full()).child(glass);
+        let swatch = |name: &str, angle, stops: [(f32, Color); 2]| {
+            col().gap(6.0).align(Align::Stretch).child(row().h(80.0).radius(14.0).gradient(angle, stops)).child(text(name).color(t.muted))
+        };
+        let blue = Color::from_rgba8(60, 110, 240, 255);
+        let pink = Color::from_rgba8(235, 90, 160, 255);
+        page().child(first).child(
+            grid(3)
+                .gap(16.0)
+                .child(swatch("Across", 0.0, [(0.0, blue), (1.0, pink)]))
+                .child(swatch("Down", 90.0, [(0.0, pink), (1.0, blue)]))
+                .child(swatch("Aslant", 45.0, [(0.2, blue), (0.8, t.surface)])),
+        )
+    }
+
+    fn words(&self, env: &Env) -> El<Msg> {
+        let t = &env.theme;
+        let side = col()
+            .key("side")
+            .fixed()
+            .w(self.side as f32)
+            .align(Align::Stretch)
+            .p(16.0)
+            .gap(8.0)
+            .child(text("Drag the line").bold())
+            .child(text("This side is as wide as you make it.").color(t.muted));
+        let page = page()
+            .child(text("Select from here").key("first").role(Role::Heading).font_size(18.0).bold())
+            .child(
+                rich(vec![
+                    Span::new("Text can be selected across paragraphs, and "),
+                    Span::new("a link").link("https://example.com/a"),
+                    Span::new(" can be pressed, tabbed to and found by an agent."),
+                ])
+                .key("linked")
+                .on_link(Msg::Follow),
+            )
+            .child(text("To here, and copied with one key.").key("last"))
+            .maybe((!self.followed.is_empty()).then(|| text(format!("Followed {}", self.followed))));
+        if env.class() == SizeClass::Compact {
+            return page;
+        }
+        row().grow().align(Align::Stretch).child(side).child(ui::splitter(t, "Width of the side", Msg::Side).key("splitter")).child(page)
+    }
+}
+
+/// Ten thousand rows, each as tall as its words.
+fn log(env: &Env) -> El<Msg> {
+    let t = env.theme;
+    feed(10_000, 40.0, move |i| {
+        let words = "It said a little more. ".repeat(i % 7);
+        row()
+            .gap(12.0)
+            .align(Align::Start)
+            .py(6.0)
+            .child(text(format!("{}", i + 1)).color(t.muted).mono().w(52.0).fixed())
+            .child(text(format!("Entry {}. {words}", i + 1)).grow())
+    })
+    .key("log")
+    .role(Role::Log)
+    .grow()
+    .px(20.0)
+    .gap(4.0)
+}

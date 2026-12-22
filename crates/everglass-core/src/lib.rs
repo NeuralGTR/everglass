@@ -1,31 +1,43 @@
 //! The windowless heart of Everglass.
 //!
 //! An app is plain state ([`App`]), messages that change it, and a [`view`](App::view) that describes the screen. A
-//! [`Runtime`] turns that into laid-out nodes, routes input to them, animates them on a clock it is given, paints them
-//! on any [`Canvas`] and describes them for assistive technology and for AI agents. It never opens a window and never
+//! [`Runtime`] turns that into laid-out nodes, routes input to them, animates them on a clock it is given, turns them
+//! into a [`Drawing`] and describes them for assistive technology and for AI agents. It never opens a window and never
 //! reads the time itself, so the same app behaves the same in a window, in a test and in an agent's hands.
 
 mod a11y;
+mod app;
 mod audit;
-mod canvas;
+mod draw;
 mod edit;
 mod el;
+mod image;
 mod input;
+mod menu;
 mod motion;
+mod popup;
 mod runtime;
+mod select;
 mod snapshot;
 mod text;
 mod theme;
+pub mod ui;
 
 pub use accesskit;
+pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass};
 pub use audit::{Finding, Rule};
-pub use canvas::{Canvas, GlyphRun, PaintMode};
-pub use el::{Align, El, Enter, Justify, Kind, Source, Span, col, input, list, rich, row, spacer, stack, text};
+pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
+pub use el::{
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, col, feed, grid, icon, image, input, list,
+    rich, row, spacer, stack, text,
+};
+pub use image::Image;
 pub use input::{Input, Key, Mods, WheelUnit};
 pub use kurbo::{Point, Rect, Size, Vec2};
+pub use menu::{FileAsk, FileKind, Item, Menu, Tray, Window};
 pub use motion::Spring;
 pub use peniko::Color;
-pub use runtime::{App, Cx, Drive, Env, Fonts, NodeInfo, Proxy, Runtime, SizeClass};
+pub use runtime::{Drive, NodeInfo, Runtime};
 pub use snapshot::Change;
 pub use theme::{Theme, contrast, over};
 

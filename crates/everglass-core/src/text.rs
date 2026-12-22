@@ -7,8 +7,8 @@ use parley::style::{FontStyle, FontWeight};
 use parley::{Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext, LineHeight, StyleProperty};
 use peniko::Color;
 
+use crate::app::{FontUse, Fonts};
 use crate::el::{Look, Span};
-use crate::runtime::Fonts;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Ink(pub [u8; 4]);
@@ -26,6 +26,8 @@ pub(crate) struct Ask<'a> {
     pub look: &'a Look,
     pub color: Color,
     pub scale: f32,
+    /// The colour of links that have none of their own.
+    pub link: Color,
 }
 
 /// Shapes text, and keeps what it shaped for the next frame.
@@ -34,8 +36,8 @@ pub(crate) struct TextEngine {
     layouts: LayoutContext<Ink>,
     cache: HashMap<u64, (Rc<TextLayout>, u64)>,
     frame: u64,
-    sans: &'static str,
-    mono: &'static str,
+    sans: String,
+    mono: String,
 }
 
 impl TextEngine {
@@ -52,7 +54,16 @@ impl TextEngine {
                 ("Ubuntu, Hack", "Hack")
             }
         };
-        Self { fonts, layouts: LayoutContext::new(), cache: HashMap::new(), frame: 0, sans, mono }
+        Self { fonts, layouts: LayoutContext::new(), cache: HashMap::new(), frame: 0, sans: sans.into(), mono: mono.into() }
+    }
+
+    /// Adds a font of the app's own, before the others.
+    pub fn add_font(&mut self, what: FontUse, data: Vec<u8>) {
+        self.fonts.collection.register_fonts(peniko::Blob::from(data), None);
+        match what {
+            FontUse::Text(name) => self.sans = format!("{name}, {}", self.sans),
+            FontUse::Mono(name) => self.mono = format!("{name}, {}", self.mono),
+        }
     }
 
     /// Forgets text that wasn't used lately.
@@ -69,11 +80,11 @@ impl TextEngine {
         let mut h = DefaultHasher::new();
         for s in ask.spans.iter() {
             s.text.hash(&mut h);
-            (s.bold, s.italic, s.mono, s.underline, s.strike, s.color.map(|c| ink(c).0)).hash(&mut h);
+            (s.bold, s.italic, s.mono, s.underline, s.strike, s.color.map(|c| ink(c).0), s.link.is_some()).hash(&mut h);
         }
         let l = ask.look;
         (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.center_text).hash(&mut h);
-        (ink(ask.color).0, ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
+        (ink(ask.color).0, ink(ask.link).0, ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
         let key = h.finish();
         if let Some((layout, used)) = self.cache.get_mut(&key) {
             *used = self.frame;
@@ -87,7 +98,7 @@ impl TextEngine {
     fn shape(&mut self, ask: &Ask<'_>, width: Option<f32>) -> TextLayout {
         let all: String = ask.spans.iter().map(|s| s.text.as_str()).collect();
         let mut b = self.layouts.ranged_builder(&mut self.fonts, &all, 1.0, false);
-        let family = if ask.look.mono { self.mono } else { self.sans };
+        let family = if ask.look.mono { self.mono.as_str() } else { self.sans.as_str() };
         b.push_default(FontFamily::Source(family.into()));
         b.push_default(StyleProperty::FontSize(ask.look.size * ask.scale));
         b.push_default(StyleProperty::FontWeight(FontWeight::new(ask.look.weight)));
@@ -108,15 +119,15 @@ impl TextEngine {
                 b.push(StyleProperty::FontStyle(FontStyle::Italic), range.clone());
             }
             if s.mono {
-                b.push(FontFamily::Source(self.mono.into()), range.clone());
+                b.push(FontFamily::Source(self.mono.as_str().into()), range.clone());
             }
-            if s.underline {
+            if s.underline || s.link.is_some() {
                 b.push(StyleProperty::Underline(true), range.clone());
             }
             if s.strike {
                 b.push(StyleProperty::Strikethrough(true), range.clone());
             }
-            if let Some(c) = s.color {
+            if let Some(c) = s.color.or(s.link.as_ref().map(|_| ask.link)) {
                 b.push(StyleProperty::Brush(ink(c)), range);
             }
         }
@@ -161,5 +172,5 @@ fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
     if let Some(last) = spans.last_mut() {
         last.text = format!("{}…", last.text.trim_end());
     }
-    Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale }
+    Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link }
 }

@@ -1,190 +1,28 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::channel;
 
 use accesskit::Role;
-use kurbo::{Point, Rect, Size, Vec2};
-use parley::PositionedLayoutItem;
+use kurbo::{Affine, Point, Rect, Size, Vec2};
 use peniko::Color;
-use taffy::prelude::{AvailableSpace, FromFr, FromLength, NodeId, TaffyGridLine, TaffyTree};
+use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
-use crate::canvas::{Canvas, GlyphRun, PaintMode};
+use crate::app::{App, Cx, Effect, Env, Fonts, Notice, Proxy, Shared};
+use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
 use crate::edit::{DOT, Edit, Outcome};
-use crate::el::{El, Kind, Source, Span};
+use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Source, Span};
 use crate::input::{Input, Key, Mods, WheelUnit};
-use crate::motion::Offset;
-use crate::text::{Ask, Ink, TextEngine, TextLayout};
-use crate::theme::Theme;
-
-/// An app: its state, the messages that change it and what it looks like.
-pub trait App: Sized + 'static {
-    type Msg: Clone + Send + 'static;
-
-    fn update(&mut self, msg: Self::Msg, cx: &mut Cx<Self::Msg>);
-    fn view(&self, env: &Env) -> El<Self::Msg>;
-
-    /// Runs once, before the first view.
-    fn start(&mut self, _cx: &mut Cx<Self::Msg>) {}
-    /// Keyboard shortcuts: keys that nothing on screen took.
-    fn key(&self, _key: &Key, _mods: Mods) -> Option<Self::Msg> {
-        None
-    }
-}
-
-/// How much room there is, for views that arrange themselves differently on a phone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum SizeClass {
-    /// A phone, or a window as narrow as one (under 600).
-    Compact,
-    /// A tablet, or a small window (under 1024).
-    Medium,
-    Wide,
-}
-
-/// Everything about the outside that a view may depend on. Set it, and the app is in that situation.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Env {
-    /// In logical pixels.
-    pub size: Size,
-    /// Physical pixels in a logical one.
-    pub scale: f64,
-    pub theme: Theme,
-    /// The user's text size, 1 being normal.
-    pub text_scale: f32,
-    /// Fingers rather than a mouse.
-    pub touch: bool,
-    pub right_to_left: bool,
-    pub reduced_motion: bool,
-    /// Stands longer, accented text in for the app's own, to find what breaks when it is translated.
-    pub pseudo: bool,
-}
-
-impl Default for Env {
-    fn default() -> Self {
-        Self {
-            size: Size::new(1100.0, 720.0),
-            scale: 1.0,
-            theme: Theme::light(),
-            text_scale: 1.0,
-            touch: false,
-            right_to_left: false,
-            reduced_motion: false,
-            pseudo: false,
-        }
-    }
-}
-
-impl Env {
-    pub fn class(&self) -> SizeClass {
-        match self.size.width {
-            w if w < 600.0 => SizeClass::Compact,
-            w if w < 1024.0 => SizeClass::Medium,
-            _ => SizeClass::Wide,
-        }
-    }
-}
-
-/// Where text gets its letters from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fonts {
-    /// The computer's own fonts.
-    System,
-    /// Only the ones built in, so pictures are the same on every machine. Latin, Greek and Cyrillic.
-    Bundled,
-}
-
-/// Something the app asked the outside to do.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Effect {
-    Copy(String),
-    Paste,
-    Open(String),
-    Quit,
-}
-
-type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
-
-/// Sends messages to the app from another thread.
-pub struct Proxy<M> {
-    tx: Sender<M>,
-    waker: Waker,
-}
-
-impl<M> Clone for Proxy<M> {
-    fn clone(&self) -> Self {
-        Self { tx: self.tx.clone(), waker: self.waker.clone() }
-    }
-}
-
-impl<M> Proxy<M> {
-    /// False when the app is gone.
-    pub fn send(&self, m: M) -> bool {
-        let sent = self.tx.send(m).is_ok();
-        if let Some(wake) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            wake();
-        }
-        sent
-    }
-}
-
-/// What an update can ask for besides changing the state.
-pub struct Cx<M> {
-    now: f64,
-    proxy: Proxy<M>,
-    tasks: Arc<AtomicUsize>,
-    timers: Vec<(f64, M)>,
-    effects: Vec<Effect>,
-    focus: Option<String>,
-}
-
-impl<M: Send + 'static> Cx<M> {
-    /// Seconds on the app's clock. In a window it follows real time; in a test or an agent's hands, theirs.
-    pub fn now(&self) -> f64 {
-        self.now
-    }
-    /// Sends a message later, on the app's clock.
-    pub fn after(&mut self, seconds: f64, m: M) {
-        self.timers.push((self.now + seconds, m));
-    }
-    pub fn proxy(&self) -> Proxy<M> {
-        self.proxy.clone()
-    }
-    /// Does slow work on another thread, and sends what it returns.
-    pub fn spawn(&mut self, work: impl FnOnce() -> M + Send + 'static) {
-        /// Counts the task as over even when it panics.
-        struct Done(Arc<AtomicUsize>);
-        impl Drop for Done {
-            fn drop(&mut self) {
-                self.0.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        let proxy = self.proxy.clone();
-        self.tasks.fetch_add(1, Ordering::SeqCst);
-        let done = Done(self.tasks.clone());
-        std::thread::spawn(move || {
-            proxy.send(work());
-            drop(done);
-        });
-    }
-    pub fn copy(&mut self, text: impl Into<String>) {
-        self.effects.push(Effect::Copy(text.into()));
-    }
-    /// Opens a web address in the user's browser.
-    pub fn open(&mut self, url: impl Into<String>) {
-        self.effects.push(Effect::Open(url.into()));
-    }
-    pub fn quit(&mut self) {
-        self.effects.push(Effect::Quit);
-    }
-    /// Moves the keyboard to the element with this key.
-    pub fn focus(&mut self, key: impl Into<String>) {
-        self.focus = Some(key.into());
-    }
-}
+use crate::menu::{FileAsk, Menu, Tray, Window};
+use crate::motion::{Offset, Spring};
+use crate::popup::{Open, Tip};
+use crate::select::{Link, Selected};
+use crate::text::{Ask, TextEngine, TextLayout};
 
 pub(crate) struct Node<M> {
     pub id: u64,
@@ -202,21 +40,33 @@ pub(crate) struct Node<M> {
     local: Point,
     /// How tall its content is, for boxes that scroll.
     pub content: f64,
+    /// How wide its content is, for boxes that scroll sideways.
+    pub wide: f64,
     pub shown: Option<Rc<TextLayout>>,
     /// The first row built, for lists.
     first: usize,
+    /// How far down the first row built is.
+    above: f64,
+    /// The element this is the open popup of.
+    pub popup_of: Option<u64>,
+    pub links: Vec<Link>,
     /// What an input method is writing in it.
     composing: Option<(std::ops::Range<usize>, String)>,
     layout: NodeId,
 }
 
 #[derive(Default)]
-struct State {
-    scroll: f64,
+pub(crate) struct State {
+    pub scroll: f64,
+    pub scroll_x: f64,
     /// The user scrolled away from the end.
     unstuck: bool,
     /// How tall its box was, to know which rows of a list to build.
     height: Option<f64>,
+    /// How tall each row turned out, for lists whose rows differ.
+    rows: Vec<f32>,
+    pub open: Option<Open>,
+    pub hovered: bool,
     edit: Edit,
     motion: Option<Motion>,
     seen: bool,
@@ -228,14 +78,27 @@ struct Motion {
     x: Offset,
     y: Offset,
     opacity: Offset,
+    scale: Offset,
     colors: [Offset; 4],
 }
 
 impl Motion {
     fn parts(&mut self) -> impl Iterator<Item = (&mut Offset, f64)> {
-        let Motion { x, y, opacity, colors, .. } = self;
-        [(x, 0.05), (y, 0.05), (opacity, 0.002)].into_iter().chain(colors.iter_mut().map(|c| (c, 0.002)))
+        let Motion { x, y, opacity, scale, colors, .. } = self;
+        [(x, 0.05), (y, 0.05), (opacity, 0.002), (scale, 0.0005)].into_iter().chain(colors.iter_mut().map(|c| (c, 0.002)))
     }
+}
+
+/// What is left of an element that is on its way out.
+struct Ghost {
+    id: u64,
+    screen: Drawing,
+    shared: Drawing,
+    middle: Point,
+    to: Enter,
+    spring: Spring,
+    /// 1 when it starts to leave, 0 when it is gone.
+    left: Offset,
 }
 
 /// An element as tools see it.
@@ -259,6 +122,12 @@ pub struct NodeInfo {
     pub checked: Option<bool>,
     /// How far it is scrolled, and how far it can be.
     pub scroll: Option<(f64, f64)>,
+    /// The number it shows, and its limits.
+    pub range: Option<Range>,
+    /// Its tooltip.
+    pub hint: Option<String>,
+    /// The address a link leads to.
+    pub link: Option<String>,
 }
 
 impl NodeInfo {
@@ -296,7 +165,8 @@ pub trait Drive {
     fn animating(&mut self) -> bool;
     /// True once after anything on screen may have changed.
     fn take_redraw(&mut self) -> bool;
-    fn paint(&mut self, canvas: &mut dyn Canvas, mode: PaintMode);
+    /// What the screen looks like. Equal to the last one when nothing has to be drawn.
+    fn paint(&mut self, mode: PaintMode) -> Drawing;
     fn nodes(&mut self) -> Vec<NodeInfo>;
     fn audit(&mut self) -> Vec<crate::Finding>;
     fn access_tree(&mut self) -> accesskit::TreeUpdate;
@@ -313,34 +183,70 @@ pub trait Drive {
     fn take_paste_request(&mut self) -> bool;
     fn take_opened(&mut self) -> Vec<String>;
     fn quitting(&self) -> bool;
+    /// What the mouse pointer should look like.
+    fn pointer(&mut self) -> Pointer;
+    fn take_notices(&mut self) -> Vec<Notice>;
+    /// Files the app waits for. Answer with [`answer_files`](Self::answer_files).
+    fn asked_files(&self) -> Option<FileAsk>;
+    fn answer_files(&mut self, files: Vec<PathBuf>);
+    /// The menu bar, with a number for each choice.
+    fn menus(&self) -> Vec<Menu<usize>>;
+    /// Chooses the menu item with this number.
+    fn choose(&mut self, item: usize);
+    /// The icon in the tray, with a number for each choice of its menu.
+    fn tray(&self) -> Option<Tray<usize>>;
+    fn choose_tray(&mut self, item: usize);
+    /// Something in sight pulses, which goes on for ever: worth a frame now and then, but nothing to wait for.
+    fn pulsing(&mut self) -> bool;
+    /// Sets the number of an element with a range, as assistive technology does.
+    fn set_value(&mut self, id: u64, value: f64);
+    /// Whether a finger that moves from here drags something, rather than scrolling.
+    fn drags(&mut self, at: Point) -> bool;
+    /// The windows that should be open besides the first.
+    fn windows(&self) -> Vec<Window>;
+    /// Another window of the same app.
+    fn open_window(&self, key: &str, env: Env) -> Box<dyn Drive>;
+    /// The user closed the window with this key.
+    fn close_window(&mut self, key: &str);
+    /// Shows what is under the pointer: its box, its name and the code that made it.
+    fn set_inspect(&mut self, on: bool);
+    fn inspecting(&self) -> bool;
 }
 
 pub struct Runtime<A: App> {
-    pub app: A,
+    pub(crate) shared: Rc<RefCell<Shared<A>>>,
+    /// The version of the app this window shows.
+    version: u64,
     pub(crate) env: Env,
     pub(crate) nodes: Vec<Node<A::Msg>>,
-    states: HashMap<u64, State>,
-    text: TextEngine,
+    ids: HashMap<u64, usize>,
+    pub(crate) states: HashMap<u64, State>,
+    ghosts: Vec<Ghost>,
     tree: TaffyTree<usize>,
-    dirty: bool,
-    redraw: bool,
+    pub(crate) dirty: bool,
+    pub(crate) redraw: bool,
     /// Go straight to the new places: the window changed, not the app.
     jump: bool,
-    now: f64,
+    pub(crate) now: f64,
     pub(crate) focused: Option<u64>,
     /// The keyboard moved the focus, so show where it is.
-    focus_shown: bool,
-    hover: Option<u64>,
+    pub(crate) focus_shown: bool,
+    pub(crate) hover: Option<u64>,
     pressed: Option<u64>,
-    pointer: Option<Point>,
-    timers: Vec<(f64, A::Msg)>,
-    effects: Vec<Effect>,
+    /// Where the pointer was when it last dragged.
+    dragged: Option<Point>,
+    pub(crate) pointer: Option<Point>,
+    pub(crate) tip: Option<Tip>,
+    pub(crate) selected: Option<Selected>,
+    /// The link that is being pressed.
+    link_down: Option<u64>,
+    inspect: bool,
     want_focus: Option<String>,
+    want_reveal: Option<String>,
     /// The menus and dialogs that are open, and where the keyboard was before each.
     fronts: Vec<(u64, Option<u64>)>,
-    proxy: Proxy<A::Msg>,
-    rx: Receiver<A::Msg>,
-    tasks: Arc<AtomicUsize>,
+    /// Popups and tooltips, laid out beside everything else.
+    loose: Vec<NodeId>,
 }
 
 struct Inherit {
@@ -352,81 +258,207 @@ struct Inherit {
 impl<A: App> Runtime<A> {
     pub fn new(app: A, env: Env, fonts: Fonts) -> Self {
         let (tx, rx) = channel();
-        let mut rt = Self {
+        let mut text = TextEngine::new(fonts);
+        for (what, data) in app.fonts() {
+            text.add_font(what, data);
+        }
+        let shared = Shared {
             app,
-            env,
-            nodes: Vec::new(),
-            states: HashMap::new(),
-            text: TextEngine::new(fonts),
-            tree: TaffyTree::new(),
-            dirty: true,
-            redraw: true,
-            jump: true,
-            now: 0.0,
-            focused: None,
-            focus_shown: false,
-            hover: None,
-            pressed: None,
-            pointer: None,
+            version: 0,
             timers: Vec::new(),
             effects: Vec::new(),
-            want_focus: None,
-            fronts: Vec::new(),
+            asks: VecDeque::new(),
             proxy: Proxy { tx, waker: Arc::default() },
             rx,
             tasks: Arc::default(),
+            text,
         };
+        let mut rt = Self::window(Rc::new(RefCell::new(shared)), env, 0.0);
         let mut cx = rt.cx();
-        rt.app.start(&mut cx);
+        rt.shared.borrow_mut().app.start(&mut cx);
         rt.take(cx);
         rt
     }
 
+    fn window(shared: Rc<RefCell<Shared<A>>>, env: Env, now: f64) -> Self {
+        Self {
+            shared,
+            version: 0,
+            env,
+            nodes: Vec::new(),
+            ids: HashMap::new(),
+            states: HashMap::new(),
+            ghosts: Vec::new(),
+            tree: TaffyTree::new(),
+            dirty: true,
+            redraw: true,
+            jump: true,
+            now,
+            focused: None,
+            focus_shown: false,
+            hover: None,
+            pressed: None,
+            dragged: None,
+            pointer: None,
+            tip: None,
+            selected: None,
+            link_down: None,
+            inspect: false,
+            want_focus: None,
+            want_reveal: None,
+            fronts: Vec::new(),
+            loose: Vec::new(),
+        }
+    }
+
+    /// Reads the app's state.
+    pub fn with_app<T>(&self, f: impl FnOnce(&A) -> T) -> T {
+        f(&self.shared.borrow().app)
+    }
+
     fn cx(&self) -> Cx<A::Msg> {
-        Cx { now: self.now, proxy: self.proxy.clone(), tasks: self.tasks.clone(), timers: Vec::new(), effects: Vec::new(), focus: None }
+        let s = self.shared.borrow();
+        Cx {
+            now: self.now,
+            proxy: s.proxy.clone(),
+            tasks: s.tasks.clone(),
+            timers: Vec::new(),
+            effects: Vec::new(),
+            asks: Vec::new(),
+            focus: None,
+            reveal: None,
+        }
     }
 
     fn take(&mut self, cx: Cx<A::Msg>) {
-        self.timers.extend(cx.timers);
-        self.effects.extend(cx.effects);
+        let mut s = self.shared.borrow_mut();
+        s.version += 1;
+        s.timers.extend(cx.timers);
+        s.effects.extend(cx.effects);
+        s.asks.extend(cx.asks);
+        drop(s);
         self.want_focus = cx.focus.or(self.want_focus.take());
+        self.want_reveal = cx.reveal.or(self.want_reveal.take());
         self.dirty = true;
         self.redraw = true;
+    }
+
+    fn effect(&self, e: Effect) {
+        self.shared.borrow_mut().effects.push(e);
     }
 
     /// Gives the app a message, as an element would.
     pub fn send(&mut self, msg: A::Msg) {
         let mut cx = self.cx();
-        self.app.update(msg, &mut cx);
+        self.shared.borrow_mut().app.update(msg, &mut cx);
         self.take(cx);
     }
 
     /// Builds and lays out the view again when something changed.
     pub(crate) fn refresh(&mut self) {
-        if !self.dirty {
+        let version = self.shared.borrow().version;
+        if !self.dirty && version == self.version {
             return;
         }
-        self.dirty = false;
+        self.version = version;
         self.redraw = true;
-        self.text.next_frame();
-        let root = self.app.view(&self.env);
-        self.nodes.clear();
-        self.tree.clear();
+        self.shared.borrow_mut().text.next_frame();
+        let root = self.root();
+        let before = std::mem::take(&mut self.nodes);
+        self.ids.clear();
         for s in self.states.values_mut() {
             s.seen = false;
         }
-        let top = Inherit { color: self.env.theme.text, secret: false, disabled: false };
-        let root = self.build(root, None, 0, &top, false);
+        self.lay_out(root);
+        // Lists find out how tall they and their rows are, and may need others: a few times at most.
+        for _ in 0..6 {
+            if !self.dirty {
+                break;
+            }
+            let root = self.root();
+            self.lay_out(root);
+        }
+        self.dirty = false;
+        self.haunt(before);
         self.states.retain(|_, s| s.seen);
-        self.measure(root);
-        self.place(root, Point::ZERO, Rect::from_origin_size(Point::ZERO, self.env.size));
-        self.lay_text();
+        self.find_links();
         self.follow_focus();
         self.retarget();
         self.jump = false;
         if let Some(p) = self.pointer {
             self.hover = self.hit(p).map(|i| self.nodes[i].id);
         }
+        if let Some(key) = self.want_reveal.take()
+            && let Some(id) = self.nodes.iter().find(|n| n.el.key.as_deref() == Some(&key)).map(|n| n.id)
+        {
+            self.reveal(id);
+        }
+    }
+
+    /// What the app shows, below its menu bar when it draws that itself.
+    fn root(&self) -> El<A::Msg> {
+        let shared = self.shared.borrow();
+        let menus = if self.env.menu_bar && self.env.window.is_empty() { shared.app.menus() } else { Vec::new() };
+        if menus.is_empty() {
+            return shared.app.view(&self.env);
+        }
+        let bar = crate::ui::menu_bar(&self.env.theme, menus);
+        let mut below = self.env.clone();
+        below.size.height = (below.size.height - f64::from(crate::ui::BAR)).max(1.0);
+        let view = shared.app.view(&below).h(below.size.height as f32).w_full().fixed();
+        crate::el::col().align(crate::el::Align::Stretch).child(bar).child(view)
+    }
+
+    fn lay_out(&mut self, root: El<A::Msg>) {
+        self.dirty = false;
+        self.nodes.clear();
+        self.ids.clear();
+        self.tree.clear();
+        let top = Inherit { color: self.env.theme.text, secret: false, disabled: false };
+        self.loose.clear();
+        let root = self.build(root, None, 0, &top, false);
+        for id in std::mem::take(&mut self.loose) {
+            self.tree.add_child(self.nodes[root].layout, id).expect("nodes of this tree");
+        }
+        self.measure(root);
+        self.place(root, Point::ZERO, Rect::from_origin_size(Point::ZERO, self.env.size));
+        self.lay_text();
+    }
+
+    /// Keeps a drawing of what left with an exit, so it can fade away.
+    fn haunt(&mut self, before: Vec<Node<A::Msg>>) {
+        let ids: HashSet<u64> = self.nodes.iter().map(|n| n.id).collect();
+        self.ghosts.retain(|g| !ids.contains(&g.id));
+        let leaves = |n: &Node<A::Msg>| n.el.exit.is_some() && n.el.motion.is_some() && !ids.contains(&n.id);
+        if self.env.reduced_motion || self.jump || !before.iter().any(leaves) {
+            return;
+        }
+        let now = std::mem::replace(&mut self.nodes, before);
+        let mut out = Vec::new();
+        for i in 0..self.nodes.len() {
+            let n = &self.nodes[i];
+            let mut above = n.parent;
+            while above.is_some_and(|p| !leaves(&self.nodes[p])) {
+                above = above.and_then(|p| self.nodes[p].parent);
+            }
+            // What is in something that leaves goes with it.
+            let (Some(to), Some(spring), None) = (n.el.exit.filter(|_| leaves(n)), n.el.motion, above) else { continue };
+            let draw = |mode| {
+                let mut ops = vec![Op::PushClip { rect: n.clip, radius: 0.0 }];
+                let mut front = vec![(i, Vec2::ZERO)];
+                let mut at = 0;
+                while let Some((i, moved)) = front.get(at).copied() {
+                    self.paint_node(i, moved, &mut ops, mode, &mut front);
+                    at += 1;
+                }
+                ops.push(Op::Pop);
+                ops
+            };
+            let (screen, shared) = (draw(PaintMode::Screen), draw(PaintMode::Shared));
+            out.push(Ghost { id: n.id, screen, shared, middle: n.rect.center(), to, spring, left: Offset::at(1.0) });
+        }
+        self.nodes = now;
+        self.ghosts.extend(out);
     }
 
     fn build(&mut self, mut el: El<A::Msg>, parent: Option<usize>, nth: usize, from: &Inherit, in_stack: bool) -> usize {
@@ -437,7 +469,8 @@ impl<A: App> Runtime<A> {
             None => (nth, std::mem::discriminant(&el.kind)).hash(&mut h),
         }
         let id = h.finish();
-        let children = std::mem::take(&mut el.children);
+        let mut children = std::mem::take(&mut el.children);
+        self.add_popup(id, &el, &mut children);
         let composing = self.states.get(&id).and_then(|s| s.edit.composing.clone());
         let is_new = !self.states.contains_key(&id);
         let state = self.states.entry(id).or_default();
@@ -458,40 +491,80 @@ impl<A: App> Runtime<A> {
         if self.env.right_to_left {
             el.style.direction = taffy::Direction::Rtl;
         }
-        if in_stack {
+        if el.target && self.env.touch {
+            for side in [&mut el.style.min_size.width, &mut el.style.min_size.height] {
+                let least = if side.is_auto() { 0.0 } else { side.into_raw().value() };
+                *side = length(least.max(44.0));
+            }
+        }
+        if el.anchor.is_some() {
+            // It is placed by hand, next to what it belongs to.
+            el.style.position = taffy::Position::Absolute;
+            el.style.max_size.height = length((self.env.size.height - 16.0).max(1.0) as f32);
+            el.style.max_size.width = length((self.env.size.width - 16.0).max(1.0) as f32);
+        }
+        // One placed by its edges is placed in the whole box.
+        if in_stack && el.style.position != taffy::Position::Absolute {
             el.style.grid_row = taffy::Line::from_line_index(1);
             el.style.grid_column = taffy::Line::from_line_index(1);
         }
-        let stack = el.style.display == taffy::Display::Grid;
+        let stack = el.is_stack;
         if stack {
-            el.style.grid_template_columns = vec![taffy::GridTemplateComponent::from_fr(1.0)];
-            el.style.grid_template_rows = vec![taffy::GridTemplateComponent::from_fr(1.0)];
+            // Never larger than the box itself, whatever is in it.
+            el.style.grid_template_columns = vec![minmax(length(0.0_f32), fr(1.0_f32))];
+            el.style.grid_template_rows = vec![minmax(length(0.0_f32), fr(1.0_f32))];
         }
         if parent.is_none() {
             el.style.size = taffy::Size::from_lengths(self.env.size.width as f32, self.env.size.height as f32);
         }
         // Only the rows in sight, and a few around them.
-        let mut first = 0;
-        let mut content = 0.0;
+        let (mut first, mut above, mut content) = (0, 0.0, 0.0);
         let rows: Vec<El<A::Msg>> = match &el.kind {
-            Kind::List { count, row_height, row } => {
-                let each = f64::from(*row_height).max(1.0);
-                content = each * *count as f64;
+            Kind::List { count, row_height, row, fitted } => {
                 let tall = state.height.unwrap_or(self.env.size.height);
-                let scroll = if el.stick_to_end && !state.unstuck { (content - tall).max(0.0) } else { state.scroll };
-                let scroll = scroll.min((content - tall).max(0.0));
-                first = ((scroll / each) as usize).saturating_sub(3).min(*count);
-                let last = (((scroll + tall) / each).ceil() as usize + 3).min(*count);
+                let gap = if *fitted { f64::from(el.style.gap.height.into_raw().value()) } else { 0.0 };
+                state.rows.truncate(*count);
+                let known = &state.rows;
+                let guess = f64::from(*row_height).max(1.0);
+                let each = |i: usize| known.get(i).filter(|h| **h >= 0.0).map_or(guess, |h| f64::from(*h)) + gap;
+                content = if *fitted { ((0..*count).map(each).sum::<f64>() - gap).max(0.0) } else { guess * *count as f64 };
+                let most = (content + pad(&el.style) - tall).max(0.0);
+                let scroll = if el.stick_to_end && !state.unstuck { most } else { state.scroll.min(most) };
+                let last = if *fitted {
+                    while first < *count && above + each(first) < scroll - 200.0 {
+                        above += each(first);
+                        first += 1;
+                    }
+                    let (mut last, mut y) = (first, above);
+                    while last < *count && y < scroll + tall + 200.0 {
+                        y += each(last);
+                        last += 1;
+                    }
+                    last
+                } else {
+                    first = ((scroll / guess) as usize).saturating_sub(3).min(*count);
+                    (((scroll + tall) / guess).ceil() as usize + 3).min(*count)
+                };
+                // Rows with selected text stay, so it can be copied.
+                let (first, last) = self.selected.as_ref().map_or((first, last), |s| s.widen(id, first, last, *count));
+                above = if *fitted { (0..first).map(each).sum() } else { guess * first as f64 };
+                let (row, fitted, height) = (row.clone(), *fitted, *row_height);
                 (first..last)
                     .map(|i| {
                         let mut r = row(i);
                         r.key.get_or_insert_with(|| i.to_string());
-                        r.h(*row_height).fixed()
+                        if fitted { r.fixed() } else { r.h(height).fixed() }
                     })
                     .collect()
             }
             _ => Vec::new(),
         };
+        // The first row may have been moved up for a selection.
+        if let Kind::List { row_height, fitted: false, .. } = &el.kind {
+            first = (above / f64::from(*row_height).max(1.0)).round() as usize;
+        } else if let Some(r) = rows.first().and_then(|r| r.key.as_ref()?.parse().ok()) {
+            first = r;
+        }
         let index = self.nodes.len();
         self.nodes.push(Node {
             id,
@@ -505,28 +578,37 @@ impl<A: App> Runtime<A> {
             clip: Rect::ZERO,
             local: Point::ZERO,
             content,
+            wide: 0.0,
             shown: None,
             first,
+            above,
+            popup_of: None,
+            links: Vec::new(),
             composing,
             layout: NodeId::from(0u64),
         });
         let kids: Vec<usize> =
             children.into_iter().chain(rows).enumerate().map(|(i, c)| self.build(c, Some(index), i, &here, stack)).collect();
         let style = self.nodes[index].el.style.clone();
-        let ids: Vec<NodeId> = kids.iter().map(|k| self.nodes[*k].layout).collect();
-        let leaf = matches!(self.nodes[index].el.kind, Kind::Text(_) | Kind::Input { .. });
+        let (loose, ids): (Vec<usize>, Vec<usize>) = kids.iter().copied().partition(|k| self.nodes[*k].el.anchor.is_some());
+        self.loose.extend(loose.into_iter().map(|k| self.nodes[k].layout));
+        let ids: Vec<NodeId> = ids.into_iter().map(|k| self.nodes[k].layout).collect();
+        let leaf = matches!(self.nodes[index].el.kind, Kind::Text(_) | Kind::Input { .. } | Kind::Image { .. }) && ids.is_empty();
         // Taffy only fails for nodes that aren't in the tree, and these were just made in it.
         self.nodes[index].layout = if leaf {
             self.tree.new_leaf_with_context(style, index).expect("a new node")
         } else {
             self.tree.new_with_children(style, &ids).expect("nodes of this tree")
         };
+        self.adopt_popup(index, &kids);
         self.nodes[index].children = kids;
+        self.ids.insert(id, index);
         index
     }
 
     fn measure(&mut self, root: usize) {
-        let Self { nodes, text, tree, env, .. } = self;
+        let Self { nodes, tree, env, shared, .. } = self;
+        let text = &mut shared.borrow_mut().text;
         let room = taffy::Size {
             width: AvailableSpace::from_length(env.size.width as f32),
             height: AvailableSpace::from_length(env.size.height as f32),
@@ -538,6 +620,15 @@ impl<A: App> Runtime<A> {
                 |_, _| 0.0,
                 |known, room| {
                     let Some(node) = node.map(|i| &nodes[*i]) else { return taffy::Size::ZERO };
+                    if let Kind::Image { image, .. } = &node.el.kind {
+                        let (w, h) = (image.width() as f32, image.height() as f32);
+                        // As large as its pixels, smaller when there is less room, always in its own shape.
+                        let width = known.width.or(known.height.map(|k| k * w / h)).unwrap_or_else(|| match room.width {
+                            AvailableSpace::Definite(room) => w.min(room),
+                            _ => w,
+                        });
+                        return taffy::Size { width, height: known.height.unwrap_or(width * h / w) };
+                    }
                     let ask = ask(node, env);
                     let one_line = node.el.look.truncate || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
@@ -570,20 +661,40 @@ impl<A: App> Runtime<A> {
         let Ok(l) = self.tree.layout(self.nodes[i].layout).copied() else { return };
         let mut local = Point::new(f64::from(l.location.x), f64::from(l.location.y));
         if let Some(p) = self.nodes[i].parent
-            && let Kind::List { row_height, .. } = self.nodes[p].el.kind
+            && matches!(self.nodes[p].el.kind, Kind::List { .. })
+            && !self.nodes[i].el.layer
         {
-            local.y += self.nodes[p].first as f64 * f64::from(row_height);
+            local.y += self.nodes[p].above;
         }
         let size = Size::new(f64::from(l.size.width), f64::from(l.size.height));
+        if let Some(anchor) = self.nodes[i].el.anchor {
+            local = self.anchored(i, anchor, size) - origin.to_vec2();
+        }
         let rect = Rect::from_origin_size(origin + local.to_vec2(), size);
         let clip = if self.nodes[i].el.layer { Rect::from_origin_size(Point::ZERO, self.env.size) } else { clip };
         let children = self.nodes[i].children.clone();
         let mut inner = rect.origin();
-        let mut inner_clip = clip;
+        let mut inner_clip = if self.nodes[i].el.clip { clip.intersect(rect) } else { clip };
+        if self.nodes[i].el.scroll_x {
+            let rights = children.iter().filter_map(|c| {
+                let l = self.tree.layout(self.nodes[*c].layout).ok()?;
+                (!self.nodes[*c].el.layer).then_some(f64::from(l.location.x + l.size.width))
+            });
+            let wide = rights.fold(0.0, f64::max) + f64::from(l.padding.right + l.border.right);
+            self.nodes[i].wide = wide;
+            if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
+                s.scroll_x = s.scroll_x.clamp(0.0, (wide - size.width).max(0.0));
+                inner.x -= s.scroll_x;
+            }
+            inner_clip = clip.intersect(rect);
+        }
         if self.nodes[i].el.scroll {
             let below = f64::from(l.padding.bottom + l.border.bottom);
             let list = matches!(self.nodes[i].el.kind, Kind::List { .. });
-            if !list {
+            if list {
+                self.learn_rows(i, &children);
+                self.nodes[i].content += f64::from(l.padding.top + l.border.top) + below;
+            } else {
                 let bottoms = children.iter().filter_map(|c| {
                     let c = &self.nodes[*c];
                     let l = self.tree.layout(c.layout).ok()?;
@@ -602,7 +713,7 @@ impl<A: App> Runtime<A> {
                 s.scroll = if stick && !s.unstuck { most } else { s.scroll.clamp(0.0, most) };
                 inner.y -= s.scroll;
             }
-            inner_clip = clip.intersect(rect);
+            inner_clip = inner_clip.intersect(rect);
         }
         let n = &mut self.nodes[i];
         (n.rect, n.clip, n.local) = (rect, clip, local);
@@ -611,10 +722,44 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// Remembers how tall the rows of a list turned out, and keeps what is in sight where it was.
+    fn learn_rows(&mut self, i: usize, children: &[usize]) {
+        let Kind::List { row_height, fitted: true, count, .. } = self.nodes[i].el.kind else { return };
+        let (first, gap) = (self.nodes[i].first, f64::from(self.nodes[i].el.style.gap.height.into_raw().value()));
+        let tall: Vec<f32> = children
+            .iter()
+            .filter(|c| !self.nodes[**c].el.layer)
+            .filter_map(|c| Some(self.tree.layout(self.nodes[*c].layout).ok()?.size.height))
+            .collect();
+        let Some(s) = self.states.get_mut(&self.nodes[i].id) else { return };
+        let mut top = self.nodes[i].above;
+        let mut changed = false;
+        for (k, h) in tall.into_iter().enumerate().take(count.saturating_sub(first)) {
+            let at = first + k;
+            if s.rows.len() <= at {
+                s.rows.resize(at + 1, -1.0);
+            }
+            let was = if s.rows[at] >= 0.0 { s.rows[at] } else { row_height };
+            let by = f64::from(h - was);
+            if by.abs() > 0.25 {
+                changed = true;
+                if top + f64::from(was) <= s.scroll {
+                    s.scroll += by;
+                }
+            }
+            s.rows[at] = h;
+            top += f64::from(h) + gap;
+        }
+        if changed {
+            self.dirty = true;
+        }
+    }
+
     /// Settles what every piece of text looks like at its final width.
     fn lay_text(&mut self) {
         for i in 0..self.nodes.len() {
-            let Self { nodes, text, env, states, .. } = self;
+            let Self { nodes, env, states, shared, .. } = self;
+            let text = &mut shared.borrow_mut().text;
             let node = &nodes[i];
             let width = inner(node).width() as f32;
             let shown = match &node.el.kind {
@@ -632,16 +777,12 @@ impl<A: App> Runtime<A> {
             };
             self.nodes[i].shown = Some(shown);
         }
-        if self.dirty {
-            // A list found out its height: once more, with the right rows.
-            self.refresh();
-        }
     }
 
     fn follow_focus(&mut self) {
         // A dialog takes the keyboard while it is open, and gives it back.
         while let Some((id, before)) = self.fronts.last().copied() {
-            if self.index(id).is_some_and(|i| self.nodes[i].el.dismiss.is_some()) {
+            if self.index(id).is_some_and(|i| self.nodes[i].is_front()) {
                 break;
             }
             self.fronts.pop();
@@ -660,8 +801,7 @@ impl<A: App> Runtime<A> {
         {
             self.focused = Some(n.id);
         }
-        let gone = |id: u64, nodes: &[Node<A::Msg>]| !nodes.iter().any(|n| n.id == id && focusable(n));
-        if self.focused.is_some_and(|id| gone(id, &self.nodes)) {
+        if self.focused.is_some_and(|id| !self.can_focus(id)) {
             self.focused = None;
         }
     }
@@ -669,7 +809,9 @@ impl<A: App> Runtime<A> {
     fn fill_of(&self, n: &Node<A::Msg>) -> Option<Color> {
         let l = &n.el.look;
         let pressed = self.pressed == Some(n.id) && self.hover_within(n.id);
-        let hovered = !n.disabled && self.pressed.is_none_or(|p| p == n.id) && self.hover_within(n.id);
+        // What has its menu open looks as it does under the pointer.
+        let open = self.states.get(&n.id).is_some_and(|s| s.open.is_some_and(|o| o.at.is_none()));
+        let hovered = open || !n.disabled && self.pressed.is_none_or(|p| p == n.id) && self.hover_within(n.id);
         match () {
             () if pressed && l.press_fill.is_some() => l.press_fill,
             () if hovered && l.hover_fill.is_some() => l.hover_fill,
@@ -677,8 +819,8 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    fn hover_within(&self, id: u64) -> bool {
-        let mut at = self.hover.and_then(|h| self.nodes.iter().position(|n| n.id == h));
+    pub(crate) fn hover_within(&self, id: u64) -> bool {
+        let mut at = self.hover.and_then(|h| self.index(h));
         while let Some(i) = at {
             if self.nodes[i].id == id {
                 return true;
@@ -709,12 +851,14 @@ impl<A: App> Runtime<A> {
                         x: Offset::default(),
                         y: Offset::default(),
                         opacity: Offset::default(),
+                        scale: Offset::default(),
                         colors: Default::default(),
                     };
                     if let Some(e) = enter.filter(|_| !still) {
                         m.x = Offset::at(e.from.x);
                         m.y = Offset::at(e.from.y);
                         m.opacity = Offset::at(e.opacity - 1.0);
+                        m.scale = Offset::at(e.scale - 1.0);
                     }
                     s.motion = Some(m);
                 }
@@ -773,15 +917,25 @@ impl<A: App> Runtime<A> {
         out
     }
 
-    fn hit(&self, p: Point) -> Option<usize> {
+    pub(crate) fn hit(&self, p: Point) -> Option<usize> {
         self.order().into_iter().rev().find(|i| {
             let n = &self.nodes[*i];
-            let solid = n.el.look.fill.is_some() || !matches!(n.el.kind, Kind::Box) || n.el.press.is_some() || n.el.scroll;
-            solid && n.rect.contains(p) && n.clip.contains(p)
+            let e = &n.el;
+            let solid = e.look.fill.is_some()
+                || e.look.paint.is_some()
+                || !matches!(e.kind, Kind::Box)
+                || pressable(n)
+                || e.scroll
+                || e.scroll_x
+                || e.on_drag.is_some()
+                || e.on_hover.is_some()
+                || e.on_drop.is_some()
+                || e.tooltip.is_some();
+            solid && !e.passive && n.rect.contains(p) && n.clip.contains(p)
         })
     }
 
-    fn up(&self, from: usize, test: impl Fn(&Node<A::Msg>) -> bool) -> Option<usize> {
+    pub(crate) fn up(&self, from: usize, test: impl Fn(&Node<A::Msg>) -> bool) -> Option<usize> {
         let mut at = Some(from);
         while let Some(i) = at {
             if test(&self.nodes[i]) {
@@ -793,21 +947,36 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn index(&self, id: u64) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        self.ids.get(&id).copied()
     }
 
     /// The menu or dialog in front, if there is one.
     pub(crate) fn front(&self) -> Option<usize> {
-        self.order().into_iter().rev().find(|i| self.nodes[*i].el.dismiss.is_some())
+        self.order().into_iter().rev().find(|i| self.nodes[*i].is_front())
     }
 
     /// What Tab goes through, in order: only what is in the dialog in front when there is one.
-    pub(crate) fn focus_order(&self) -> Vec<usize> {
+    pub(crate) fn focus_order(&self) -> Vec<u64> {
         let front = self.front();
-        (0..self.nodes.len())
-            .filter(|i| focusable(&self.nodes[*i]))
-            .filter(|i| front.is_none_or(|f| self.up(*i, |n| n.id == self.nodes[f].id).is_some()))
-            .collect()
+        let inside = |i: usize| front.is_none_or(|f| self.up(i, |n| n.id == self.nodes[f].id).is_some());
+        let mut out = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate().filter(|(i, _)| inside(*i)) {
+            if focusable(n) {
+                out.push(n.id);
+            }
+            if self.up(i, |n| n.disabled).is_none() {
+                out.extend(n.links.iter().map(|l| l.id));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn can_focus(&self, id: u64) -> bool {
+        self.index(id).is_some_and(|i| focusable(&self.nodes[i])) || self.link(id).is_some()
+    }
+
+    pub(crate) fn first_row(&self, list: usize) -> usize {
+        self.nodes[list].first
     }
 
     pub(crate) fn scroll_of(&self, i: usize) -> Option<(f64, f64)> {
@@ -816,7 +985,7 @@ impl<A: App> Runtime<A> {
         n.el.scroll.then(|| (self.states.get(&n.id).map_or(0.0, |s| s.scroll), most))
     }
 
-    fn scroll_to(&mut self, i: usize, y: f64) {
+    pub(crate) fn scroll_to(&mut self, i: usize, y: f64) {
         let Some((was, most)) = self.scroll_of(i) else { return };
         let y = y.clamp(0.0, most);
         let id = self.nodes[i].id;
@@ -836,10 +1005,38 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    fn press(&mut self, i: usize) {
-        if let Some(m) = self.nodes[i].el.press.clone().filter(|_| !self.nodes[i].disabled) {
-            self.send(m);
+    pub(crate) fn scroll_x_of(&self, i: usize) -> Option<(f64, f64)> {
+        let n = &self.nodes[i];
+        n.el.scroll_x.then(|| (self.states.get(&n.id).map_or(0.0, |s| s.scroll_x), (n.wide - n.rect.width()).max(0.0)))
+    }
+
+    fn scroll_x_to(&mut self, i: usize, x: f64) {
+        let Some((_, most)) = self.scroll_x_of(i) else { return };
+        if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
+            s.scroll_x = x.clamp(0.0, most);
+            self.dirty = true;
         }
+    }
+
+    pub(crate) fn press(&mut self, i: usize) {
+        if self.nodes[i].disabled {
+            return;
+        }
+        let id = self.nodes[i].id;
+        if self.nodes[i].el.popup.as_ref().is_some_and(|p| !p.context) {
+            self.toggle_popup(id, None);
+        }
+        if let Some(m) = self.nodes[i].el.press.clone() {
+            self.emit(i, m);
+        }
+    }
+
+    /// Sends a message from an element, which closes the popup it is in.
+    pub(crate) fn emit(&mut self, i: usize, m: A::Msg) {
+        if self.up(i, |n| n.el.stays_open).is_none() && self.up(i, |n| n.popup_of.is_some()).is_some() {
+            self.close_popups();
+        }
+        self.send(m);
     }
 
     fn field(&self) -> Option<usize> {
@@ -854,7 +1051,8 @@ impl<A: App> Runtime<A> {
         }
         self.redraw = true;
         if let Some(f) = self.nodes[i].el.input.clone() {
-            self.send(f(value));
+            let m = f(value);
+            self.send(m);
         }
     }
 
@@ -872,13 +1070,24 @@ impl<A: App> Runtime<A> {
     }
 
     fn key(&mut self, key: Key, mods: Mods) {
+        // The element the keyboard is on, and what it is in, come first.
+        let mut at = self.focused.and_then(|id| self.index(id).or_else(|| Some(self.link(id)?.0)));
+        while let Some(i) = at {
+            if let Some(m) = self.nodes[i].el.on_key.clone().filter(|_| !self.nodes[i].disabled).and_then(|f| f(&key, mods)) {
+                return self.send(m);
+            }
+            at = self.nodes[i].parent;
+        }
+        if self.key_in_popup(&key, mods) {
+            return;
+        }
         if let Some(i) = self.field() {
             let node = &self.nodes[i];
             let Kind::Input { value, multiline, .. } = &node.el.kind else { return };
             let (value, multiline, id) = (value.clone(), *multiline, node.id);
             if key == Key::Enter {
                 match node.el.submit.clone() {
-                    Some(m) if !(multiline && mods.shift) => self.send(m),
+                    Some(m) if !(multiline && mods.shift) => self.emit(i, m),
                     _ if multiline => self.type_text("\n", false),
                     _ => {}
                 }
@@ -894,16 +1103,16 @@ impl<A: App> Runtime<A> {
                     Outcome::Changed(v, caret) => return self.change(i, v, caret),
                     Outcome::Copy(t) => {
                         if !t.is_empty() {
-                            self.effects.push(Effect::Copy(t));
+                            self.effect(Effect::Copy(t));
                         }
                         return;
                     }
                     Outcome::Cut(t, v, caret) => {
-                        self.effects.push(Effect::Copy(t));
+                        self.effect(Effect::Copy(t));
                         return self.change(i, v, caret);
                     }
                     Outcome::WantsPaste => {
-                        self.effects.push(Effect::Paste);
+                        self.effect(Effect::Paste);
                         return;
                     }
                 }
@@ -916,29 +1125,49 @@ impl<A: App> Runtime<A> {
                 if order.is_empty() {
                     return;
                 }
-                let at = on.and_then(|i| order.iter().position(|o| *o == i));
+                let at = self.focused.and_then(|id| order.iter().position(|o| *o == id));
                 let next = match (at, mods.shift) {
                     (None, false) => 0,
                     (None, true) => order.len() - 1,
                     (Some(a), false) => (a + 1) % order.len(),
                     (Some(a), true) => (a + order.len() - 1) % order.len(),
                 };
-                let id = self.nodes[order[next]].id;
-                Drive::focus(self, id);
-                self.focus_shown = true;
+                self.focus_by_key(order[next]);
                 return;
             }
             Key::Escape => {
+                if self.tip.take().is_some_and(|t| t.shown) {
+                    self.dirty = true;
+                }
+                if let Some(owner) = self.front().and_then(|f| self.nodes[f].popup_of) {
+                    return self.close_popup(owner);
+                }
                 if let Some(m) = self.front().and_then(|f| self.nodes[f].el.dismiss.clone()) {
                     return self.send(m);
                 }
+                self.selected = None;
             }
-            Key::Enter | Key::Char(' ') if on.is_some_and(|i| self.field().is_none() && self.nodes[i].el.press.is_some()) => {
+            Key::Enter | Key::Char(' ') if on.is_some_and(|i| self.field().is_none() && pressable(&self.nodes[i])) => {
                 return self.press(on.unwrap_or_default());
             }
+            Key::Enter if self.focused.is_some_and(|id| self.link(id).is_some()) => {
+                return self.follow_link(self.focused.unwrap_or_default());
+            }
+            Key::Char('c') if mods.primary() && self.selected.is_some() => {
+                let words = self.selected_text();
+                if !words.is_empty() {
+                    self.effect(Effect::Copy(words));
+                }
+                return;
+            }
+            Key::Char('a') if mods.primary() && self.field().is_none() => return self.select_all(),
             _ => {}
         }
-        if let Some(m) = self.app.key(&key, mods) {
+        if self.key_in_menus(&key, mods) {
+            return;
+        }
+        let m = self.shared.borrow().app.key(&key, mods);
+        if let Some(m) = m {
             return self.send(m);
         }
         if self.field().is_none() {
@@ -966,18 +1195,29 @@ impl<A: App> Runtime<A> {
     fn down(&mut self, at: Point, clicks: u8, shift: bool) {
         self.focus_shown = false;
         self.redraw = true;
-        if let Some(f) = self.front()
-            && !self.nodes[f].rect.contains(at)
-            && let Some(m) = self.nodes[f].el.dismiss.clone()
-        {
-            return self.send(m);
+        self.tip = None;
+        self.selected = None;
+        self.link_down = None;
+        if self.inspect {
+            return self.inspected(at);
+        }
+        if self.press_outside(at) {
+            return;
+        }
+        if let Some(id) = self.link_at(at) {
+            (self.link_down, self.pressed, self.focused) = (Some(id), None, None);
+            return;
         }
         let hit = self.hit(at);
         self.hover = hit.map(|i| self.nodes[i].id);
-        let target = hit.and_then(|i| self.up(i, |n| focusable(n) || n.disabled && n.el.press.is_some()));
+        let target = hit.and_then(|i| self.up(i, |n| focusable(n) || n.el.on_drag.is_some() || n.disabled && pressable(n)));
         let target = target.filter(|i| !self.nodes[*i].disabled);
         self.pressed = target.map(|i| self.nodes[i].id);
-        self.focused = self.pressed;
+        self.focused = self.pressed.filter(|id| self.can_focus(*id));
+        self.drag(at, Phase::Start);
+        if target.is_none() {
+            self.start_selecting(at, clicks);
+        }
         if let Some(i) = target
             && let Some(layout) = self.nodes[i].shown.clone()
             && matches!(self.nodes[i].el.kind, Kind::Input { .. })
@@ -1002,7 +1242,10 @@ impl<A: App> Runtime<A> {
             self.hover = hover;
             self.redraw = true;
             self.retarget();
+            self.hover_changed();
         }
+        self.drag(at, Phase::Move);
+        self.extend_selection(at);
         // Dragging in a field selects.
         if let Some(i) = self.pressed.and_then(|id| self.index(id))
             && let (Kind::Input { .. }, Some(layout)) = (&self.nodes[i].el.kind, self.nodes[i].shown.clone())
@@ -1015,8 +1258,26 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// Tells the element that is pressed how the pointer moves.
+    fn drag(&mut self, at: Point, phase: Phase) {
+        let Some(i) = self.pressed.and_then(|id| self.index(id)) else { return };
+        let Some(f) = self.nodes[i].el.on_drag.clone() else { return };
+        let r = self.nodes[i].rect;
+        let was = self.dragged.replace(at).unwrap_or(at);
+        let by = if phase == Phase::Start { Vec2::ZERO } else { at - was };
+        if phase == Phase::End {
+            self.dragged = None;
+        } else if phase == Phase::Move && by == Vec2::ZERO {
+            return;
+        }
+        let across = (at.x - r.x0) / r.width().max(1.0);
+        let part = Vec2::new(if self.env.right_to_left { 1.0 - across } else { across }, (at.y - r.y0) / r.height().max(1.0));
+        let m = f(Drag { phase, at, by, part });
+        self.send(m);
+    }
+
     /// Where a node's text starts. A one-line field slides so that its caret can be seen.
-    fn text_origin(&self, i: usize) -> Point {
+    pub(crate) fn text_origin(&self, i: usize) -> Point {
         let n = &self.nodes[i];
         let r = inner(n);
         let mut o = r.origin();
@@ -1029,27 +1290,45 @@ impl<A: App> Runtime<A> {
         o
     }
 
-    fn paint_node(&self, i: usize, moved: Vec2, c: &mut dyn Canvas, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
+    fn paint_node(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
         let n = &self.nodes[i];
         let motion = self.states.get(&n.id).and_then(|s| s.motion.as_ref()).filter(|_| n.el.motion.is_some());
         let moved = moved + motion.map_or(Vec2::ZERO, |m| Vec2::new(m.x.x, m.y.x));
         let rect = n.rect + moved;
         let seen = (n.clip + moved).intersect(rect);
         let look = &n.el.look;
+        let cuts = n.el.scroll || n.el.scroll_x || n.el.clip;
         // Children may stick out of a box, so it is only skipped when it cuts them off.
-        if n.el.scroll && seen.area() <= 0.0 {
+        if cuts && seen.area() <= 0.0 {
             return;
         }
         let opacity =
             look.opacity * motion.map_or(1.0, |m| (1.0 + m.opacity.x) as f32).clamp(0.0, 1.0) * if n.el.disabled { 0.5 } else { 1.0 };
+        let opacity = match n.el.pulse.filter(|_| !self.env.reduced_motion) {
+            Some((each, late)) => opacity * (0.65 + 0.35 * ((self.now + late) / each * std::f64::consts::TAU).cos() as f32),
+            None => opacity,
+        };
         if opacity <= 0.0 {
             return;
         }
-        if opacity < 1.0 {
-            c.push_opacity(opacity);
+        let pushed = c.len();
+        let scale = motion.map_or(1.0, |m| 1.0 + m.scale.x);
+        let mut open = 0;
+        if (scale - 1.0).abs() > 1e-4 {
+            c.push(Op::PushMove(about(rect.center(), scale)));
+            open += 1;
         }
+        // Glass has to see what is behind it, so it is drawn before its element fades.
+        if let Some(blur) = look.glass {
+            c.push(Op::Glass { rect, radius: look.radius, blur });
+        }
+        if opacity < 1.0 {
+            c.push(Op::PushOpacity(opacity));
+            open += 1;
+        }
+        let empty = c.len();
         if let Some((down, blur, color)) = look.shadow {
-            c.shadow(rect + Vec2::new(0.0, down), look.radius, blur, color);
+            c.push(Op::Shadow { rect: rect + Vec2::new(0.0, down), radius: look.radius, blur, color });
         }
         let fill = match motion {
             Some(m) => {
@@ -1059,29 +1338,56 @@ impl<A: App> Runtime<A> {
             None => self.fill_of(n),
         };
         if let Some(f) = fill {
-            c.fill(rect, look.radius, f);
+            fill_with(c, rect, look.radius, f);
+        }
+        if let Some(paint) = &look.paint {
+            c.push(Op::Fill { rect, radius: look.radius, paint: paint.clone() });
         }
         if let Some((w, color)) = look.border {
-            c.stroke(rect, look.radius, f64::from(w), color);
+            c.push(Op::Stroke { rect, radius: look.radius, width: f64::from(w), color });
         }
         let theme = &self.env.theme;
+        let covered = n.secret && mode == PaintMode::Shared;
+        match &n.el.kind {
+            Kind::Image { .. } if covered => fill_with(c, inner(n) + moved, look.radius, theme.muted),
+            Kind::Image { image, fit } => {
+                let room = inner(n) + moved;
+                let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+                let by = (room.width() / w, room.height() / h);
+                let by = if *fit == Fit::Contain { by.0.min(by.1) } else { by.0.max(by.1) };
+                let to = Rect::from_center_size(room.center(), (w * by, h * by));
+                let cut = *fit == Fit::Cover && (to.width() > room.width() + 0.5 || to.height() > room.height() + 0.5);
+                if cut {
+                    c.push(Op::PushClip { rect: room, radius: look.radius });
+                }
+                c.push(Op::Image { image: image.clone(), rect: to, radius: if cut { 0.0 } else { look.radius } });
+                if cut {
+                    c.push(Op::Pop);
+                }
+            }
+            Kind::Icon { path, view, line } => {
+                let room = inner(n) + moved;
+                let to = Affine::translate(room.origin().to_vec2()) * Affine::scale(room.width() / view);
+                c.push(Op::Path { path: path.clone(), to, width: *line, color: n.color });
+            }
+            _ => {}
+        }
         if let Some(layout) = &n.shown {
             let origin = self.text_origin(i) + moved;
             let field = matches!(n.el.kind, Kind::Input { .. });
             if field {
-                c.push_clip(inner(n) + moved, 0.0);
+                c.push(Op::PushClip { rect: inner(n) + moved, radius: 0.0 });
             }
             let focused = field && self.focused == Some(n.id);
             let edit = self.states.get(&n.id).map(|s| &s.edit);
-            if n.secret && mode == PaintMode::Shared && !self.shows_placeholder(n) {
-                c.fill(inner(n) + moved, 3.0, theme.muted);
+            let selection = edit.filter(|_| focused).map(|e| e.selection).or_else(|| self.selection_in(i));
+            if covered && !self.shows_placeholder(n) {
+                fill_with(c, inner(n) + moved, 3.0, theme.muted);
             } else {
-                if let Some(e) = edit.filter(|_| focused) {
-                    for (b, _) in e.selection.geometry(layout) {
-                        c.fill(Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
-                    }
+                for (b, _) in selection.map(|s| s.geometry(layout)).unwrap_or_default() {
+                    fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
                 }
-                paint_text(layout, origin, c);
+                c.push(Op::Words(Words { layout: layout.clone(), at: origin }));
             }
             if let Some(e) = edit.filter(|_| focused) {
                 let b = if self.shows_placeholder(n) {
@@ -1089,14 +1395,14 @@ impl<A: App> Runtime<A> {
                 } else {
                     e.selection.focus().geometry(layout, 1.5)
                 };
-                c.fill(Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 0.0, theme.accent);
+                fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 0.0, theme.accent);
             }
             if field {
-                c.pop_clip();
+                c.push(Op::Pop);
             }
         }
-        if n.el.scroll {
-            c.push_clip(rect, look.radius);
+        if cuts {
+            c.push(Op::PushClip { rect, radius: look.radius });
         }
         for k in &n.children {
             if self.nodes[*k].el.layer {
@@ -1111,21 +1417,72 @@ impl<A: App> Runtime<A> {
             }
             self.paint_node(*k, moved, c, mode, front);
         }
+        let bar = theme.muted.with_alpha(0.45);
         if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| *most > 0.0) {
             let tall = rect.height();
             let thumb = (tall * tall / n.content).max(28.0).min(tall);
             let top = rect.y0 + (tall - thumb) * (y / most);
-            let bar = Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0);
-            c.fill(bar, 2.0, theme.muted.with_alpha(0.45));
+            fill_with(c, Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0), 2.0, bar);
         }
-        if n.el.scroll {
-            c.pop_clip();
+        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| *most > 0.0) {
+            let wide = rect.width();
+            let thumb = (wide * wide / n.wide).max(28.0).min(wide);
+            let left = rect.x0 + (wide - thumb) * (x / most);
+            fill_with(c, Rect::new(left + 2.0, rect.y1 - 6.0, left + thumb - 2.0, rect.y1 - 3.0), 1.5, bar);
         }
-        if self.focus_shown && self.focused == Some(n.id) {
-            c.stroke(rect.inflate(2.0, 2.0), look.radius + 2.0, 2.0, theme.accent);
+        if cuts {
+            c.push(Op::Pop);
         }
-        if opacity < 1.0 {
-            c.pop_opacity();
+        if self.focus_shown {
+            let ring = |c: &mut Drawing, r: Rect, radius| c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent });
+            if self.focused == Some(n.id) {
+                ring(c, rect.inflate(3.0, 3.0), look.radius + 3.0);
+            }
+            for r in n.links.iter().filter(|l| self.focused == Some(l.id)).flat_map(|l| &l.boxes) {
+                ring(c, (*r + moved).inflate(2.0, 1.0), 3.0);
+            }
+        }
+        if c.len() == empty && look.glass.is_none() {
+            c.truncate(pushed);
+            return;
+        }
+        c.extend(std::iter::repeat_n(Op::Pop, open));
+    }
+
+    fn paint_ghost(&self, g: &Ghost, mode: PaintMode, c: &mut Drawing) {
+        let gone = 1.0 - g.left.x;
+        let opacity = (1.0 + (g.to.opacity - 1.0) * gone).clamp(0.0, 1.0) as f32;
+        let scale = 1.0 + (g.to.scale - 1.0) * gone;
+        c.push(Op::PushMove(Affine::translate(g.to.from * gone) * about(g.middle, scale)));
+        c.push(Op::PushOpacity(opacity));
+        c.extend_from_slice(if mode == PaintMode::Shared { &g.shared } else { &g.screen });
+        c.extend([Op::Pop, Op::Pop]);
+    }
+
+    /// The box, name and source of what is under the pointer.
+    fn paint_inspector(&mut self, c: &mut Drawing) {
+        let Some(i) = self.pointer.and_then(|p| self.hit(p)) else { return };
+        let (rect, info) = (self.nodes[i].rect, self.info(i));
+        let mark = Color::from_rgba8(230, 60, 160, 255);
+        fill_with(c, rect, 0.0, mark.with_alpha(0.12));
+        c.push(Op::Stroke { rect, radius: 0.0, width: 1.0, color: mark });
+        let words = vec![Span::new(format!("{info}\n{}", info.source))];
+        let look = crate::el::text::<()>("").font_size(12.0).look;
+        let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE };
+        let layout = self.shared.borrow_mut().text.layout(&ask, Some((self.env.size.width as f32 - 40.0).clamp(80.0, 520.0)));
+        let size = Size::new(f64::from(layout.width()) + 16.0, f64::from(layout.height()) + 12.0);
+        let below = rect.y1 + 6.0 + size.height <= self.env.size.height;
+        let y = if below { rect.y1 + 6.0 } else { (rect.y0 - 6.0 - size.height).max(4.0) };
+        let x = rect.x0.min(self.env.size.width - size.width - 4.0).max(4.0);
+        let label = Rect::from_origin_size((x, y), size);
+        fill_with(c, label, 6.0, Color::from_rgba8(25, 20, 30, 245));
+        c.push(Op::Words(Words { layout, at: label.origin() + Vec2::new(8.0, 6.0) }));
+    }
+
+    /// A press while inspecting copies where the element was made.
+    fn inspected(&mut self, at: Point) {
+        if let Some(i) = self.hit(at) {
+            self.effect(Effect::Copy(self.nodes[i].el.source.to_string()));
         }
     }
 
@@ -1134,8 +1491,35 @@ impl<A: App> Runtime<A> {
     }
 }
 
+fn fill_with(c: &mut Drawing, rect: Rect, radius: f64, color: Color) {
+    c.push(Op::Fill { rect, radius, paint: Paint::Solid(color) });
+}
+
+/// Larger or smaller, around a point that stays where it is.
+fn about(middle: Point, scale: f64) -> Affine {
+    Affine::translate(middle.to_vec2()) * Affine::scale(scale) * Affine::translate(-middle.to_vec2())
+}
+
+/// Padding and border above and below what is in it.
+fn pad(s: &taffy::Style) -> f64 {
+    let of = |v: taffy::LengthPercentage| f64::from(v.into_raw().value());
+    of(s.padding.top) + of(s.padding.bottom) + of(s.border.top) + of(s.border.bottom)
+}
+
+impl<M> Node<M> {
+    /// Takes the keyboard for itself: a dialog or an open popup.
+    pub(crate) fn is_front(&self) -> bool {
+        self.el.dismiss.is_some() || self.popup_of.is_some()
+    }
+}
+
+/// A press on it does something.
+pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
+    n.el.press.is_some() || n.el.popup.as_ref().is_some_and(|p| !p.context)
+}
+
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
-    !n.disabled && (n.el.press.is_some() || matches!(n.el.kind, Kind::Input { .. }))
+    !n.disabled && (pressable(n) || matches!(n.el.kind, Kind::Input { .. }) || n.el.on_set.is_some())
 }
 
 /// The box its text is in: without padding and border.
@@ -1151,7 +1535,7 @@ pub(crate) fn inner<M>(n: &Node<M>) -> Rect {
     )
 }
 
-fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
+pub(crate) fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
     let (spans, color) = match &n.el.kind {
         Kind::Input { value, .. } if let Some((r, new)) = &n.composing => {
             let spans = vec![Span::new(&value[..r.start]), Span::new(new).underline(), Span::new(&value[r.end..])];
@@ -1163,44 +1547,7 @@ fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
         Kind::Input { value, .. } => (Cow::Owned(vec![Span::new(value)]), n.color),
         _ => (Cow::Borrowed(&[][..]), n.color),
     };
-    Ask { spans, look: &n.el.look, color, scale: env.text_scale }
-}
-
-fn paint_text(layout: &TextLayout, o: Point, c: &mut dyn Canvas) {
-    let mut glyphs = Vec::new();
-    for line in layout.lines() {
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(g) = item else { continue };
-            let (run, style) = (g.run(), g.style());
-            let Ink([r, gr, b, a]) = style.brush;
-            let color = Color::from_rgba8(r, gr, b, a);
-            glyphs.clear();
-            glyphs.extend(g.positioned_glyphs().map(|p| (p.id, p.x + o.x as f32, p.y + o.y as f32)));
-            let how = run.synthesis();
-            let coords: Vec<i16> = run.normalized_coords().iter().map(|c| c.to_bits()).collect();
-            c.glyphs(GlyphRun {
-                font: run.font(),
-                size: run.font_size(),
-                coords: &coords,
-                skew: how.skew(),
-                embolden: how.embolden(),
-                color,
-                glyphs: &glyphs,
-            });
-            let m = run.font_metrics();
-            let mut rule = |offset: f32, size: f32| {
-                let x = o.x + f64::from(g.offset());
-                let y = o.y + f64::from(g.baseline() - offset);
-                c.fill(Rect::new(x, y, x + f64::from(g.advance()), y + f64::from(size.max(1.0))), 0.0, color);
-            };
-            if style.underline.is_some() {
-                rule(m.underline_offset, m.underline_size);
-            }
-            if style.strikethrough.is_some() {
-                rule(m.strikethrough_offset, m.strikethrough_size);
-            }
-        }
-    }
+    Ask { spans, look: &n.el.look, color, scale: env.text_scale, link: env.theme.accent }
 }
 
 /// About a third longer, with accents, in brackets: what a translation does to a screen.
@@ -1243,6 +1590,7 @@ impl<A: App> Drive for Runtime<A> {
                 self.hover = None;
                 self.redraw = true;
                 self.retarget();
+                self.hover_changed();
             }
             Input::Down { at, clicks, shift } => {
                 self.pointer = Some(at);
@@ -1251,6 +1599,13 @@ impl<A: App> Drive for Runtime<A> {
                 self.retarget();
             }
             Input::Up(at) => {
+                self.drag(at, Phase::End);
+                if let Some(s) = &mut self.selected {
+                    s.dragging = false;
+                }
+                if let Some(id) = self.link_down.take().filter(|id| self.link_at(at) == Some(*id)) {
+                    self.follow_link(id);
+                }
                 let pressed = self.pressed.take();
                 self.hover = self.hit(at).map(|i| self.nodes[i].id);
                 self.redraw = true;
@@ -1260,8 +1615,33 @@ impl<A: App> Drive for Runtime<A> {
                 self.refresh();
                 self.retarget();
             }
+            Input::Context(at) => {
+                let owner = self.hit(at).and_then(|i| self.up(i, |n| n.el.popup.as_ref().is_some_and(|p| p.context) && !n.disabled));
+                self.close_popups();
+                if let Some(i) = owner {
+                    self.toggle_popup(self.nodes[i].id, Some(at));
+                }
+                self.refresh();
+            }
+            Input::Drop { at, files } => {
+                let to = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drop.is_some() && !n.disabled));
+                if let Some(f) = to.and_then(|i| self.nodes[i].el.on_drop.clone()) {
+                    self.send(f(files));
+                }
+            }
             Input::Wheel { at, by, unit } => {
                 let by = if unit == WheelUnit::Lines { by * 40.0 } else { by };
+                if by.x.abs() > by.y.abs() {
+                    let can = |i: usize| self.scroll_x_of(i).is_some_and(|(x, most)| if by.x < 0.0 { x > 0.0 } else { x < most });
+                    let mut to = self.hit(at);
+                    while let Some(i) = to.filter(|i| !can(*i)) {
+                        to = self.nodes[i].parent;
+                    }
+                    if let Some((i, (x, _))) = to.and_then(|i| Some((i, self.scroll_x_of(i)?))) {
+                        self.scroll_x_to(i, x + by.x);
+                    }
+                    return;
+                }
                 // The innermost box that can still go that way.
                 let can = |i: usize| self.scroll_of(i).is_some_and(|(y, most)| if by.y < 0.0 { y > 0.0 } else { y < most });
                 let mut to = self.hit(at);
@@ -1302,10 +1682,21 @@ impl<A: App> Drive for Runtime<A> {
                 self.redraw = true;
             }
         }
-        while let Some(i) =
-            (0..self.timers.len()).filter(|i| self.timers[*i].0 <= self.now).min_by(|a, b| self.timers[*a].0.total_cmp(&self.timers[*b].0))
-        {
-            let (_, m) = self.timers.remove(i);
+        for g in &mut self.ghosts {
+            g.left.step(g.spring, dt);
+            self.redraw = true;
+        }
+        self.ghosts.retain(|g| !g.left.settled(0.005));
+        self.show_tip();
+        self.scroll_while_selecting(dt);
+        loop {
+            let next = {
+                let mut s = self.shared.borrow_mut();
+                let due =
+                    (0..s.timers.len()).filter(|i| s.timers[*i].0 <= self.now).min_by(|a, b| s.timers[*a].0.total_cmp(&s.timers[*b].0));
+                due.map(|i| s.timers.remove(i).1)
+            };
+            let Some(m) = next else { break };
             self.send(m);
         }
     }
@@ -1316,7 +1707,9 @@ impl<A: App> Drive for Runtime<A> {
 
     fn poll(&mut self) -> bool {
         let mut any = false;
-        while let Ok(m) = self.rx.try_recv() {
+        loop {
+            let next = self.shared.borrow().rx.try_recv();
+            let Ok(m) = next else { break };
             self.send(m);
             any = true;
         }
@@ -1324,16 +1717,19 @@ impl<A: App> Drive for Runtime<A> {
     }
 
     fn tasks(&self) -> usize {
-        self.tasks.load(Ordering::SeqCst)
+        self.shared.borrow().tasks.load(Ordering::SeqCst)
     }
 
     fn next_timer(&self) -> Option<f64> {
-        self.timers.iter().map(|t| t.0).min_by(f64::total_cmp)
+        let s = self.shared.borrow();
+        s.timers.iter().map(|t| t.0).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
     }
 
     fn animating(&mut self) -> bool {
         self.refresh();
-        self.states.values_mut().filter_map(|s| s.motion.as_mut()).any(|m| m.parts().any(|(o, _)| *o != Offset::default()))
+        !self.ghosts.is_empty()
+            || self.selecting_past_edge()
+            || self.states.values_mut().filter_map(|s| s.motion.as_mut()).any(|m| m.parts().any(|(o, _)| *o != Offset::default()))
     }
 
     fn take_redraw(&mut self) -> bool {
@@ -1341,20 +1737,28 @@ impl<A: App> Drive for Runtime<A> {
         std::mem::take(&mut self.redraw)
     }
 
-    fn paint(&mut self, c: &mut dyn Canvas, mode: PaintMode) {
+    fn paint(&mut self, mode: PaintMode) -> Drawing {
         self.refresh();
-        c.fill(Rect::from_origin_size(Point::ZERO, self.env.size), 0.0, self.env.theme.background);
+        let mut c = Vec::new();
+        fill_with(&mut c, Rect::from_origin_size(Point::ZERO, self.env.size), 0.0, self.env.theme.background);
         let mut front = vec![(0, Vec2::ZERO)];
         let mut at = 0;
         while let Some((i, moved)) = front.get(at).copied() {
-            self.paint_node(i, moved, c, mode, &mut front);
+            self.paint_node(i, moved, &mut c, mode, &mut front);
             at += 1;
         }
+        for g in &self.ghosts {
+            self.paint_ghost(g, mode, &mut c);
+        }
+        if self.inspect {
+            self.paint_inspector(&mut c);
+        }
+        c
     }
 
     fn nodes(&mut self) -> Vec<NodeInfo> {
         self.refresh();
-        (0..self.nodes.len()).map(|i| self.info(i)).collect()
+        (0..self.nodes.len()).flat_map(|i| std::iter::once(self.info(i)).chain(self.link_infos(i))).collect()
     }
 
     fn audit(&mut self) -> Vec<crate::Finding> {
@@ -1371,8 +1775,22 @@ impl<A: App> Drive for Runtime<A> {
         use accesskit::{Action, ActionData};
         self.refresh();
         let id = r.target_node.0;
-        let Some(i) = self.index(id) else { return };
+        let Some(i) = self.index(id) else {
+            match r.action {
+                Action::Click => self.follow_link(id),
+                Action::Focus => Drive::focus(self, id),
+                _ => {}
+            }
+            return;
+        };
         match (r.action, r.data) {
+            (Action::SetValue, Some(ActionData::NumericValue(v))) if !self.nodes[i].disabled => self.set_number(i, v),
+            (Action::Increment | Action::Decrement, _) if !self.nodes[i].disabled => {
+                let by = if r.action == Action::Increment { 0.05 } else { -0.05 };
+                if let Some(range) = self.nodes[i].el.range {
+                    self.set_number(i, range.value + (range.max - range.min) * by);
+                }
+            }
             (Action::Click, _) => self.press(i),
             (Action::Focus, _) => Drive::focus(self, id),
             (Action::ScrollIntoView, _) => self.reveal(id),
@@ -1399,7 +1817,7 @@ impl<A: App> Drive for Runtime<A> {
 
     fn focus(&mut self, id: u64) {
         self.refresh();
-        if self.index(id).is_some_and(|i| focusable(&self.nodes[i])) {
+        if self.can_focus(id) {
             self.focused = Some(id);
             self.redraw = true;
             self.reveal(id);
@@ -1408,7 +1826,7 @@ impl<A: App> Drive for Runtime<A> {
 
     fn under(&mut self, at: Point) -> Vec<u64> {
         self.refresh();
-        let mut out = Vec::new();
+        let mut out: Vec<u64> = self.link_at(at).into_iter().collect();
         let mut next = self.hit(at);
         while let Some(i) = next {
             out.push(self.nodes[i].id);
@@ -1421,8 +1839,9 @@ impl<A: App> Drive for Runtime<A> {
         self.refresh();
         // From the inside out, as each box that scrolls moves the ones in it.
         let mut boxes = HashSet::new();
-        while let Some(i) = self.index(id) {
-            let mut at = self.nodes[i].parent;
+        while let Some((i, link)) = self.index(id).map(|i| (i, None)).or_else(|| self.link(id).map(|(i, l)| (i, l.boxes.first().copied())))
+        {
+            let mut at = if link.is_some() { Some(i) } else { self.nodes[i].parent };
             while let Some(p) = at {
                 if self.nodes[p].el.scroll && !boxes.contains(&self.nodes[p].id) {
                     break;
@@ -1431,7 +1850,7 @@ impl<A: App> Drive for Runtime<A> {
             }
             let Some(p) = at else { return };
             boxes.insert(self.nodes[p].id);
-            let (r, b) = (self.nodes[i].rect, self.nodes[p].rect);
+            let (r, b) = (link.unwrap_or(self.nodes[i].rect), self.nodes[p].rect);
             let y = self.scroll_of(p).map_or(0.0, |s| s.0);
             if r.y0 < b.y0 {
                 self.scroll_to(p, y + r.y0 - b.y0 - 8.0);
@@ -1451,29 +1870,150 @@ impl<A: App> Drive for Runtime<A> {
     }
 
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>) {
-        *self.proxy.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+        *self.shared.borrow().proxy.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
     }
 
     fn take_copied(&mut self) -> Option<String> {
-        let i = self.effects.iter().rposition(|e| matches!(e, Effect::Copy(_)))?;
-        let Effect::Copy(t) = self.effects.remove(i) else { return None };
-        self.effects.retain(|e| !matches!(e, Effect::Copy(_)));
-        Some(t)
+        self.take_effects(|e| if let Effect::Copy(t) = e { Ok(t) } else { Err(e) }).pop()
     }
 
     fn take_paste_request(&mut self) -> bool {
-        let before = self.effects.len();
-        self.effects.retain(|e| *e != Effect::Paste);
-        before != self.effects.len()
+        !self.take_effects(|e| if e == Effect::Paste { Ok(()) } else { Err(e) }).is_empty()
     }
 
     fn take_opened(&mut self) -> Vec<String> {
-        let (open, rest) = std::mem::take(&mut self.effects).into_iter().partition(|e| matches!(e, Effect::Open(_)));
-        self.effects = rest;
-        open.into_iter().filter_map(|e: Effect| if let Effect::Open(u) = e { Some(u) } else { None }).collect()
+        self.take_effects(|e| if let Effect::Open(u) = e { Ok(u) } else { Err(e) })
+    }
+
+    fn take_notices(&mut self) -> Vec<Notice> {
+        self.take_effects(|e| if let Effect::Notify(n) = e { Ok(n) } else { Err(e) })
     }
 
     fn quitting(&self) -> bool {
-        self.effects.contains(&Effect::Quit)
+        self.shared.borrow().effects.contains(&Effect::Quit)
+    }
+
+    fn pointer(&mut self) -> Pointer {
+        self.refresh();
+        let Some(at) = self.pointer else { return Pointer::Arrow };
+        if self.link_at(at).is_some() {
+            return Pointer::Hand;
+        }
+        let from = self.pressed.and_then(|id| self.index(id)).or_else(|| self.hit(at));
+        let Some(i) = from else { return Pointer::Arrow };
+        if self.up(i, |n| n.disabled).is_some() {
+            return Pointer::Arrow;
+        }
+        match self.up(i, |n| n.el.pointer.is_some()) {
+            Some(k) => self.nodes[k].el.pointer.unwrap_or_default(),
+            None if matches!(self.nodes[i].el.kind, Kind::Input { .. }) || self.selectable(i) => Pointer::Text,
+            None => Pointer::Arrow,
+        }
+    }
+
+    fn asked_files(&self) -> Option<FileAsk> {
+        self.shared.borrow().asks.front().map(|a| a.0.clone())
+    }
+
+    fn answer_files(&mut self, files: Vec<PathBuf>) {
+        let asked = self.shared.borrow_mut().asks.pop_front();
+        if let Some((_, then)) = asked {
+            self.send(then(files));
+        }
+    }
+
+    fn menus(&self) -> Vec<Menu<usize>> {
+        crate::menu::numbered(self.shared.borrow().app.menus()).0
+    }
+
+    fn choose(&mut self, item: usize) {
+        let m = crate::menu::numbered(self.shared.borrow().app.menus()).1.into_iter().nth(item);
+        if let Some((m, true, _)) = m {
+            self.send(m);
+        }
+    }
+
+    fn tray(&self) -> Option<Tray<usize>> {
+        let t = self.shared.borrow().app.tray()?;
+        Some(Tray { icon: t.icon, tooltip: t.tooltip, menu: crate::menu::numbered(vec![t.menu]).0.pop()? })
+    }
+
+    fn choose_tray(&mut self, item: usize) {
+        let menu = self.shared.borrow().app.tray().map(|t| t.menu);
+        if let Some((m, true, _)) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item) {
+            self.send(m);
+        }
+    }
+
+    fn pulsing(&mut self) -> bool {
+        self.refresh();
+        !self.env.reduced_motion && self.nodes.iter().any(|n| n.el.pulse.is_some() && n.clip.intersect(n.rect).area() > 0.0)
+    }
+
+    fn set_value(&mut self, id: u64, value: f64) {
+        self.refresh();
+        if let Some(i) = self.index(id).filter(|i| self.up(*i, |n| n.disabled).is_none()) {
+            self.set_number(i, value);
+        }
+    }
+
+    fn drags(&mut self, at: Point) -> bool {
+        self.refresh();
+        self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drag.is_some() && !n.disabled)).is_some()
+    }
+
+    fn windows(&self) -> Vec<Window> {
+        self.shared.borrow().app.windows()
+    }
+
+    fn open_window(&self, key: &str, env: Env) -> Box<dyn Drive> {
+        Box::new(Self::window(self.shared.clone(), Env { window: key.to_owned(), menu_bar: false, ..env }, self.now))
+    }
+
+    fn close_window(&mut self, key: &str) {
+        let m = self.shared.borrow().app.closed(key);
+        if let Some(m) = m {
+            self.send(m);
+        }
+    }
+
+    fn set_inspect(&mut self, on: bool) {
+        self.inspect = on;
+        self.redraw = true;
+    }
+
+    fn inspecting(&self) -> bool {
+        self.inspect
+    }
+}
+
+impl<A: App> Runtime<A> {
+    fn take_effects<T>(&mut self, pick: impl Fn(Effect) -> Result<T, Effect>) -> Vec<T> {
+        let mut s = self.shared.borrow_mut();
+        let mut out = Vec::new();
+        for e in std::mem::take(&mut s.effects) {
+            match pick(e) {
+                Ok(t) => out.push(t),
+                Err(e) => s.effects.push(e),
+            }
+        }
+        out
+    }
+
+    fn set_number(&mut self, i: usize, v: f64) {
+        if let (Some(r), Some(f)) = (self.nodes[i].el.range, self.nodes[i].el.on_set.clone()) {
+            self.send(f(v.clamp(r.min, r.max)));
+        }
+    }
+
+    /// A shortcut from the menu bar.
+    fn key_in_menus(&mut self, key: &Key, mods: Mods) -> bool {
+        let items = crate::menu::numbered(self.shared.borrow().app.menus()).1;
+        let hit = items
+            .into_iter()
+            .find(|(_, enabled, keys)| *enabled && keys.as_deref().and_then(Key::parse).is_some_and(|k| k == (key.clone(), mods)));
+        let Some((m, ..)) = hit else { return false };
+        self.send(m);
+        true
     }
 }

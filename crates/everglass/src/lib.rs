@@ -36,8 +36,9 @@ pub use everglass_agent as agent;
 /// What most views use.
 pub mod prelude {
     pub use everglass_core::{
-        Align, App, Color, Cx, El, Enter, Env, Justify, Key, Mods, Role, Rule, SizeClass, Span, Spring, Theme, col, input, list, rich, row,
-        spacer, stack, text,
+        Align, App, Color, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Fit, Icon, Image, Item, Justify, Key, Menu, Mods, Phase, Pointer,
+        Role, Rule, Side, SizeClass, Span, Spring, Theme, Tray, Window, col, feed, grid, icon, image, input, list, rich, row, spacer,
+        stack, text, ui, ui::Glyph,
     };
 }
 
@@ -54,7 +55,14 @@ pub fn run<A: App>(name: &str, app: A) -> Result<(), Box<dyn std::error::Error>>
         Some(app) => app,
         None => return Ok(()),
     };
-    #[cfg(feature = "window")]
+    #[cfg(all(feature = "window", feature = "agent"))]
+    if let Some(file) = command::option("--resume")? {
+        let (app, recorder) = command::resume(app, &file)?;
+        return Ok(everglass_window::run_begun(name, app, Some(recorder))?);
+    }
+    #[cfg(all(feature = "window", feature = "agent"))]
+    return Ok(everglass_window::run_watched(name, app, command::recorder()?)?);
+    #[cfg(all(feature = "window", not(feature = "agent")))]
     return Ok(everglass_window::run(name, app)?);
     #[cfg(not(feature = "window"))]
     {
@@ -77,7 +85,70 @@ mod command {
 First, in any number:
   --set WORDS          size 375x812, scale 2, text 1.5, dark, touch, pseudo, rtl, still
   --do STEP            click #save | fill #name = Ada | type hello | key enter | scroll #list 300 | wait 0.5
-  --system-fonts       use this computer's fonts, not the built-in ones that look the same everywhere";
+  --replay FILE        do the steps of a recording
+  --system-fonts       use this computer's fonts, not the built-in ones that look the same everywhere
+With a window:
+  --resume FILE        do the steps of a recording first, then go on from there and add to it (everglass dev uses this)
+  --record FILE        write down what is done in the window, as steps for --replay; typed secrets are left out";
+
+    /// Writes down what happens in the window, when the program was started with `--record`.
+    #[cfg(feature = "window")]
+    pub fn recorder() -> Result<Option<everglass_window::Watch>, Box<dyn std::error::Error>> {
+        let Some(file) = option("--record")? else { return Ok(None) };
+        let out = std::fs::File::create(&file).map_err(|e| format!("{file}: {e}"))?;
+        Ok(Some(watch(file, out)))
+    }
+
+    /// What follows an option of ours.
+    #[cfg(feature = "window")]
+    pub fn option(name: &str) -> Result<Option<String>, String> {
+        let mut args = std::env::args().skip(1);
+        if !args.any(|a| a == name) {
+            return Ok(None);
+        }
+        args.next().map(Some).ok_or_else(|| format!("{name} needs a file."))
+    }
+
+    /// Brings the app to where a recording ends. A step that no longer works ends it there: the code just changed.
+    #[cfg(feature = "window")]
+    pub fn resume<A: App>(app: A, file: &str) -> Result<(Box<dyn everglass_core::Drive>, everglass_window::Watch), std::io::Error> {
+        let lines =
+            std::fs::read_to_string(file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(String::new()) } else { Err(e) })?;
+        let mut s = Session::new(Runtime::new(app, everglass_window::environment(), Fonts::System));
+        let mut kept = String::new();
+        for line in lines.lines() {
+            if let Err(e) = s.replay(line) {
+                eprintln!("The last run was followed up to {line:?}: {e}");
+                break;
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        // A question for files can't be answered again: its answer isn't an input.
+        while s.app().asked_files().is_some() {
+            s.app().answer_files(Vec::new());
+        }
+        if kept.contains("window ") {
+            // The recorder takes the first window to be in front until it hears otherwise.
+            kept.push_str("window main\n");
+        }
+        std::fs::write(file, &kept)?;
+        let out = std::fs::OpenOptions::new().append(true).open(file)?;
+        Ok((s.into_app(), watch(file.to_owned(), out)))
+    }
+
+    #[cfg(feature = "window")]
+    fn watch(file: String, out: std::fs::File) -> everglass_window::Watch {
+        let mut r = everglass_agent::Recorder::new(out);
+        let mut told = false;
+        Box::new(move |app, input| {
+            if let Err(e) = r.saw(app, input)
+                && !std::mem::replace(&mut told, true)
+            {
+                eprintln!("The recording stopped: {file}: {e}");
+            }
+        })
+    }
 
     enum Then {
         Look,
@@ -90,7 +161,7 @@ First, in any number:
     pub fn without_screen<A: App>(name: &str, app: A) -> Result<Option<A>, Box<dyn std::error::Error>> {
         let mut args = std::env::args().skip(1);
         let (mut env, mut fonts, mut steps, mut then, mut agent) = (Env::default(), Fonts::Bundled, Vec::new(), Vec::new(), false);
-        let mut ours = false;
+        let (mut ours, mut replay) = (false, None);
         while let Some(a) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{a} needs something after it.\n\n{HELP}"));
             match a.as_str() {
@@ -101,6 +172,10 @@ First, in any number:
                 "--audit-everywhere" => then.push(Then::Everywhere),
                 "--set" => env = situation(&env, &value()?)?,
                 "--do" => steps.push(Step::parse(&value()?)?),
+                "--replay" => {
+                    let file = value()?;
+                    replay = Some(std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?);
+                }
                 "--system-fonts" => fonts = Fonts::System,
                 "--help-agent" => {
                     println!("{HELP}");
@@ -114,13 +189,16 @@ First, in any number:
         if !ours {
             return Ok(Some(app));
         }
-        if !agent && then.is_empty() {
+        if !agent && then.is_empty() && replay.is_none() {
             return Err(format!("Say what to do with it: --look, --picture, --audit or --agent.\n\n{HELP}").into());
         }
         let mut s = Session::new(Runtime::new(app, env, fonts));
         for step in steps {
             let said = step.to_string();
             s.run(step).map_err(|e| format!("{said}: {e}"))?;
+        }
+        if let Some(lines) = replay {
+            s.replay(&lines)?;
         }
         let mut problems = 0;
         for t in then {

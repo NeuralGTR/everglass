@@ -13,6 +13,13 @@ pub enum Input {
         shift: bool,
     },
     Up(Point),
+    /// The other mouse button, or a long press.
+    Context(Point),
+    /// Files were let go over the window.
+    Drop {
+        at: Point,
+        files: Vec<std::path::PathBuf>,
+    },
     Wheel {
         at: Point,
         by: Vec2,

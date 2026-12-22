@@ -32,16 +32,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## What is different
+## Start
 
-- **Every app is an agent's tool.** Start any app with `--agent` and it serves the Model Context Protocol: an agent can read the screen, press, type, take a picture and ask what changed. You write nothing for it.
-- **The audit is built in.** `--audit-everywhere` checks a screen on phone, tablet and computer sizes, each also dark, with large text, with longer (translated) words and right to left. It finds cut-off text, low contrast, small targets, missing names, overlaps and things out of the window, and gives the line of code for each.
-- **From a pixel to the code.** Every element knows the file and line that made it.
+```bash
+cargo install --git https://github.com/NeuralGTR/everglass everglass-cli
+```
+
+```bash
+everglass new my-app
+```
+
+Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship.
+
+## Why Everglass
+
+- **One audit for every screen your users have.** `--audit-everywhere` checks a screen on phone, tablet and computer sizes, each also dark, with large text, with longer (translated) words and right to left. It finds cut-off text, low contrast, small targets, missing names, overlaps and things out of the window, and gives the line of code for each.
+- **Agents need nothing added.** Start any app with `--agent` and it serves the Model Context Protocol, with no window and no graphics card: read the screen, press, type, take a picture, ask what changed.
 - **An agent can't press what a person couldn't.** Steps go through the same hit test as a mouse, so a covered button is reported as covered, and by what.
-- **Secrets stay secret.** A field marked `.secret()` is left out of the text and covered in the pictures an agent gets.
-- **What was tried becomes a test.** The steps an agent took can be written out as a Rust test.
+- **What was tried becomes a test.** The steps an agent took can be written out as a Rust test. `--record` writes down what a person does in the real window, and `--replay` does it again without one.
+- **From a pixel to the code.** Every element knows the file and line that made it. In a debug build, Command+Shift+I (Control+Shift+I) shows it for what is under the pointer.
+- **Secrets stay secret.** A field marked `.secret()` is left out of the text, the recordings and the pictures an agent gets.
 - **The same everywhere.** Without a window an app has its own clock and built-in fonts, so the same steps make the same picture each time.
-- **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate.
+- **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate. What leaves can animate too.
+- **Phones are not an afterthought.** Controls grow to 44 pixels under a finger, a long press opens what a right click does, and the audit holds you to it.
+
+Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them.
+
+![The controls that come with it](docs/images/gallery.png)
 
 ## Without a screen
 
@@ -73,14 +90,19 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 
 | | |
 | --- | --- |
-| Layout, text, styling, shadows, clipping, opacity | works |
+| Layout, grids, text, gradients, shadows, clipping, opacity, blur behind elements | works |
+| Pictures (PNG, JPEG, WebP, GIF without motion) and drawn icons | works |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
-| Scrolling, lists of any length, dialogs and drawers, keyboard focus, springs | works |
+| Text you can select across elements with a mouse, and links | works; not yet by touch |
+| Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
+| Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
+| Several windows, menu bar, tray, file dialogs, notifications, dropped files | macOS: windows, menu bar and popup menus tried by hand, the rest only compiled and tested without a window |
 | Screen readers | connected through AccessKit; not yet tried with each reader |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
-| iOS, Android | compile checks only; never run on a phone, and no packaging yet |
-| Images, selectable text outside fields, blur behind elements, several windows, menus | not there yet |
+| iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
+| SVG files, video, custom shaders, the web, changing code without a restart | not there |
+| Contrast of text over a picture | not measured by the audit |
 
 ## Crates
 
@@ -91,6 +113,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | `everglass-paint` | drawing, on the processor or the graphics card |
 | `everglass-window` | windows, touch, clipboard and screen readers |
 | `everglass-agent` | use without a screen, and the MCP server |
+| `everglass-cli` | the `everglass` command: new, dev, check, bundle |
 
 It stands on [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley), [Vello](https://github.com/linebender/vello), [winit](https://github.com/rust-windowing/winit), [wgpu](https://github.com/gfx-rs/wgpu) and [AccessKit](https://github.com/AccessKit/accesskit).
 

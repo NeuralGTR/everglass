@@ -1,8 +1,9 @@
 use accesskit::Role;
 use kurbo::Rect;
 
+use crate::app::App;
 use crate::el::Kind;
-use crate::runtime::{App, Node, NodeInfo, Runtime};
+use crate::runtime::{Node, NodeInfo, Runtime, pressable};
 
 /// What is different about an element between two moments.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +43,10 @@ impl Change {
             };
             if o.name != n.name {
                 out.push(Change::Renamed { node: n.clone(), from: o.name.clone() });
+            }
+            if o.range != n.range {
+                let was = o.range.map_or_else(String::new, |r| r.value.to_string());
+                out.push(Change::Value { node: n.clone(), from: Some(was) });
             }
             if o.value != n.value {
                 out.push(Change::Value { node: n.clone(), from: o.value.clone() });
@@ -111,6 +116,12 @@ impl std::fmt::Display for NodeInfo {
         if let Some(v) = &self.value {
             write!(f, " = {v:?}")?;
         }
+        if let Some(r) = self.range {
+            write!(f, " = {} of {} to {}", r.value, r.min, r.max)?;
+        }
+        if let Some(u) = &self.link {
+            write!(f, " to {u}")?;
+        }
         write!(f, " {}", self.reference())?;
         if let Some(k) = &self.key {
             write!(f, " #{k}")?;
@@ -158,12 +169,13 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
     }
     match &n.el.kind {
         _ if n.el.dismiss.is_some() => Role::Dialog,
-        _ if n.el.press.is_some() => Role::Button,
+        _ if pressable(n) => Role::Button,
         Kind::Text(_) => Role::Label,
         Kind::Input { .. } if n.el.secret => Role::PasswordInput,
         Kind::Input { multiline: true, .. } => Role::MultilineTextInput,
         Kind::Input { .. } => Role::TextInput,
         Kind::List { .. } => Role::List,
+        Kind::Image { .. } | Kind::Icon { .. } => Role::Image,
         Kind::Box if n.el.scroll => Role::ScrollView,
         Kind::Box => Role::GenericContainer,
     }
@@ -188,7 +200,8 @@ impl<A: App> Runtime<A> {
         if let Kind::Input { placeholder, .. } = &n.el.kind {
             return placeholder.clone();
         }
-        if n.el.press.is_some() || matches!(n.el.kind, Kind::Text(_)) {
+        if pressable(n) || matches!(n.el.kind, Kind::Text(_)) || matches!(n.el.role, Some(Role::MenuItem | Role::Tab | Role::ListBoxOption))
+        {
             let mut words = Vec::new();
             self.words(i, &mut words);
             return words.join(" ");
@@ -214,11 +227,14 @@ impl<A: App> Runtime<A> {
             rect: n.rect,
             visible,
             source: n.el.source,
-            pressable: n.el.press.is_some(),
+            pressable: pressable(n),
             focused: self.focused == Some(n.id),
             disabled: n.disabled,
             checked: n.el.checked,
             scroll: self.scroll_of(i),
+            range: n.el.range,
+            hint: n.el.tooltip.clone(),
+            link: None,
         }
     }
 }

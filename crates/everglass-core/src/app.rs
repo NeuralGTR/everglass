@@ -1,0 +1,253 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+use kurbo::Size;
+
+use crate::el::El;
+use crate::input::{Key, Mods};
+use crate::menu::{FileAsk, Menu, Tray, Window};
+use crate::text::TextEngine;
+use crate::theme::Theme;
+
+/// An app: its state, the messages that change it and what it looks like.
+pub trait App: Sized + 'static {
+    type Msg: Clone + Send + 'static;
+
+    fn update(&mut self, msg: Self::Msg, cx: &mut Cx<Self::Msg>);
+    fn view(&self, env: &Env) -> El<Self::Msg>;
+
+    /// Runs once, before the first view.
+    fn start(&mut self, _cx: &mut Cx<Self::Msg>) {}
+    /// Keyboard shortcuts: keys that nothing on screen took.
+    fn key(&self, _key: &Key, _mods: Mods) -> Option<Self::Msg> {
+        None
+    }
+    /// The menu bar.
+    fn menus(&self) -> Vec<Menu<Self::Msg>> {
+        Vec::new()
+    }
+    /// An icon in the system's tray, or in the menu bar on macOS.
+    fn tray(&self) -> Option<Tray<Self::Msg>> {
+        None
+    }
+    /// The windows that are open besides the first. [`view`](Self::view) draws each: [`Env::window`] says which.
+    fn windows(&self) -> Vec<Window> {
+        Vec::new()
+    }
+    /// The user closed one of them. The app stops listing it.
+    fn closed(&self, _window: &str) -> Option<Self::Msg> {
+        None
+    }
+    /// Fonts the app brings, as the bytes of their files. They come before the system's.
+    fn fonts(&self) -> Vec<(FontUse, Vec<u8>)> {
+        Vec::new()
+    }
+}
+
+/// How much room there is, for views that arrange themselves differently on a phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SizeClass {
+    /// A phone, or a window as narrow as one (under 600).
+    Compact,
+    /// A tablet, or a small window (under 1024).
+    Medium,
+    Wide,
+}
+
+/// What a font of the app's own is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontUse {
+    /// All text. The name the font has inside its file.
+    Text(&'static str),
+    /// Code. The name the font has inside its file.
+    Mono(&'static str),
+}
+
+/// Everything about the outside that a view may depend on. Set it, and the app is in that situation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Env {
+    /// The [`Window::key`] of the window, empty for the first.
+    pub window: String,
+    /// In logical pixels.
+    pub size: Size,
+    /// Physical pixels in a logical one.
+    pub scale: f64,
+    pub theme: Theme,
+    /// The user's text size, 1 being normal.
+    pub text_scale: f32,
+    /// Fingers rather than a mouse.
+    pub touch: bool,
+    pub right_to_left: bool,
+    pub reduced_motion: bool,
+    /// Stands longer, accented text in for the app's own, to find what breaks when it is translated.
+    pub pseudo: bool,
+    /// The app draws its menu bar itself, as the system has none.
+    pub menu_bar: bool,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        Self {
+            window: String::new(),
+            size: Size::new(1100.0, 720.0),
+            scale: 1.0,
+            theme: Theme::light(),
+            text_scale: 1.0,
+            touch: false,
+            right_to_left: false,
+            reduced_motion: false,
+            pseudo: false,
+            menu_bar: false,
+        }
+    }
+}
+
+impl Env {
+    pub fn class(&self) -> SizeClass {
+        match self.size.width {
+            w if w < 600.0 => SizeClass::Compact,
+            w if w < 1024.0 => SizeClass::Medium,
+            _ => SizeClass::Wide,
+        }
+    }
+}
+
+/// Where text gets its letters from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fonts {
+    /// The computer's own fonts.
+    System,
+    /// Only the ones built in, so pictures are the same on every machine. Latin, Greek and Cyrillic.
+    Bundled,
+}
+
+/// A message for the system's notifications.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+}
+
+/// Something the app asked the outside to do.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Effect {
+    Copy(String),
+    Paste,
+    Open(String),
+    Notify(Notice),
+    Quit,
+}
+
+pub(crate) type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
+
+/// Sends messages to the app from another thread.
+pub struct Proxy<M> {
+    pub(crate) tx: Sender<M>,
+    pub(crate) waker: Waker,
+}
+
+impl<M> Clone for Proxy<M> {
+    fn clone(&self) -> Self {
+        Self { tx: self.tx.clone(), waker: self.waker.clone() }
+    }
+}
+
+impl<M> Proxy<M> {
+    /// False when the app is gone.
+    pub fn send(&self, m: M) -> bool {
+        let sent = self.tx.send(m).is_ok();
+        if let Some(wake) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            wake();
+        }
+        sent
+    }
+}
+
+/// What an update can ask for besides changing the state.
+pub struct Cx<M> {
+    pub(crate) now: f64,
+    pub(crate) proxy: Proxy<M>,
+    pub(crate) tasks: Arc<AtomicUsize>,
+    pub(crate) timers: Vec<(f64, M)>,
+    pub(crate) effects: Vec<Effect>,
+    pub(crate) asks: Vec<Asked<M>>,
+    pub(crate) focus: Option<String>,
+    pub(crate) reveal: Option<String>,
+}
+
+/// A question for the system's file window, and what to do with the answer.
+pub(crate) type Asked<M> = (FileAsk, Box<dyn FnOnce(Vec<PathBuf>) -> M>);
+
+/// The app and what its windows share.
+pub(crate) struct Shared<A: App> {
+    pub app: A,
+    /// Goes up with every message, so each window knows when to look again.
+    pub version: u64,
+    pub timers: Vec<(f64, A::Msg)>,
+    pub effects: Vec<Effect>,
+    pub asks: VecDeque<Asked<A::Msg>>,
+    pub proxy: Proxy<A::Msg>,
+    pub rx: Receiver<A::Msg>,
+    pub tasks: Arc<AtomicUsize>,
+    pub text: TextEngine,
+}
+
+impl<M: Send + 'static> Cx<M> {
+    /// Seconds on the app's clock. In a window it follows real time; in a test or an agent's hands, theirs.
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+    /// Sends a message later, on the app's clock.
+    pub fn after(&mut self, seconds: f64, m: M) {
+        self.timers.push((self.now + seconds, m));
+    }
+    pub fn proxy(&self) -> Proxy<M> {
+        self.proxy.clone()
+    }
+    /// Does slow work on another thread, and sends what it returns.
+    pub fn spawn(&mut self, work: impl FnOnce() -> M + Send + 'static) {
+        /// Counts the task as over even when it panics.
+        struct Done(Arc<AtomicUsize>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let proxy = self.proxy.clone();
+        self.tasks.fetch_add(1, Ordering::SeqCst);
+        let done = Done(self.tasks.clone());
+        std::thread::spawn(move || {
+            proxy.send(work());
+            drop(done);
+        });
+    }
+    pub fn copy(&mut self, text: impl Into<String>) {
+        self.effects.push(Effect::Copy(text.into()));
+    }
+    /// Opens a web address in the user's browser.
+    pub fn open(&mut self, url: impl Into<String>) {
+        self.effects.push(Effect::Open(url.into()));
+    }
+    /// Shows a notification of the system.
+    pub fn notify(&mut self, title: impl Into<String>, body: impl Into<String>) {
+        self.effects.push(Effect::Notify(Notice { title: title.into(), body: body.into() }));
+    }
+    /// Asks for files in the system's file window. The answer is empty when the user cancels.
+    pub fn ask_files(&mut self, ask: FileAsk, then: impl FnOnce(Vec<PathBuf>) -> M + 'static) {
+        self.asks.push((ask, Box::new(then)));
+    }
+    /// Scrolls until the element with this key can be seen.
+    pub fn reveal(&mut self, key: impl Into<String>) {
+        self.reveal = Some(key.into());
+    }
+    pub fn quit(&mut self) {
+        self.effects.push(Effect::Quit);
+    }
+    /// Moves the keyboard to the element with this key.
+    pub fn focus(&mut self, key: impl Into<String>) {
+        self.focus = Some(key.into());
+    }
+}

@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 accesskit.workspace = true
+image.workspace = true
 kurbo.workspace = true
 fontique.workspace = true
 parley.workspace = true

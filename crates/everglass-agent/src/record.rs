@@ -1,0 +1,152 @@
+use std::io::Write;
+use std::time::Instant;
+
+use everglass_core::{Drive, Input, Key, Mods, NodeInfo, Point};
+
+use crate::{Step, selector};
+
+/// Writes down what a person does in a window, as steps that [`Session::replay`](crate::Session::replay) does again.
+///
+/// Names of things on the screen end up in the file, as steps say what was pressed. What is typed in a field marked
+/// [`secret`](everglass_core::El::secret) does not.
+pub struct Recorder {
+    out: Box<dyn Write>,
+    window: String,
+    last: Option<Instant>,
+    down: Option<(Point, NodeInfo, String)>,
+    /// A step that may still grow: typing, or scrolling.
+    open: Option<Step>,
+}
+
+impl Recorder {
+    /// Goes on with a recording: the app is where the steps in it lead.
+    pub fn new(out: impl Write + 'static) -> Self {
+        Self { out: Box::new(out), window: String::new(), last: None, down: None, open: None }
+    }
+
+    /// Sees an input before the app does.
+    pub fn saw(&mut self, app: &mut dyn Drive, input: &Input) -> std::io::Result<()> {
+        let nodes = app.nodes();
+        if app.env().window != self.window {
+            self.window.clone_from(&app.env().window);
+            let key = if self.window.is_empty() { "main".into() } else { self.window.clone() };
+            self.write(Step::Window(key))?;
+        }
+        let user = |app: &mut dyn Drive, at: Point| {
+            let under = app.under(at);
+            let found: Vec<&NodeInfo> = under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).collect();
+            found.iter().find(|n| n.pressable || n.value.is_some() || n.range.is_some()).or(found.first()).map(|n| (*n).clone())
+        };
+        let field = nodes.iter().find(|n| n.focused && n.value.is_some());
+        match input {
+            Input::Down { at, .. } => {
+                self.down = user(app, *at).map(|n| {
+                    let s = selector(&nodes, &n);
+                    (*at, n, s)
+                });
+            }
+            Input::Up(at) => {
+                let Some((from, n, s)) = self.down.take() else { return Ok(()) };
+                let by = *at - from;
+                if by.hypot() > 4.0 {
+                    self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
+                } else if n.pressable || n.value.is_some() {
+                    self.write(Step::Click(s))?;
+                }
+            }
+            Input::Context(at) => {
+                if let Some(n) = user(app, *at) {
+                    self.write(Step::RightClick(selector(&nodes, &n)))?;
+                }
+            }
+            Input::Text(t) | Input::Paste(t) => {
+                if field.is_some_and(|f| f.value.as_deref() == Some("[secret]")) {
+                    if self.open.take().is_some() || self.down.is_none() {
+                        self.note("something secret was typed here")?;
+                    }
+                } else if let Some(Step::Type(so_far)) = &mut self.open {
+                    so_far.push_str(t);
+                } else {
+                    self.flush()?;
+                    self.open = Some(Step::Type(t.clone()));
+                }
+            }
+            Input::Key { key, mods } => self.write(Step::Key(keys(key, *mods)))?,
+            Input::Wheel { at, by, .. } => {
+                let nodes_under = app.under(*at);
+                let Some(n) = nodes_under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).find(|n| n.scroll.is_some()) else {
+                    return Ok(());
+                };
+                let s = selector(&nodes, n);
+                match &mut self.open {
+                    Some(Step::Scroll(to, so_far)) if *to == s => *so_far += by.y,
+                    _ => {
+                        self.flush()?;
+                        self.open = Some(Step::Scroll(s, by.y));
+                    }
+                }
+            }
+            Input::Drop { at, files } => {
+                if let Some(n) = user(app, *at) {
+                    let files = files.iter().map(|f| f.display().to_string()).collect();
+                    self.write(Step::Drop(selector(&nodes, &n), files))?;
+                }
+            }
+            Input::Move(_) | Input::Leave | Input::Preedit(_) => {}
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, step: Step) -> std::io::Result<()> {
+        self.flush()?;
+        // What the app does by itself in the meantime has to happen again too.
+        let now = Instant::now();
+        let waited = self.last.replace(now).map_or(0.0, |l| (now - l).as_secs_f64());
+        if waited > 0.3 {
+            writeln!(self.out, "wait {waited:.1}")?;
+        }
+        writeln!(self.out, "{step}")?;
+        self.out.flush()
+    }
+
+    fn note(&mut self, words: &str) -> std::io::Result<()> {
+        writeln!(self.out, "// {words}")?;
+        self.out.flush()
+    }
+
+    /// Writes a step that could still have grown.
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self.open.take() {
+            Some(step) => {
+                writeln!(self.out, "{step}")?;
+                self.out.flush()
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        // There is no one left to tell.
+        let _ = self.flush();
+    }
+}
+
+fn keys(key: &Key, mods: Mods) -> String {
+    let mut out = String::new();
+    for (on, name) in [(mods.primary(), "primary+"), (mods.shift, "shift+"), (mods.alt, "alt+")] {
+        if on {
+            out.push_str(name);
+        }
+    }
+    if mods.ctrl && cfg!(target_os = "macos") {
+        out.push_str("ctrl+");
+    }
+    match key {
+        Key::Char(' ') => out.push_str("space"),
+        Key::Char(c) => out.push(*c),
+        other => out.push_str(&format!("{other:?}").to_lowercase()),
+    }
+    out
+}

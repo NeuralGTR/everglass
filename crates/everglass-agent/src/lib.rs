@@ -5,18 +5,26 @@
 //! Context Protocol.
 
 mod mcp;
+mod record;
 mod step;
 
 use std::time::{Duration, Instant};
 
-use everglass_core::{Change, Drive, Env, Finding, Input, Key, NodeInfo, PaintMode, Point, Role, Size, Theme, Vec2, WheelUnit};
+use everglass_core::{
+    Change, Drive, Env, Finding, Input, Item, Key, Menu, NodeInfo, Notice, PaintMode, Point, Role, Size, Theme, Vec2, WheelUnit,
+};
 pub use everglass_paint::Picture;
 pub use mcp::serve;
+pub use record::Recorder;
 pub use step::Step;
 
 /// An app in the hands of an agent or a test. Its clock only moves when it is told to.
 pub struct Session {
-    app: Box<dyn Drive>,
+    /// The first window and the others, each with its key.
+    windows: Vec<(String, Box<dyn Drive>)>,
+    /// The one in front.
+    on: usize,
+    notices: Vec<Notice>,
     seen: Vec<NodeInfo>,
     steps: Vec<Step>,
     copied: String,
@@ -34,19 +42,27 @@ const FRAME: f64 = 1.0 / 60.0;
 
 impl Session {
     pub fn new(app: impl Drive + 'static) -> Self {
-        let mut s = Self { app: Box::new(app), seen: Vec::new(), steps: Vec::new(), copied: String::new(), opened: Vec::new() };
+        let mut s = Self {
+            windows: vec![(String::new(), Box::new(app))],
+            on: 0,
+            notices: Vec::new(),
+            seen: Vec::new(),
+            steps: Vec::new(),
+            copied: String::new(),
+            opened: Vec::new(),
+        };
         s.settle();
-        s.seen = s.app.nodes();
+        s.seen = s.app().nodes();
         s
     }
 
     pub fn app(&mut self) -> &mut dyn Drive {
-        &mut *self.app
+        &mut *self.windows[self.on].1
     }
 
     /// Everything on screen, now.
     pub fn nodes(&mut self) -> Vec<NodeInfo> {
-        self.app.nodes()
+        self.app().nodes()
     }
 
     /// The text last copied by the app.
@@ -60,26 +76,56 @@ impl Session {
     }
 
     fn effects(&mut self) {
-        if let Some(t) = self.app.take_copied() {
+        if let Some(t) = self.app().take_copied() {
             self.copied = t;
         }
-        self.opened.extend(self.app.take_opened());
-        if self.app.take_paste_request() {
-            self.app.handle(Input::Paste(self.copied.clone()));
+        let (opened, notices) = (self.app().take_opened(), self.app().take_notices());
+        self.opened.extend(opened);
+        self.notices.extend(notices);
+        if self.app().take_paste_request() {
+            let words = self.copied.clone();
+            self.app().handle(Input::Paste(words));
         }
+        self.follow_windows();
+    }
+
+    /// Opens and closes windows as the app says. A new one comes to the front.
+    fn follow_windows(&mut self) {
+        let wanted = self.windows[0].1.windows();
+        let front = self.windows[self.on].0.clone();
+        self.windows.retain(|(k, _)| k.is_empty() || wanted.iter().any(|w| w.key == *k));
+        self.on = self.windows.iter().position(|w| w.0 == front).unwrap_or(0);
+        for w in wanted {
+            if self.windows.iter().all(|(k, _)| *k != w.key) {
+                let env = Env { size: w.size, ..self.windows[0].1.env().clone() };
+                let window = self.windows[0].1.open_window(&w.key, env);
+                self.windows.push((w.key, window));
+                self.on = self.windows.len() - 1;
+            }
+        }
+    }
+
+    /// The keys of the open windows; the first has none.
+    pub fn windows(&self) -> Vec<&str> {
+        self.windows.iter().map(|w| w.0.as_str()).collect()
+    }
+
+    /// Notifications the app sent. The system never sees them.
+    pub fn notices(&self) -> &[Notice] {
+        &self.notices
     }
 
     /// Waits until nothing moves and background work is back, for at most ten seconds of each.
     pub fn settle(&mut self) {
         let start = Instant::now();
-        let until = self.app.now() + 10.0;
+        let until = self.app().now() + 10.0;
         loop {
             self.effects();
-            let news = self.app.poll();
-            if self.app.animating() && self.app.now() < until {
-                let next = self.app.now() + FRAME;
-                self.app.tick(next);
-            } else if self.app.tasks() > 0 && start.elapsed() < Duration::from_secs(10) {
+            let news = self.app().poll();
+            if self.app().animating() && self.app().now() < until {
+                let next = self.app().now() + FRAME;
+                self.app().tick(next);
+            } else if self.app().tasks() > 0 && start.elapsed() < Duration::from_secs(10) {
                 std::thread::sleep(Duration::from_millis(1));
             } else if !news {
                 return;
@@ -89,11 +135,11 @@ impl Session {
 
     /// Lets time pass: timers go off and springs move, frame by frame.
     pub fn wait(&mut self, seconds: f64) {
-        let until = self.app.now() + seconds.max(0.0);
-        while self.app.now() < until {
-            let next = (self.app.now() + FRAME).min(until);
-            self.app.tick(next);
-            self.app.poll();
+        let until = self.app().now() + seconds.max(0.0);
+        while self.app().now() < until {
+            let next = (self.app().now() + FRAME).min(until);
+            self.app().tick(next);
+            self.app().poll();
             self.effects();
         }
     }
@@ -103,7 +149,7 @@ impl Session {
     /// `@k3f9ab` is a reference from a snapshot, `#save` a key, `"Save"` a name, `button "Save"` a role and a name, and
     /// `button` a role alone. A name may be a part of the whole one when only one element has it.
     pub fn find(&mut self, selector: &str) -> Result<NodeInfo, String> {
-        let nodes = self.app.nodes();
+        let nodes = self.app().nodes();
         let s = selector.trim();
         let (kind, name) = match s.split_once('"') {
             Some((kind, rest)) => (kind.trim(), Some(rest.strip_suffix('"').unwrap_or(rest))),
@@ -149,9 +195,9 @@ impl Session {
     /// Brings an element into sight and gives a point a press on it would reach.
     fn reach(&mut self, selector: &str) -> Result<(NodeInfo, Point), String> {
         let id = self.find(selector)?.id;
-        self.app.reveal(id);
+        self.app().reveal(id);
         self.settle();
-        let nodes = self.app.nodes();
+        let nodes = self.app().nodes();
         let n = nodes.iter().find(|n| n.id == id).ok_or("It went away while it was brought into sight.")?.clone();
         if n.visible.area() <= 0.0 {
             return Err(format!("{n} can't be seen, and scrolling doesn't bring it into sight."));
@@ -161,21 +207,21 @@ impl Session {
         for (x, y) in spots {
             let at = Point::new(v.x0 + v.width() * x, v.y0 + v.height() * y);
             // A press on something inside it counts, unless that takes the press for itself.
-            let under = self.app.under(at);
+            let under = self.app().under(at);
             let first = under.iter().find(|u| **u == id || nodes.iter().any(|k| k.id == **u && (k.pressable || k.value.is_some())));
             if first == Some(&id) || !n.pressable && under.contains(&id) {
                 return Ok((n, at));
             }
         }
-        let over = self.app.under(v.center());
+        let over = self.app().under(v.center());
         let over = over.first().and_then(|u| nodes.iter().find(|k| k.id == *u));
         Err(format!("{n} is covered by {}.", over.map_or("nothing that can be pressed".into(), ToString::to_string)))
     }
 
     fn press_at(&mut self, at: Point, clicks: u8) {
-        self.app.handle(Input::Move(at));
-        self.app.handle(Input::Down { at, clicks, shift: false });
-        self.app.handle(Input::Up(at));
+        self.app().handle(Input::Move(at));
+        self.app().handle(Input::Down { at, clicks, shift: false });
+        self.app().handle(Input::Up(at));
         self.settle();
     }
 
@@ -203,6 +249,25 @@ impl Session {
         self.run(Step::Set(situation.into()))
     }
 
+    /// Does a step written as a line, such as `drag #handle 40 0`.
+    pub fn step(&mut self, line: &str) -> Result<(), String> {
+        self.run(Step::parse(line)?)
+    }
+
+    /// Does the steps of a recording, one a line. Lines that start with `//` are notes.
+    pub fn replay(&mut self, lines: &str) -> Result<(), String> {
+        let steps = lines.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with("//"));
+        for (i, line) in steps {
+            self.step(line).map_err(|e| format!("Line {}: {e}", i + 1))?;
+        }
+        Ok(())
+    }
+
+    /// The app, to go on with in a window. Only when no other window of it is open.
+    pub fn into_app(mut self) -> Box<dyn Drive> {
+        self.windows.swap_remove(0).1
+    }
+
     /// Does a step, and remembers it when it worked.
     pub fn run(&mut self, step: Step) -> Result<(), String> {
         match &step {
@@ -213,6 +278,62 @@ impl Session {
                 }
                 self.press_at(at, 1);
             }
+            Step::RightClick(s) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Move(at));
+                self.app().handle(Input::Context(at));
+            }
+            Step::Hover(s) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Move(at));
+            }
+            Step::Drag(s, x, y) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Move(at));
+                self.app().handle(Input::Down { at, clicks: 1, shift: false });
+                for k in 1..=10 {
+                    let to = at + Vec2::new(*x, *y) * (f64::from(k) / 10.0);
+                    self.app().handle(Input::Move(to));
+                }
+                self.app().handle(Input::Up(at + Vec2::new(*x, *y)));
+            }
+            Step::Put(s, v) => {
+                let n = self.find(s)?;
+                let r = n.range.ok_or_else(|| format!("{n} has no number to set."))?;
+                if !(r.min..=r.max).contains(v) || n.disabled {
+                    return Err(format!("{n} can't be set to {v}."));
+                }
+                self.app().set_value(n.id, *v);
+            }
+            Step::Drop(s, files) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Drop { at, files: files.iter().map(Into::into).collect() });
+            }
+            Step::Files(files) => {
+                if self.app().asked_files().is_none() {
+                    return Err("The app isn't asking for files.".into());
+                }
+                self.app().answer_files(files.iter().map(Into::into).collect());
+            }
+            Step::Choose(path) => {
+                let n = choice(&self.app().menus(), path)?;
+                self.app().choose(n);
+            }
+            Step::Window(key) => {
+                let key = if key == "main" { "" } else { key };
+                self.on = self
+                    .windows
+                    .iter()
+                    .position(|w| w.0 == key)
+                    .ok_or_else(|| format!("There is no window {key}. Open: main {}", self.windows().join(" ")))?;
+            }
+            Step::Close => {
+                let key = self.windows[self.on].0.clone();
+                if key.is_empty() {
+                    return Err("The first window is the app. It isn't closed here.".into());
+                }
+                self.app().close_window(&key);
+            }
             Step::Fill(s, text) => {
                 let (n, at) = self.reach(s)?;
                 if n.value.is_none() || n.disabled {
@@ -221,29 +342,29 @@ impl Session {
                 self.press_at(at, 1);
                 self.stroke("primary+a")?;
                 self.stroke("backspace")?;
-                self.app.handle(Input::Text(text.clone()));
+                self.app().handle(Input::Text(text.clone()));
             }
             Step::Type(text) => {
-                if !self.app.nodes().iter().any(|n| n.focused && n.value.is_some()) {
+                if !self.app().nodes().iter().any(|n| n.focused && n.value.is_some()) {
                     return Err("The keyboard isn't in a field. Click one first, or fill it.".into());
                 }
-                self.app.handle(Input::Text(text.clone()));
+                self.app().handle(Input::Text(text.clone()));
             }
             Step::Key(k) => self.stroke(k)?,
             Step::Scroll(s, by) => {
                 let n = self.find(s)?;
-                let nodes = self.app.nodes();
+                let nodes = self.app().nodes();
                 let mut at = Some(&n);
                 while at.is_some_and(|n| n.scroll.is_none()) {
                     at = at.and_then(|n| nodes.iter().find(|p| Some(p.id) == n.parent));
                 }
                 let target = at.ok_or_else(|| format!("{n} isn't in anything that scrolls."))?;
-                self.app.handle(Input::Wheel { at: target.visible.center(), by: Vec2::new(0.0, *by), unit: WheelUnit::Pixels });
+                self.app().handle(Input::Wheel { at: target.visible.center(), by: Vec2::new(0.0, *by), unit: WheelUnit::Pixels });
             }
             Step::Wait(s) => self.wait(*s),
             Step::Set(what) => {
-                let env = situation(self.app.env(), what)?;
-                self.app.set_env(env);
+                let env = situation(self.app().env(), what)?;
+                self.app().set_env(env);
             }
         }
         if !matches!(step, Step::Wait(_)) {
@@ -257,13 +378,13 @@ impl Session {
         let (key, mods) = Key::parse(key).ok_or_else(|| format!("{key} isn't a key. Write it like enter, a or primary+shift+k."))?;
         // As on a keyboard: a plain letter types, one with Command or Control doesn't.
         let types = !mods.ctrl && !mods.meta && !mods.alt;
-        let in_field = self.app.nodes().iter().any(|n| n.focused && n.value.is_some());
+        let in_field = self.app().nodes().iter().any(|n| n.focused && n.value.is_some());
         match key {
             Key::Char(c) if types && in_field => {
                 let text = if mods.shift { c.to_uppercase().to_string() } else { c.to_string() };
-                self.app.handle(Input::Text(text));
+                self.app().handle(Input::Text(text));
             }
-            key => self.app.handle(Input::Key { key, mods }),
+            key => self.app().handle(Input::Key { key, mods }),
         }
         self.settle();
         Ok(())
@@ -271,9 +392,25 @@ impl Session {
 
     /// The screen as text: what is on it, what it is called and where it is.
     pub fn look(&mut self) -> String {
-        let nodes = self.app.nodes();
-        let env = self.app.env();
+        let nodes = self.app().nodes();
+        let env = self.app().env().clone();
         let mut out = format!("window {:.0}x{:.0}{}\n", env.size.width, env.size.height, if env.theme.dark { " dark" } else { "" });
+        if self.windows.len() > 1 {
+            let names = self.windows.iter().enumerate().map(|(i, w)| {
+                let name = if w.0.is_empty() { "main" } else { &w.0 };
+                if i == self.on { format!("[{name}]") } else { name.to_owned() }
+            });
+            out.push_str(&format!("windows {}\n", names.collect::<Vec<_>>().join(" ")));
+        }
+        if let Some(a) = self.app().asked_files() {
+            out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));
+        }
+        let menus = self.app().menus();
+        if !menus.is_empty() {
+            let mut lines = Vec::new();
+            menus.iter().for_each(|m| menu_lines(m, "", &mut lines));
+            out.push_str(&format!("menus {}\n", lines.join(" · ")));
+        }
         let mut depths: Vec<(u64, usize)> = Vec::new();
         for n in nodes.iter().skip(1) {
             let above = n.parent.and_then(|p| depths.iter().rev().find(|d| d.0 == p)).map_or(0, |d| d.1);
@@ -293,7 +430,7 @@ impl Session {
 
     /// What is different since the last [`look`](Self::look) or `changes`.
     pub fn changes(&mut self) -> Vec<Change> {
-        let now = self.app.nodes();
+        let now = self.app().nodes();
         let changes = Change::between(&self.seen, &now);
         self.seen = now;
         changes
@@ -301,7 +438,7 @@ impl Session {
 
     /// A picture of the app, with secrets covered.
     pub fn picture(&mut self) -> Picture {
-        everglass_paint::picture(&mut *self.app, PaintMode::Shared)
+        everglass_paint::picture(self.app(), PaintMode::Shared)
     }
 
     pub fn png(&mut self) -> Vec<u8> {
@@ -310,13 +447,13 @@ impl Session {
 
     /// Problems on the screen as it is.
     pub fn audit(&mut self) -> Vec<Finding> {
-        self.app.audit()
+        self.app().audit()
     }
 
     /// Problems on this screen on a phone, a tablet and a computer, each also dark, with large text, translated, and
     /// written right to left. The app is then put back as it was.
     pub fn audit_everywhere(&mut self) -> Vec<Everywhere> {
-        let was = self.app.env().clone();
+        let was = self.app().env().clone();
         let mut out: Vec<Everywhere> = Vec::new();
         for (place, size, touch) in
             [("phone", (375.0, 812.0), true), ("tablet", (820.0, 1180.0), true), ("computer", (1280.0, 800.0), false)]
@@ -332,9 +469,9 @@ impl Session {
                     ..was.clone()
                 };
                 let env = if how.is_empty() { plain } else { situation(&plain, how).expect("a situation from the list above") };
-                self.app.set_env(env);
+                self.app().set_env(env);
                 let name = if how.is_empty() { place.to_owned() } else { format!("{place} {how}") };
-                for finding in self.app.audit() {
+                for finding in self.app().audit() {
                     match out.iter_mut().find(|e| e.finding.rule == finding.rule && e.finding.source == finding.source) {
                         Some(e) if e.situations.contains(&name) => {}
                         Some(e) => e.situations.push(name.clone()),
@@ -343,15 +480,15 @@ impl Session {
                 }
             }
         }
-        self.app.set_env(was);
+        self.app().set_env(was);
         self.settle();
         out
     }
 
     /// What is at a point of the picture, from the front back, with the code that made it.
     pub fn at(&mut self, x: f64, y: f64) -> Vec<NodeInfo> {
-        let under = self.app.under(Point::new(x, y));
-        let nodes = self.app.nodes();
+        let under = self.app().under(Point::new(x, y));
+        let nodes = self.app().nodes();
         under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u).cloned()).collect()
     }
 
@@ -366,7 +503,7 @@ impl Session {
             vec!["#[test]".to_owned(), format!("fn {name}() {{"), "    let mut s = everglass::test(App::default());".to_owned()];
         lines.extend(self.steps.iter().map(|s| format!("    {};", s.as_rust())));
         // What can be seen at the end is what the test holds on to.
-        for n in self.app.nodes().iter().filter(|n| n.value.as_ref().is_some_and(|v| !v.is_empty() && v != "[secret]")).take(5) {
+        for n in self.app().nodes().iter().filter(|n| n.value.as_ref().is_some_and(|v| !v.is_empty() && v != "[secret]")).take(5) {
             let who = n.key.as_ref().map_or_else(|| format!("{} {:?}", role(n), n.name), |k| format!("#{k}"));
             lines.push(format!(
                 "    assert_eq!(s.find({who:?}).unwrap().value.as_deref(), Some({:?}));",
@@ -376,6 +513,53 @@ impl Session {
         lines.push("}".into());
         lines.join("\n")
     }
+}
+
+fn menu_lines(m: &Menu<usize>, above: &str, out: &mut Vec<String>) {
+    let path = format!("{above}{} > ", m.title);
+    for i in &m.items {
+        match i {
+            Item::Choice { label, enabled, .. } => out.push(format!("{path}{label}{}", if *enabled { "" } else { " (disabled)" })),
+            Item::More(m) => menu_lines(m, &path, out),
+            Item::Line => {}
+        }
+    }
+}
+
+/// The number of the menu item at `File > Export > PNG`.
+fn choice(menus: &[Menu<usize>], path: &str) -> Result<usize, String> {
+    let parts: Vec<&str> = path.split('>').map(str::trim).collect();
+    let missing = || {
+        let mut all = Vec::new();
+        menus.iter().for_each(|m| menu_lines(m, "", &mut all));
+        format!("There is no menu item {path}. There are: {}", all.join(" · "))
+    };
+    let [first, middle @ .., last] = parts.as_slice() else { return Err(missing()) };
+    let mut menu = menus.iter().find(|m| m.title == *first).ok_or_else(missing)?;
+    for p in middle {
+        let inner = menu.items.iter().find_map(|i| if let Item::More(m) = i { (m.title == *p).then_some(m) } else { None });
+        menu = inner.ok_or_else(missing)?;
+    }
+    for i in &menu.items {
+        if let Item::Choice { label, message, enabled, .. } = i
+            && label == last
+        {
+            return if *enabled { Ok(*message) } else { Err(format!("{path} is disabled.")) };
+        }
+    }
+    Err(missing())
+}
+
+/// The shortest way to say which element this is.
+pub(crate) fn selector(nodes: &[NodeInfo], n: &NodeInfo) -> String {
+    if let Some(k) = n.key.as_ref().filter(|k| nodes.iter().filter(|o| o.key.as_ref() == Some(k)).count() == 1) {
+        return format!("#{k}");
+    }
+    let same = nodes.iter().filter(|o| o.role == n.role && o.name == n.name).count();
+    if same == 1 && !n.name.is_empty() && !n.name.contains(['"', '\n']) {
+        return format!("{} \"{}\"", role(n), n.name);
+    }
+    n.reference()
 }
 
 /// `TextInput` as `text-input`, as snapshots write it.

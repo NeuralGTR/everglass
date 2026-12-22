@@ -1,0 +1,260 @@
+//! Popups, menus and tooltips: opened, placed and closed by the runtime, so apps keep no state for them.
+
+use accesskit::Role;
+use kurbo::{Point, Rect, Size};
+
+use crate::app::App;
+use crate::el::{Anchor, El, Kind, Side, text};
+use crate::input::{Key, Mods};
+use crate::runtime::{Drive, Runtime, focusable, pressable};
+
+/// An open popup.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Open {
+    /// Where the pointer was, for the other mouse button's.
+    pub at: Option<Point>,
+}
+
+/// A tooltip that is due or shown.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tip {
+    id: u64,
+    from: f64,
+    pub shown: bool,
+}
+
+const TIP_AFTER: f64 = 0.5;
+const GAP: f64 = 6.0;
+const EDGE: f64 = 8.0;
+
+impl Tip {
+    pub fn due(&self) -> Option<f64> {
+        (!self.shown).then_some(self.from + TIP_AFTER)
+    }
+}
+
+impl<A: App> Runtime<A> {
+    /// Adds the popup and tooltip an element has open to its children.
+    pub(crate) fn add_popup(&mut self, id: u64, el: &El<A::Msg>, children: &mut Vec<El<A::Msg>>) {
+        if let (Some(p), Some(open)) = (&el.popup, self.states.get(&id).and_then(|s| s.open)) {
+            let mut popup = (p.make)().layer();
+            popup.key.get_or_insert_with(|| "popup".into());
+            popup.role.get_or_insert(Role::Menu);
+            popup.anchor = Some(open.at.map_or(Anchor::Side(p.side), Anchor::At));
+            children.push(popup);
+        }
+        if let (Some(words), Some(_)) = (&el.tooltip, self.tip.filter(|t| t.shown && t.id == id)) {
+            let t = &self.env.theme;
+            let mut tip = text(words.clone())
+                .key("tooltip")
+                .role(Role::Tooltip)
+                .layer()
+                .font_size(12.5)
+                .px(9.0)
+                .py(5.0)
+                .radius(7.0)
+                .fill(t.text)
+                .color(t.background);
+            tip.passive = true;
+            tip.style.max_size.width = taffy::prelude::length(280.0_f32);
+            tip.anchor = Some(Anchor::Side(Side::Below));
+            children.push(tip);
+        }
+    }
+
+    pub(crate) fn adopt_popup(&mut self, owner: usize, kids: &[usize]) {
+        let id = self.nodes[owner].id;
+        for k in kids {
+            if self.nodes[*k].el.anchor.is_some() && !self.nodes[*k].el.passive {
+                self.nodes[*k].popup_of = Some(id);
+            }
+        }
+    }
+
+    /// Where a popup goes: next to its owner, on the side with room, and always inside the window.
+    pub(crate) fn anchored(&self, i: usize, anchor: Anchor, size: Size) -> Point {
+        let owner = self.nodes[i].parent.map_or(Rect::ZERO, |p| self.nodes[p].rect.intersect(self.nodes[p].clip));
+        let window = self.env.size;
+        let rtl = self.env.right_to_left;
+        let middle = self.nodes[i].el.passive;
+        let (mut x, mut y) = match anchor {
+            Anchor::At(p) => {
+                let left = rtl || p.x + size.width > window.width - EDGE;
+                let up = p.y + size.height > window.height - EDGE && p.y > window.height / 2.0;
+                (if left { p.x - size.width } else { p.x }, if up { p.y - size.height } else { p.y })
+            }
+            Anchor::Side(side @ (Side::Below | Side::Above)) => {
+                let (below, above) = (owner.y1 + GAP, owner.y0 - GAP - size.height);
+                let fits_below = below + size.height <= window.height - EDGE;
+                let y = match side {
+                    Side::Above if above >= EDGE || !fits_below => above,
+                    Side::Below if !fits_below && above >= EDGE => above,
+                    _ => below,
+                };
+                let x = match () {
+                    () if middle => owner.center().x - size.width / 2.0,
+                    () if rtl => owner.x1 - size.width,
+                    () => owner.x0,
+                };
+                (x, y)
+            }
+            Anchor::Side(side) => {
+                let (right, left) = (owner.x1 + GAP / 2.0, owner.x0 - GAP / 2.0 - size.width);
+                let wants_right = (side == Side::After) != rtl;
+                let fits_right = right + size.width <= window.width - EDGE;
+                let x = if wants_right && (fits_right || left < EDGE) || left < EDGE && fits_right { right } else { left };
+                (x, owner.y0)
+            }
+        };
+        x = x.min(window.width - EDGE - size.width).max(EDGE.min(window.width - size.width).max(0.0));
+        y = y.min(window.height - EDGE - size.height).max(EDGE.min(window.height - size.height).max(0.0));
+        Point::new(x.round(), y.round())
+    }
+
+    pub(crate) fn toggle_popup(&mut self, owner: u64, at: Option<Point>) {
+        let Some(s) = self.states.get_mut(&owner) else { return };
+        s.open = if s.open.is_some() && at.is_none() { None } else { Some(Open { at }) };
+        self.tip = None;
+        self.dirty = true;
+    }
+
+    pub(crate) fn close_popup(&mut self, owner: u64) {
+        if let Some(s) = self.states.get_mut(&owner) {
+            s.open = None;
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn close_popups(&mut self) {
+        for s in self.states.values_mut().filter(|s| s.open.is_some()) {
+            s.open = None;
+            self.dirty = true;
+        }
+    }
+
+    /// A press outside what is in front closes it. True when that is all the press did.
+    pub(crate) fn press_outside(&mut self, at: Point) -> bool {
+        let mut closed = false;
+        while let Some(f) = self.front() {
+            if self.nodes[f].rect.contains(at) {
+                return false;
+            }
+            match (self.nodes[f].popup_of, self.nodes[f].el.dismiss.clone()) {
+                (Some(owner), _) => {
+                    self.close_popup(owner);
+                    self.refresh();
+                    closed = true;
+                }
+                (None, Some(m)) if !closed => {
+                    self.send(m);
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+        closed
+    }
+
+    /// The pointer went somewhere else: tells who asked, opens submenus and starts the wait for a tooltip.
+    pub(crate) fn hover_changed(&mut self) {
+        let mut told = Vec::new();
+        for i in 0..self.nodes.len() {
+            let Some(f) = self.nodes[i].el.on_hover.clone() else { continue };
+            let id = self.nodes[i].id;
+            let on = self.hover_within(id);
+            if let Some(s) = self.states.get_mut(&id)
+                && s.hovered != on
+            {
+                s.hovered = on;
+                told.push(f(on));
+            }
+        }
+        let over = self.hover.and_then(|h| self.index(h));
+        if let Some(i) = over.and_then(|i| self.up(i, |n| pressable(n) && !n.disabled))
+            && let Some(menu) = self.up(i, |n| n.popup_of.is_some()).filter(|m| *m != i)
+        {
+            let id = self.nodes[i].id;
+            let others: Vec<u64> = (0..self.nodes.len())
+                .filter(|k| self.nodes[*k].id != id && self.up(*k, |n| n.popup_of.is_some()) == Some(menu))
+                .map(|k| self.nodes[k].id)
+                .filter(|k| self.states.get(k).is_some_and(|s| s.open.is_some()))
+                .collect();
+            for o in others {
+                self.close_popup(o);
+            }
+            if self.nodes[i].el.popup.is_some() && self.states.get(&id).is_some_and(|s| s.open.is_none()) {
+                self.toggle_popup(id, None);
+            }
+        }
+        let tip = over.and_then(|i| self.up(i, |n| n.el.tooltip.is_some())).map(|i| self.nodes[i].id);
+        self.wait_for_tip(tip.filter(|_| !self.env.touch));
+        for m in told {
+            self.send(m);
+        }
+    }
+
+    fn wait_for_tip(&mut self, id: Option<u64>) {
+        if self.tip.map(|t| t.id) != id {
+            self.dirty |= self.tip.is_some_and(|t| t.shown);
+            self.tip = id.map(|id| Tip { id, from: self.now, shown: false });
+        }
+    }
+
+    pub(crate) fn show_tip(&mut self) {
+        if let Some(t) = &mut self.tip
+            && !t.shown
+            && self.now >= t.from + TIP_AFTER
+        {
+            t.shown = true;
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn focus_by_key(&mut self, id: u64) {
+        Drive::focus(self, id);
+        self.focus_shown = true;
+        self.wait_for_tip(self.index(id).filter(|i| self.nodes[*i].el.tooltip.is_some()).map(|_| id));
+    }
+
+    /// Arrows, first letters and the like in an open menu. True when it took the key.
+    pub(crate) fn key_in_popup(&mut self, key: &Key, mods: Mods) -> bool {
+        let Some(f) = self.front().filter(|f| self.nodes[*f].popup_of.is_some()) else { return false };
+        let in_field = self.focused.and_then(|id| self.index(id)).is_some_and(|i| matches!(self.nodes[i].el.kind, Kind::Input { .. }));
+        let owner = self.nodes[f].popup_of.unwrap_or_default();
+        let order: Vec<u64> = self.focus_order();
+        let on = self.focused.and_then(|id| order.iter().position(|o| *o == id));
+        let count = order.len();
+        let submenu = |rt: &Self| rt.focused.and_then(|id| rt.index(id)).filter(|i| rt.nodes[*i].el.popup.is_some());
+        let go = match key {
+            Key::Down if count > 0 => Some(on.map_or(0, |a| (a + 1) % count)),
+            Key::Up if count > 0 => Some(on.map_or(count - 1, |a| (a + count - 1) % count)),
+            Key::Home if count > 0 && !in_field => Some(0),
+            Key::End if count > 0 && !in_field => Some(count - 1),
+            Key::Right if submenu(self).is_some() && !in_field => {
+                let id = self.focused.unwrap_or_default();
+                self.toggle_popup(id, None);
+                self.refresh();
+                Some(0)
+            }
+            Key::Left if self.index(owner).is_some_and(|o| self.up(o, |n| n.popup_of.is_some()).is_some()) && !in_field => {
+                self.close_popup(owner);
+                self.refresh();
+                self.focus_shown = true;
+                return true;
+            }
+            Key::Char(c) if !in_field && *c != ' ' && mods == Mods::default() && count > 0 => {
+                let from = on.map_or(0, |a| a + 1);
+                let starts = |id: &u64| self.index(*id).is_some_and(|i| self.name(i).to_lowercase().starts_with(*c));
+                (0..count).map(|k| (from + k) % count).find(|k| starts(&order[*k]))
+            }
+            _ => None,
+        };
+        let Some(to) = go else { return false };
+        if let Some(id) = self.focus_order().get(to).copied()
+            && (self.link(id).is_some() || self.index(id).is_some_and(|i| focusable(&self.nodes[i])))
+        {
+            self.focus_by_key(id);
+        }
+        true
+    }
+}

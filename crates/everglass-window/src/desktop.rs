@@ -1,0 +1,206 @@
+//! What a computer's desktop offers beside windows: the menu bar, the tray, file windows and notifications.
+
+use everglass_core::{Drive, Notice};
+use winit::event_loop::EventLoopProxy;
+use winit::window::Window;
+
+use crate::Event;
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod real {
+    use everglass_core::{FileKind, Item, Menu, Tray};
+    use tray_icon::menu::{
+        CheckMenuItem, IsMenuItem, Menu as Bar, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator,
+    };
+    use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+    use super::*;
+
+    pub(crate) struct Desktop {
+        proxy: EventLoopProxy<Event>,
+        #[cfg(target_os = "macos")]
+        bar: Option<(Vec<Menu<usize>>, Bar)>,
+        tray: Option<(Tray<usize>, TrayIcon)>,
+        /// A file window is open.
+        pub asking: bool,
+    }
+
+    impl Desktop {
+        pub fn new(proxy: EventLoopProxy<Event>) -> Self {
+            let to = proxy.clone();
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
+                let id = e.id.0.as_str();
+                let event = match id.strip_prefix("tray-") {
+                    Some(n) => n.parse().ok().map(Event::Tray),
+                    None => id.parse().ok().map(Event::Menu),
+                };
+                if let Some(e) = event {
+                    // No one is left to tell when the app is closing.
+                    let _ = to.send_event(e);
+                }
+            })));
+            Self {
+                proxy,
+                #[cfg(target_os = "macos")]
+                bar: None,
+                tray: None,
+                asking: false,
+            }
+        }
+
+        /// Makes the system's menus, tray and file window what the app says.
+        pub fn follow(&mut self, name: &str, app: &mut dyn Drive, window: &Window) {
+            #[cfg(target_os = "macos")]
+            {
+                let menus = app.menus();
+                if !menus.is_empty() && self.bar.as_ref().is_none_or(|b| b.0 != menus) {
+                    self.bar = mac_bar(name, &menus).map(|bar| (menus, bar));
+                }
+            }
+            let tray = app.tray();
+            if self.tray.as_ref().map(|t| &t.0) != tray.as_ref() {
+                self.tray = tray.and_then(|t| {
+                    let made = make_tray(name, &t)?;
+                    Some((t, made))
+                });
+            }
+            if !self.asking
+                && let Some(ask) = app.asked_files()
+            {
+                self.asking = true;
+                let mut d = rfd::AsyncFileDialog::new().set_title(&ask.title).set_parent(window);
+                if let Some(f) = &ask.folder {
+                    d = d.set_directory(f);
+                }
+                if !ask.endings.is_empty() {
+                    d = d.add_filter(ask.endings.join(", "), &ask.endings);
+                }
+                // It has to be opened from here, and is waited for elsewhere.
+                let answer: std::pin::Pin<Box<dyn Future<Output = Vec<rfd::FileHandle>> + Send>> = match &ask.what {
+                    FileKind::One => one(d.pick_file()),
+                    FileKind::Folder => one(d.pick_folder()),
+                    FileKind::Save(name) => one(d.set_file_name(name).save_file()),
+                    FileKind::Many => {
+                        let f = d.pick_files();
+                        Box::pin(async move { f.await.unwrap_or_default() })
+                    }
+                };
+                let to = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let files = pollster::block_on(answer).iter().map(|f| f.path().to_owned()).collect();
+                    let _ = to.send_event(Event::Files(files));
+                });
+            }
+        }
+    }
+
+    fn one(
+        f: impl Future<Output = Option<rfd::FileHandle>> + Send + 'static,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Vec<rfd::FileHandle>> + Send>> {
+        Box::pin(async move { f.await.into_iter().collect() })
+    }
+
+    /// `primary+shift+s` as the system's menus have it. One it doesn't know is left out; the app still takes the keys.
+    fn accelerator(keys: &str) -> Option<Accelerator> {
+        keys.replace("primary", "CmdOrCtrl").parse().ok()
+    }
+
+    fn submenu(m: &Menu<usize>, before: &str) -> Option<Submenu> {
+        let out = Submenu::new(&m.title, true);
+        fill(&m.items, before, &mut |i| out.append(i).ok())?;
+        Some(out)
+    }
+
+    fn fill(items: &[Item<usize>], before: &str, add: &mut dyn FnMut(&dyn IsMenuItem) -> Option<()>) -> Option<()> {
+        for i in items {
+            match i {
+                Item::Line => add(&PredefinedMenuItem::separator())?,
+                Item::More(m) => add(&submenu(m, before)?)?,
+                Item::Choice { label, keys, message, enabled, checked } => {
+                    let (id, keys) = (format!("{before}{message}"), keys.as_deref().and_then(accelerator));
+                    if *checked {
+                        add(&CheckMenuItem::with_id(id, label, *enabled, true, keys))?;
+                    } else {
+                        add(&MenuItem::with_id(id, label, *enabled, keys))?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn make_tray(name: &str, t: &Tray<usize>) -> Option<TrayIcon> {
+        let menu = Bar::new();
+        fill(&t.menu.items, "tray-", &mut |i| menu.append(i).ok())?;
+        let small = t.icon.at_width(32.0);
+        // The system takes colours that alpha hasn't been worked into.
+        let plain = small.pixels().as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| {
+            let full = |c: u8| if *a == 0 { 0 } else { (u16::from(c) * 255 / u16::from(*a)).min(255) as u8 };
+            [full(*r), full(*g), full(*b), *a]
+        });
+        let icon = Icon::from_rgba(plain.collect(), small.width(), small.height()).ok()?;
+        TrayIconBuilder::new().with_id(name).with_tooltip(&t.tooltip).with_icon(icon).with_menu(Box::new(menu)).build().ok()
+    }
+
+    /// The app's menus between the ones every Mac app has.
+    #[cfg(target_os = "macos")]
+    fn mac_bar(name: &str, menus: &[Menu<usize>]) -> Option<Bar> {
+        let bar = Bar::new();
+        let own = Submenu::with_items(
+            name,
+            true,
+            &[
+                &PredefinedMenuItem::about(None, None),
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::services(None),
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::hide(None),
+                &PredefinedMenuItem::hide_others(None),
+                &PredefinedMenuItem::show_all(None),
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::quit(None),
+            ],
+        )
+        .ok()?;
+        bar.append(&own).ok()?;
+        for m in menus {
+            bar.append(&submenu(m, "")?).ok()?;
+        }
+        bar.init_for_nsapp();
+        Some(bar)
+    }
+
+    pub(crate) fn notify(app: &str, n: Notice) {
+        let app = app.to_owned();
+        // Some systems take their time, and none of them has anything to say that the app could act on.
+        std::thread::spawn(move || {
+            let _ = notify_rust::Notification::new().appname(&app).summary(&n.title).body(&n.body).show();
+        });
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) use real::{Desktop, notify};
+
+/// Phones have no menu bar and no tray. Their file pickers and notifications aren't reached yet: a question for files is
+/// answered with none.
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub(crate) struct Desktop {
+    pub asking: bool,
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+impl Desktop {
+    pub fn new(_: EventLoopProxy<Event>) -> Self {
+        Self { asking: false }
+    }
+
+    pub fn follow(&mut self, _: &str, app: &mut dyn Drive, _: &Window) {
+        if app.asked_files().is_some() {
+            app.answer_files(Vec::new());
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub(crate) fn notify(_: &str, _: Notice) {}

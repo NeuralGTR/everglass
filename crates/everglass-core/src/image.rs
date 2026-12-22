@@ -1,0 +1,131 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A picture an app shows. Cheap to clone: keep it in the app's state, not in the view.
+#[derive(Clone)]
+pub struct Image(Arc<Data>);
+
+struct Data {
+    id: u64,
+    width: u32,
+    height: u32,
+    /// Red, green, blue and alpha, already multiplied by alpha.
+    pixels: Arc<Vec<u8>>,
+    clear: bool,
+    /// Half its size, and half of that: what is drawn when it is shown small, so it doesn't shimmer.
+    half: Mutex<Option<Image>>,
+}
+
+impl PartialEq for Image {
+    fn eq(&self, o: &Self) -> bool {
+        self.0.id == o.0.id
+    }
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image {} {}x{}", self.0.id, self.0.width, self.0.height)
+    }
+}
+
+/// The widest and tallest picture that is taken.
+pub const LARGEST: u32 = 8192;
+
+impl Image {
+    /// From rows of red, green, blue and alpha bytes. None when the size and the bytes don't match.
+    pub fn from_rgba(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Self> {
+        let right = width > 0 && height > 0 && width <= LARGEST && height <= LARGEST;
+        if !right || pixels.len() != width as usize * height as usize * 4 {
+            return None;
+        }
+        let mut clear = false;
+        for p in pixels.as_chunks_mut::<4>().0 {
+            let a = u16::from(p[3]);
+            if a < 255 {
+                clear = true;
+                for c in &mut p[..3] {
+                    *c = ((u16::from(*c) * a + 127) / 255) as u8;
+                }
+            }
+        }
+        Some(Self::ready(width, height, pixels, clear))
+    }
+
+    fn ready(width: u32, height: u32, pixels: Vec<u8>, clear: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::new(Data { id, width, height, pixels: Arc::new(pixels), clear, half: Mutex::new(None) }))
+    }
+
+    /// Reads a PNG, JPEG, WebP or GIF (its first picture). Slow for large ones: do it in [`Cx::spawn`](crate::Cx::spawn).
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(LARGEST);
+        limits.max_image_height = Some(LARGEST);
+        reader.limits(limits);
+        let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+        let (w, h) = rgba.dimensions();
+        Self::from_rgba(w, h, rgba.into_raw()).ok_or_else(|| "The picture is empty.".into())
+    }
+
+    pub fn width(&self) -> u32 {
+        self.0.width
+    }
+    pub fn height(&self) -> u32 {
+        self.0.height
+    }
+    /// The same for as long as the picture is, for renderers that keep a copy.
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+    /// Premultiplied pixels.
+    pub fn pixels(&self) -> &Arc<Vec<u8>> {
+        &self.0.pixels
+    }
+    pub fn has_clear_parts(&self) -> bool {
+        self.0.clear
+    }
+
+    /// This picture, or a smaller copy that is still sharp at `width` physical pixels.
+    pub fn at_width(&self, width: f64) -> Image {
+        let mut at = self.clone();
+        while f64::from(at.0.width) >= width * 2.0 && at.0.width >= 2 && at.0.height >= 2 {
+            let half = at.0.half.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| at.halved()).clone();
+            at = half;
+        }
+        at
+    }
+
+    fn halved(&self) -> Image {
+        let (w, h) = (self.0.width as usize, self.0.height as usize);
+        let (hw, hh) = (w / 2, h / 2);
+        let mut out = Vec::with_capacity(hw * hh * 4);
+        for y in 0..hh {
+            for x in 0..hw {
+                for c in 0..4 {
+                    let at = |dx: usize, dy: usize| u32::from(self.0.pixels[((y * 2 + dy) * w + x * 2 + dx) * 4 + c]);
+                    out.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+                }
+            }
+        }
+        Self::ready(hw as u32, hh as u32, out, self.0.clear)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_checked_and_made_smaller() {
+        assert!(Image::from_rgba(2, 2, vec![0; 15]).is_none());
+        assert!(Image::from_rgba(0, 0, vec![]).is_none());
+        assert!(Image::decode(b"not a picture").is_err());
+        let i = Image::from_rgba(8, 8, [255, 0, 0, 128].repeat(64)).unwrap();
+        assert_eq!(&i.pixels()[..4], &[128, 0, 0, 128]);
+        let small = i.at_width(3.0);
+        assert_eq!((small.width(), &small.pixels()[..4]), (4, &[128, 0, 0, 128][..]));
+        assert_eq!(small, i.at_width(3.0));
+    }
+}

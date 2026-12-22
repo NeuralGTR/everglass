@@ -23,6 +23,15 @@ When more than one element matches, nothing is done and the answer lists them.
 | `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
 | `wait 0.5` | lets the app's clock run |
+| `right-click #file` | opens its context menu |
+| `hover #save` | puts the pointer over it, as for a tooltip |
+| `drag #handle 40 0` | drags it so many pixels right and down |
+| `put #volume = 30` | sets the number of a slider |
+| `drop #photos = a.png, b.png` | lets files go over it |
+| `files a.png` | answers the app's question for files; `files` alone cancels it |
+| `choose File > Save` | chooses from the menu bar |
+| `window settings` | goes to another window of the app; `window main` goes back |
+| `close` | closes the window in front |
 | `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
 
 After each step the app runs until nothing moves and its background work is back, for at most ten seconds.
@@ -38,7 +47,15 @@ Any app that starts with `everglass::run` takes these. `--help-agent` lists them
 | `--picture FILE` | saves a PNG |
 | `--audit`, `--audit-everywhere` | prints problems, and fails when there are any |
 | `--set`, `--do` | go before these, in any number; situations first, then steps in order |
+| `--replay FILE` | does the steps of a recording |
 | `--system-fonts` | uses the computer's fonts instead of the built-in ones |
+
+Two more open the real window:
+
+| Option | Does |
+| --- | --- |
+| `--record FILE` | writes down what is done in the window, as steps for `--replay`; typed secrets are left out |
+| `--resume FILE` | does the steps of a recording first, then goes on from there and adds to it; `everglass dev` uses it |
 
 An app served with `--agent` must not print to standard output itself; use standard error.
 
