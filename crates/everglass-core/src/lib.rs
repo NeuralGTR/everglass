@@ -21,6 +21,7 @@ mod popup;
 mod runtime;
 mod select;
 mod snapshot;
+mod table;
 mod text;
 mod theme;
 pub mod ui;
@@ -31,8 +32,8 @@ pub use audit::{Finding, Rule};
 pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
-    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, code, col, feed, grid, icon, image, input,
-    lines, list, rich, row, spacer, stack, text,
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, code, col, feed, grid, grid_of,
+    icon, image, input, lines, list, rich, row, spacer, stack, text,
 };
 pub use image::Image;
 pub use input::{Input, Key, Mods, Pasted, WheelUnit};

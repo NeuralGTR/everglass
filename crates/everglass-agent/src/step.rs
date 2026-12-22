@@ -15,6 +15,8 @@ pub enum Step {
     Type(String),
     Key(String),
     Scroll(String, f64),
+    /// Scrolls a list to the row with this number, counted from 1.
+    Row(String, usize),
     Wait(f64),
     Set(String),
     RightClick(String),
@@ -57,7 +59,7 @@ fn paths(s: &str) -> Vec<String> {
 }
 
 impl Step {
-    /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `wait 0.5`
+    /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`,
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
     /// `choose File > Save`, `window settings` or `close`.
@@ -86,6 +88,10 @@ impl Step {
             "scroll" => match rest.rsplit_once(' ').and_then(|(s, by)| Some((s, by.parse().ok()?))) {
                 Some((s, by)) => Step::Scroll(s.into(), by),
                 None => return bad("write scroll #list 300"),
+            },
+            "row" => match rest.rsplit_once(' ').and_then(|(s, n)| Some((s, n.parse().ok().filter(|n| *n > 0)?))) {
+                Some((s, n)) => Step::Row(s.into(), n),
+                None => return bad("write row #list 300"),
             },
             "wait" => match rest.parse::<f64>() {
                 Ok(s) if (0.0..=3600.0).contains(&s) => Step::Wait(s),
@@ -120,7 +126,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait and set",
+                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, row, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait and set",
                 );
             }
         })
@@ -148,6 +154,7 @@ impl std::fmt::Display for Step {
             Step::Type(t) => write!(f, "type {}", t.replace('\n', "\\n")),
             Step::Key(k) => write!(f, "key {k}"),
             Step::Scroll(s, by) => write!(f, "scroll {s} {by}"),
+            Step::Row(s, n) => write!(f, "row {s} {n}"),
             Step::Wait(t) => write!(f, "wait {t}"),
             Step::Set(w) => write!(f, "set {w}"),
             Step::RightClick(s) => write!(f, "right-click {s}"),

@@ -59,6 +59,7 @@ impl Change {
                 (o.carried, n.carried, "carried", "put down"),
                 (o.focused, n.focused, "focused", "not focused"),
                 (o.disabled, n.disabled, "disabled", "enabled"),
+                (o.expanded == Some(true), n.expanded == Some(true), "open", "closed"),
                 (o.checked == Some(true), n.checked == Some(true), "on", "off"),
             ] {
                 if was != is {
@@ -161,6 +162,15 @@ impl std::fmt::Display for NodeInfo {
         }
         if self.disabled {
             marks.push("disabled".to_owned());
+        }
+        if let Some(up) = self.sorted {
+            marks.push(if up { "sorted up" } else { "sorted down" }.to_owned());
+        }
+        if let Some(open) = self.expanded {
+            marks.push(if open { "open" } else { "closed" }.to_owned());
+        }
+        if let Some((first, last, of)) = self.lines.filter(|l| self.value.is_none() && l.1 - l.0 + 1 < l.2) {
+            marks.push(format!("rows {first} to {last} of {of}"));
         }
         if let Some(c) = self.checked {
             marks.push(if c { "on" } else { "off" }.to_owned());
@@ -273,7 +283,13 @@ impl<A: App> Runtime<A> {
             checked: n.el.checked,
             scroll: self.scroll_of(i),
             range: n.el.range,
-            lines: self.lines_in_sight(i).zip(self.code(i)).map(|((a, b), c)| (a + 1, b + 1, c.count())),
+            sorted: n.el.sorted,
+            level: n.el.level,
+            expanded: n.el.expanded,
+            lines: match &n.el.kind {
+                Kind::List { count, .. } => self.rows_in_sight(i).map(|(a, b)| (a + 1, b + 1, *count)),
+                _ => self.lines_in_sight(i).zip(self.code(i)).map(|((a, b), c)| (a + 1, b + 1, c.count())),
+            },
             hint: n.el.tooltip.clone(),
             link: None,
         }

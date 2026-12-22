@@ -75,6 +75,9 @@ pub(crate) struct State {
     pub code: Code,
     /// What it last told the app is selected.
     told: Option<std::ops::Range<usize>>,
+    /// The row it was last scrolled to, and the rows it last told are in sight.
+    followed: Option<usize>,
+    rows_told: Option<std::ops::Range<usize>>,
     motion: Option<Motion>,
     seen: bool,
 }
@@ -139,7 +142,13 @@ pub struct NodeInfo {
     pub scroll: Option<(f64, f64)>,
     /// The number it shows, and its limits.
     pub range: Option<Range>,
-    /// The first and last line in sight and how many there are, for [`code`](crate::code). They count from 1.
+    /// The order of the rows below it: true when the smallest comes first.
+    pub sorted: Option<bool>,
+    /// How deep it is in a tree, or the level of a heading.
+    pub level: Option<usize>,
+    /// What belongs to it is shown, or folded away.
+    pub expanded: Option<bool>,
+    /// The first and last line or row in sight and how many there are, for lists and [`code`](crate::code). They count from 1.
     pub lines: Option<(usize, usize, usize)>,
     /// Its tooltip.
     pub hint: Option<String>,
@@ -221,6 +230,8 @@ pub trait Drive {
     fn set_value(&mut self, id: u64, value: f64);
     /// Whether a finger that moves from here drags something, rather than scrolling.
     fn drags(&mut self, at: Point) -> bool;
+    /// Scrolls a list until a row can be seen. False when it has no such row.
+    fn reveal_row(&mut self, list: u64, row: usize) -> bool;
     /// Whether what is here can be picked up.
     fn carries(&mut self, at: Point) -> bool;
     /// What is picked up, and what it would be let go on.
@@ -271,6 +282,7 @@ pub struct Runtime<A: App> {
     inspect: bool,
     pub(crate) want_focus: Option<String>,
     want_reveal: Option<String>,
+    want_rows: Vec<(String, usize)>,
     want_insert: Vec<Insert>,
     want_select: Vec<(String, std::ops::Range<usize>)>,
     /// What files are held over.
@@ -340,6 +352,7 @@ impl<A: App> Runtime<A> {
             inspect: false,
             want_focus: None,
             want_reveal: None,
+            want_rows: Vec::new(),
             want_insert: Vec::new(),
             want_select: Vec::new(),
             over: None,
@@ -364,6 +377,7 @@ impl<A: App> Runtime<A> {
             asks: Vec::new(),
             focus: None,
             reveal: None,
+            rows: Vec::new(),
             inserts: Vec::new(),
             selects: Vec::new(),
         }
@@ -378,6 +392,7 @@ impl<A: App> Runtime<A> {
         drop(s);
         self.want_focus = cx.focus.or(self.want_focus.take());
         self.want_reveal = cx.reveal.or(self.want_reveal.take());
+        self.want_rows.extend(cx.rows);
         self.want_insert.extend(cx.inserts);
         self.want_select.extend(cx.selects);
         self.dirty = true;
@@ -398,7 +413,7 @@ impl<A: App> Runtime<A> {
     /// Builds and lays out the view again when something changed.
     pub(crate) fn refresh(&mut self) {
         // What the app is told about its layout may change it: a few times at most.
-        for _ in 0..4 {
+        for _ in 0..8 {
             let version = self.shared.borrow().version;
             if !self.dirty && version == self.version {
                 self.tell_selected();
@@ -412,6 +427,8 @@ impl<A: App> Runtime<A> {
             self.select_wanted();
             self.follow_carets();
             self.tell_letters();
+            self.follow_rows();
+            self.tell_rows();
         }
     }
 
@@ -469,6 +486,70 @@ impl<A: App> Runtime<A> {
             if s.told.as_ref() != Some(&now) {
                 told.push(f(now.clone()));
                 s.told = Some(now);
+            }
+        }
+        told.into_iter().for_each(|m| self.send(m));
+    }
+
+    /// Goes to the rows the app asked for, and to those that lists follow.
+    fn follow_rows(&mut self) {
+        let mut to = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if let Some(s) = self.states.get_mut(&n.id)
+                && s.followed != n.el.follow
+            {
+                s.followed = n.el.follow;
+                to.extend(n.el.follow.map(|row| (i, row)));
+            }
+        }
+        for (key, row) in std::mem::take(&mut self.want_rows) {
+            to.extend(self.nodes.iter().position(|n| n.el.key.as_deref() == Some(&key)).map(|i| (i, row)));
+        }
+        for (i, row) in to {
+            self.show_row(i, row);
+        }
+    }
+
+    /// Scrolls a list until a row is in sight.
+    fn show_row(&mut self, i: usize, row: usize) {
+        let n = &self.nodes[i];
+        let Kind::List { count, row_height, fitted, .. } = n.el.kind else { return };
+        let (Some((y, _)), Some(s), true) = (self.scroll_of(i), self.states.get(&n.id), row < count) else { return };
+        let one = f64::from(row_height).max(1.0);
+        let room = inner(n).height();
+        let gap = if fitted { f64::from(n.el.style.gap.height.into_raw().value()) } else { 0.0 };
+        let tall = |k: usize| if fitted { s.rows.get(k).filter(|h| **h >= 0.0).map_or(one, |h| f64::from(*h)) } else { one };
+        let top = if fitted { (0..row).map(|k| tall(k) + gap).sum() } else { one * row as f64 };
+        if top < y {
+            self.scroll_to(i, top);
+        } else if top + tall(row) > y + room {
+            // Rows of unknown height below it would push it away from the end, but not from the start.
+            self.scroll_to(i, if fitted { top } else { top + tall(row) - room });
+        }
+    }
+
+    /// The first and last row of a list that can be seen.
+    pub(crate) fn rows_in_sight(&self, i: usize) -> Option<(usize, usize)> {
+        let n = &self.nodes[i];
+        let Kind::List { .. } = n.el.kind else { return None };
+        let sight = n.rect.intersect(n.clip);
+        let rows = n.children.iter().filter(|c| !self.nodes[**c].el.layer).enumerate();
+        let mut seen = rows.filter(|(_, c)| self.nodes[**c].rect.intersect(sight).height() > 0.5).map(|(k, _)| n.first + k);
+        let first = seen.next()?;
+        Some((first, seen.last().unwrap_or(first)))
+    }
+
+    /// Tells the app which rows can be seen, when that changed.
+    fn tell_rows(&mut self) {
+        let mut told = Vec::new();
+        for i in 0..self.nodes.len() {
+            let Some(f) = &self.nodes[i].el.on_rows else { continue };
+            let now = self.rows_in_sight(i).map_or(0..0, |(a, b)| a..b + 1);
+            if let Some(s) = self.states.get_mut(&self.nodes[i].id)
+                && s.rows_told.as_ref() != Some(&now)
+            {
+                s.rows_told = Some(now.clone());
+                told.push(f(now));
             }
         }
         told.into_iter().for_each(|m| self.send(m));
@@ -627,6 +708,9 @@ impl<A: App> Runtime<A> {
         }
         if self.env.right_to_left {
             el.style.direction = taffy::Direction::Rtl;
+            // They are given from where reading starts.
+            std::mem::swap(&mut el.style.padding.left, &mut el.style.padding.right);
+            std::mem::swap(&mut el.style.margin.left, &mut el.style.margin.right);
         }
         if el.target && self.env.touch {
             for side in [&mut el.style.min_size.width, &mut el.style.min_size.height] {
@@ -1449,11 +1533,15 @@ impl<A: App> Runtime<A> {
         }
         let hit = self.hit(at);
         self.hover = hit.map(|i| self.nodes[i].id);
-        let target = hit.and_then(|i| self.up(i, |n| focusable(n) || n.el.on_drag.is_some() || n.disabled && pressable(n)));
+        let target = hit.and_then(|i| self.up(i, |n| focusable(n) || pressable(n) || n.el.on_drag.is_some() || n.disabled && pressable(n)));
         let target = target.filter(|i| !self.nodes[*i].disabled);
         let typist = target.is_some_and(|i| self.nodes[i].el.on_text.is_some() && self.nodes[i].el.on_drag.is_none());
         self.pressed = target.map(|i| self.nodes[i].id);
-        self.focused = self.pressed.filter(|id| self.can_focus(*id));
+        // The rows of something that has the keyboard for all of them give it that.
+        self.focused = target
+            .and_then(|i| self.up(i, |n| focusable(n) || n.el.focus != Some(false)))
+            .map(|i| self.nodes[i].id)
+            .filter(|id| self.can_focus(*id));
         self.drag(at, Phase::Start);
         if let Some(i) = hit.filter(|_| target.is_some_and(|t| self.nodes[t].el.on_drag.is_none() && !takes_text(&self.nodes[t]))) {
             self.press_carrier(i, at);
@@ -1776,7 +1864,7 @@ pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
-    !n.disabled && (pressable(n) || n.el.carries.is_some() || takes_text(n) || n.el.on_set.is_some())
+    !n.disabled && n.el.focus.unwrap_or_else(|| pressable(n) || n.el.carries.is_some() || takes_text(n) || n.el.on_set.is_some())
 }
 
 pub(crate) fn takes_text<M>(n: &Node<M>) -> bool {
@@ -2140,7 +2228,7 @@ impl<A: App> Drive for Runtime<A> {
         {
             let mut at = if link.is_some() { Some(i) } else { self.nodes[i].parent };
             while let Some(p) = at {
-                if self.nodes[p].el.scroll && !boxes.contains(&self.nodes[p].id) {
+                if (self.nodes[p].el.scroll || self.nodes[p].el.scroll_x) && !boxes.contains(&self.nodes[p].id) {
                     break;
                 }
                 at = self.nodes[p].parent;
@@ -2153,6 +2241,12 @@ impl<A: App> Drive for Runtime<A> {
                 self.scroll_to(p, y + r.y0 - b.y0 - 8.0);
             } else if r.y1 > b.y1 {
                 self.scroll_to(p, y + (r.y1 - b.y1 + 8.0).min(r.y0 - b.y0));
+            }
+            let x = self.scroll_x_of(p).map_or(0.0, |s| s.0);
+            if r.x0 < b.x0 {
+                self.scroll_x_to(p, x + r.x0 - b.x0 - 8.0);
+            } else if r.x1 > b.x1 {
+                self.scroll_x_to(p, x + (r.x1 - b.x1 + 8.0).min(r.x0 - b.x0));
             }
             self.refresh();
         }
@@ -2277,6 +2371,16 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn merged_title_bar(&self) -> bool {
         self.shared.borrow().app.merged_title_bar()
+    }
+    fn reveal_row(&mut self, list: u64, row: usize) -> bool {
+        self.refresh();
+        let Some(i) = self.index(list) else { return false };
+        if !matches!(self.nodes[i].el.kind, Kind::List { count, .. } if row < count) {
+            return false;
+        }
+        self.show_row(i, row);
+        self.refresh();
+        true
     }
     fn carries(&mut self, at: Point) -> bool {
         self.refresh();

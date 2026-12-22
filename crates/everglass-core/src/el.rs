@@ -219,6 +219,7 @@ pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
 }
 
 type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
+type OnRows<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
 type Takes<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
 type OnCarry<M> = Rc<dyn Fn(Option<&Carried>) -> M>;
 type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
@@ -320,6 +321,13 @@ pub struct El<M> {
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
+    pub(crate) on_rows: Option<OnRows<M>>,
+    /// The row of a list that is kept in sight.
+    pub(crate) follow: Option<usize>,
+    pub(crate) focus: Option<bool>,
+    pub(crate) sorted: Option<bool>,
+    pub(crate) level: Option<usize>,
+    pub(crate) expanded: Option<bool>,
     pub(crate) carries: Option<String>,
     pub(crate) takes: Option<Takes<M>>,
     pub(crate) on_carry: Option<OnCarry<M>>,
@@ -400,6 +408,12 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         on_hover: None,
         on_drag: None,
         on_drop: None,
+        on_rows: None,
+        follow: None,
+        focus: None,
+        sorted: None,
+        level: None,
+        expanded: None,
         carries: None,
         takes: None,
         on_carry: None,
@@ -466,6 +480,32 @@ pub fn grid<M>(columns: usize) -> El<M> {
     let mut el = make(Kind::Box, FlexDirection::Row);
     el.style.display = Display::Grid;
     el.style.grid_template_columns = vec![minmax(length(0.0_f32), fr(1.0_f32)); columns.max(1)];
+    el
+}
+
+/// How wide a column of a [`grid_of`] is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Track {
+    Px(f32),
+    /// This part of what is left: a column with 2 gets twice as much as one with 1.
+    Share(f32),
+    /// As wide as the widest thing in it.
+    Fit,
+}
+
+/// Children in columns of these widths, row after row.
+#[track_caller]
+pub fn grid_of<M>(columns: &[Track]) -> El<M> {
+    let mut el = make(Kind::Box, FlexDirection::Row);
+    el.style.display = Display::Grid;
+    el.style.grid_template_columns = columns
+        .iter()
+        .map(|c| match c {
+            Track::Px(px) => length(*px),
+            Track::Share(part) => minmax(length(0.0_f32), fr(*part)),
+            Track::Fit => auto(),
+        })
+        .collect();
     el
 }
 
@@ -631,6 +671,13 @@ impl<M> El<M> {
         self.style.min_size = Size { width: length(0.0_f32), height: length(0.0_f32) };
         self
     }
+    /// Takes this part of the room that is left, next to others that do: with 1 and 2, the second gets twice as much. It is
+    /// never smaller than its [`min_w`](Self::min_w).
+    pub fn share(mut self, part: f32) -> Self {
+        self.style.flex_grow = part;
+        self.style.flex_basis = length(0.0_f32);
+        self
+    }
     /// Never made smaller than it asks to be.
     pub fn fixed(mut self) -> Self {
         self.style.flex_shrink = 0.0;
@@ -651,6 +698,40 @@ impl<M> El<M> {
     pub fn py(mut self, px: f32) -> Self {
         self.style.padding.top = length(px);
         self.style.padding.bottom = length(px);
+        self
+    }
+    pub fn pt(mut self, px: f32) -> Self {
+        self.style.padding.top = length(px);
+        self
+    }
+    pub fn pb(mut self, px: f32) -> Self {
+        self.style.padding.bottom = length(px);
+        self
+    }
+    /// Room inside it on the side where reading starts: the left, or the right in a language written that way.
+    pub fn ps(mut self, px: f32) -> Self {
+        self.style.padding.left = length(px);
+        self
+    }
+    /// Room inside it on the side where reading ends.
+    pub fn pe(mut self, px: f32) -> Self {
+        self.style.padding.right = length(px);
+        self
+    }
+    /// Room around it: above, on the side where reading ends, below, and where it starts. Less than nothing moves it over
+    /// what is next to it.
+    pub fn margin(mut self, top: f32, end: f32, bottom: f32, start: f32) -> Self {
+        self.style.margin = Rect { top: length(top), right: length(end), bottom: length(bottom), left: length(start) };
+        self
+    }
+    /// As wide as this part of what it is in: 0.5 is half.
+    pub fn w_part(mut self, part: f32) -> Self {
+        self.style.size.width = percent(part);
+        self
+    }
+    /// As tall as this part of what it is in. That has to have a height of its own.
+    pub fn h_part(mut self, part: f32) -> Self {
+        self.style.size.height = percent(part);
         self
     }
     pub fn gap(mut self, px: f32) -> Self {
@@ -975,6 +1056,40 @@ impl<M> El<M> {
         self.on_drag = Some(Rc::new(f));
         self
     }
+    /// Which rows of a [`list`], [`feed`] or [`lines`] can be seen, when it first appears and whenever that changes: to
+    /// load more near its end, or to remember where the reader was.
+    pub fn on_rows(mut self, f: impl Fn(std::ops::Range<usize>) -> M + 'static) -> Self {
+        self.on_rows = Some(Rc::new(f));
+        self
+    }
+    /// Scrolls a [`list`], [`feed`] or [`lines`] to this row when the number changes: the row that is chosen. To go to a
+    /// row once, use [`Cx::reveal_row`](crate::Cx::reveal_row).
+    pub fn follow_row(mut self, row: Option<usize>) -> Self {
+        self.follow = row;
+        self
+    }
+    /// Whether the keyboard can go to it. It can when there is something to press, type or set. Say yes for something that
+    /// only has [`on_key`](Self::on_key), and no for the rows of something that handles the keys for all of them: a press on
+    /// one then gives the keyboard to what it is in.
+    pub fn focusable(mut self, yes: bool) -> Self {
+        self.focus = Some(yes);
+        self
+    }
+    /// The rows below this heading are in its order: true when the smallest comes first.
+    pub fn sorted(mut self, up: Option<bool>) -> Self {
+        self.sorted = up;
+        self
+    }
+    /// How deep it is in a tree, or which level a heading has. The first is 1.
+    pub fn level(mut self, level: usize) -> Self {
+        self.level = Some(level);
+        self
+    }
+    /// What belongs to it is shown (true) or folded away (false).
+    pub fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
     /// It can be picked up and let go on an element that [`takes`](Self::takes) it, which gets these words: the card's or
     /// the file's id. A finger rests on it first. On the keyboard Space picks it up, the arrows and Tab go to where it can
     /// go, Enter or Space lets it go and Escape puts it back.
@@ -1113,6 +1228,10 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
         });
+        let on_rows = self.on_rows.map(|g| {
+            let f = f.clone();
+            Rc::new(move |r| f(g(r))) as OnRows<N>
+        });
         let takes = self.takes.map(|g| {
             let f = f.clone();
             Rc::new(move |c: &Carried| g(c).map(&f)) as Takes<N>
@@ -1161,6 +1280,12 @@ impl<M> El<M> {
             on_hover,
             on_drag,
             on_drop,
+            on_rows,
+            follow: self.follow,
+            focus: self.focus,
+            sorted: self.sorted,
+            level: self.level,
+            expanded: self.expanded,
             carries: self.carries,
             takes,
             on_carry,

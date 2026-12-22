@@ -22,6 +22,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `type hello` | types where the keyboard is: a field, or something marked `takes keys` |
 | `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
+| `row #list 300` | scrolls a list until its row 300 can be seen; the first is 1 |
 | `wait 0.5` | lets the app's clock run |
 | `right-click #file` | opens its context menu |
 | `hover #save` | puts the pointer over it, as for a tooltip |

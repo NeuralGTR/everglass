@@ -1,6 +1,7 @@
-use accesskit::{Action, HasPopup, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{Action, HasPopup, Node, NodeId, Rect, Role, SortDirection, Toggled, TreeId, TreeInfo, TreeUpdate};
 
 use crate::app::App;
+use crate::el::Kind;
 use crate::runtime::Runtime;
 
 impl<A: App> Runtime<A> {
@@ -46,8 +47,33 @@ impl<A: App> Runtime<A> {
             if info.disabled {
                 a.set_disabled();
             }
-            if let Some(on) = info.checked {
-                a.set_toggled(if on { Toggled::True } else { Toggled::False });
+            // One of several is chosen; a switch is on.
+            let chosen = matches!(role, Role::Tab | Role::Row | Role::TreeItem | Role::ListBoxOption | Role::ListItem);
+            match info.checked {
+                Some(on) if chosen => a.set_selected(on),
+                Some(on) => a.set_toggled(if on { Toggled::True } else { Toggled::False }),
+                None => {}
+            }
+            if let Some(up) = info.sorted {
+                a.set_sort_direction(if up { SortDirection::Ascending } else { SortDirection::Descending });
+            }
+            if let Some(l) = info.level {
+                a.set_level(l);
+            }
+            if let Some(open) = info.expanded {
+                a.set_expanded(open);
+            }
+            if let Kind::List { count, .. } = n.el.kind {
+                a.set_size_of_set(count);
+                // The keyboard is on the list, and in it on the row that is chosen.
+                let rows = n.children.iter().filter(|c| !self.nodes[**c].el.layer);
+                if let Some(row) = n.el.follow.and_then(|r| rows.clone().nth(r.checked_sub(self.first_row(i))?)) {
+                    a.set_active_descendant(NodeId(self.nodes[*row].id));
+                }
+            }
+            if let Some(p) = n.parent.filter(|p| matches!(self.nodes[*p].el.kind, Kind::List { .. })) {
+                let at = self.nodes[p].children.iter().position(|c| *c == i).unwrap_or_default();
+                a.set_position_in_set(self.first_row(p) + at);
             }
             let lands = info.takes && self.carry.as_ref().is_some_and(|c| c.held);
             if (info.pressable || info.carries || lands) && !info.disabled {

@@ -1,5 +1,5 @@
 use everglass::agent::Session;
-use everglass::{Drive, Env, Fonts, Input, PaintMode, Point, Pointer, Runtime, Size, Vec2};
+use everglass::{Drive, Env, Fonts, Input, PaintMode, Point, Pointer, Role, Runtime, Size, Vec2};
 
 fn app() -> Session {
     everglass::test(gallery::Gallery::default())
@@ -553,5 +553,85 @@ fn cards_are_carried_across_a_board() {
     let left = |s: &mut everglass::agent::Session, name: &str| s.find(&format!("list-item {name:?}")).unwrap().rect;
     let (flour, plants, bread) = (left(&mut s, "Buy flour"), left(&mut s, "Water the plants"), left(&mut s, "Bake the bread"));
     assert!(flour.x0 > bread.x0 && plants.x0 == bread.x0 && plants.y0 < bread.y0);
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
+}
+
+#[test]
+fn a_table_is_steered_with_the_keyboard_and_sorted() {
+    let mut s = tab("Table");
+    let chosen = |s: &mut everglass::agent::Session| {
+        let nodes = s.nodes();
+        let row = nodes.iter().find(|n| n.role == Role::Row && n.checked == Some(true)).expect("a chosen row in sight");
+        assert!(row.visible.height() > row.rect.height() - 1.0, "{row}");
+        row.name.clone()
+    };
+    assert!(s.nodes().len() < 800, "only what is in sight is made");
+    s.click("row \"picture-000003.png\"").unwrap();
+    s.key("down").unwrap();
+    assert!(chosen(&mut s).starts_with("picture-000004.png"));
+    s.key("end").unwrap();
+    assert!(chosen(&mut s).starts_with("picture-100000.png"));
+    s.key("pageup").unwrap();
+    s.key("up").unwrap();
+    assert!(chosen(&mut s).starts_with("picture-099989.png"));
+    s.key("enter").unwrap();
+    assert!(s.find("\"Opened picture-099989.png\"").is_ok());
+    // Sorted another way, the same file is chosen and still in sight.
+    s.click("button \"Size\"").unwrap();
+    assert!(chosen(&mut s).starts_with("picture-099989.png"));
+    assert_eq!(s.find("button \"Size\"").unwrap().sorted, Some(true));
+    s.click("button \"Size\"").unwrap();
+    assert_eq!(s.find("button \"Size\"").unwrap().sorted, Some(false));
+    // A column is made wider with the pointer and the keyboard.
+    let width = |s: &mut everglass::agent::Session| s.find("column-header \"Taken\"").unwrap().rect.width();
+    let was = width(&mut s);
+    s.step("drag splitter \"Size |\" 30 0").unwrap();
+    assert!((width(&mut s) - was).abs() < 0.5);
+    s.key("tab").unwrap();
+    s.click("button \"Taken\"").unwrap();
+    s.key("alt+right").unwrap();
+    assert!((width(&mut s) - was - 16.0).abs() < 0.5, "{} {was}", width(&mut s));
+}
+
+#[test]
+fn a_tree_is_steered_with_the_arrow_keys() {
+    let mut s = tab("Table");
+    let names = |s: &mut everglass::agent::Session| {
+        s.nodes().into_iter().filter(|n| n.role == Role::TreeItem).map(|n| (n.name, n.level.unwrap())).collect::<Vec<_>>()
+    };
+    let chosen = |s: &mut everglass::agent::Session| {
+        s.nodes().into_iter().find(|n| n.role == Role::TreeItem && n.checked == Some(true)).unwrap().name
+    };
+    assert_eq!(names(&mut s).len(), 4);
+    s.click("tree-item \"Pictures\"").unwrap();
+    s.key("right").unwrap();
+    assert_eq!(names(&mut s).len(), 6);
+    assert!(names(&mut s).contains(&("Holidays".into(), 3)));
+    s.key("right").unwrap();
+    assert_eq!(chosen(&mut s), "Holidays");
+    s.key("left").unwrap();
+    assert_eq!(chosen(&mut s), "Pictures");
+    s.key("left").unwrap();
+    assert_eq!(names(&mut s).len(), 4);
+    assert_eq!(s.find("tree-item \"Pictures\"").unwrap().expanded, Some(false));
+    s.click("button \"Shared\"").unwrap();
+    assert!(names(&mut s).contains(&("Music".into(), 2)));
+    assert_eq!(chosen(&mut s), "Pictures", "opening with the mouse chooses nothing");
+}
+
+#[test]
+fn a_table_tells_screen_readers_where_they_are() {
+    use everglass::accesskit::NodeId;
+    let mut s = tab("Table");
+    s.click("row \"picture-000003.png\"").unwrap();
+    let id = |s: &mut everglass::agent::Session, what: &str| NodeId(s.find(what).unwrap().id);
+    let (grid, row, folder) = (id(&mut s, "grid"), id(&mut s, "row \"picture-000003.png\""), id(&mut s, "tree-item \"Pictures\""));
+    let tree = s.app().access_tree();
+    let node = |id: NodeId| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+    assert_eq!(tree.focus, grid);
+    assert_eq!(node(grid).size_of_set(), Some(100_000));
+    assert_eq!(node(grid).active_descendant(), Some(row));
+    assert_eq!((node(row).position_in_set(), node(row).is_selected()), (Some(2), Some(true)));
+    assert_eq!((node(folder).level(), node(folder).is_expanded()), (Some(2), Some(false)));
     assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
 }

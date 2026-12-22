@@ -190,6 +190,7 @@ pub struct Cx<M> {
     pub(crate) asks: Vec<Asked<M>>,
     pub(crate) focus: Option<String>,
     pub(crate) reveal: Option<String>,
+    pub(crate) rows: Vec<(String, usize)>,
     pub(crate) inserts: Vec<Insert>,
     pub(crate) selects: Vec<(String, std::ops::Range<usize>)>,
 }
@@ -261,6 +262,10 @@ impl<M: Send + 'static> Cx<M> {
     /// Scrolls until the element with this key can be seen.
     pub fn reveal(&mut self, key: impl Into<String>) {
         self.reveal = Some(key.into());
+    }
+    /// Scrolls the list with this key until this row can be seen, whether it was built before or not.
+    pub fn reveal_row(&mut self, key: impl Into<String>, row: usize) {
+        self.rows.push((key.into(), row));
     }
     pub fn quit(&mut self) {
         self.effects.push(Effect::Quit);

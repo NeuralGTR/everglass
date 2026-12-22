@@ -13,6 +13,8 @@ use crate::menu::{Item, Menu};
 use crate::motion::Spring;
 use crate::theme::{Theme, over};
 
+pub use crate::table::{Column, Leaf, Table, tree};
+
 /// How tall the menu bar is where the app draws it itself.
 pub(crate) const BAR: f32 = 32.0;
 
@@ -27,12 +29,13 @@ pub enum Glyph {
     Minus,
     Search,
     More,
+    Up,
 }
 
 impl Glyph {
     pub fn icon(self) -> &'static Icon {
         static ALL: OnceLock<Vec<Icon>> = OnceLock::new();
-        const PATHS: [&str; 8] = [
+        const PATHS: [&str; 9] = [
             "M5 12.5 L10 17.5 L19 7.5",
             "M6 9 L12 15 L18 9",
             "M9 6 L15 12 L9 18",
@@ -41,6 +44,7 @@ impl Glyph {
             "M5 12 H19",
             "M16 16 L20.5 20.5 M18 11 A7 7 0 1 1 4 11 A7 7 0 1 1 18 11",
             "M5 12 H5.01 M12 12 H12.01 M19 12 H19.01",
+            "M6 15 L12 9 L18 15",
         ];
         let all = ALL.get_or_init(|| PATHS.iter().map(|p| Icon::lines(p, 24.0, 2.2).expect("a path of ours")).collect());
         &all[self as usize]
@@ -51,7 +55,7 @@ fn tint(t: &Theme, amount: f32) -> Color {
     over(t.text.with_alpha(amount), t.raised)
 }
 
-fn quiet(t: &Theme) -> Color {
+pub(crate) fn quiet(t: &Theme) -> Color {
     t.text.with_alpha(0.08)
 }
 
@@ -197,11 +201,7 @@ pub fn slider<M: 'static>(
     let wide = (max - min).max(f64::EPSILON);
     let snap = move |v: f64| (if step > 0.0 { min + ((v - min) / step).round() * step } else { v }).clamp(min, max);
     let part = ((value - min) / wide).clamp(0.0, 1.0) as f32;
-    let share = |part: f32| {
-        let mut e = row();
-        (e.style.flex_grow, e.style.flex_basis) = (part, taffy::prelude::length(0.0_f32));
-        e
-    };
+    let share = |part: f32| row().share(part);
     let track = row()
         .w_full()
         .child(share(part).h(4.0).radius(2.0).fill(t.accent))

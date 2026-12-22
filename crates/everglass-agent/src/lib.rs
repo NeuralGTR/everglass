@@ -373,6 +373,12 @@ impl Session {
                 let target = at.ok_or_else(|| format!("{n} isn't in anything that scrolls."))?;
                 self.app().handle(Input::Wheel { at: target.visible.center(), by: Vec2::new(0.0, *by), unit: WheelUnit::Pixels });
             }
+            Step::Row(s, row) => {
+                let n = self.find(s)?;
+                if !self.app().reveal_row(n.id, row - 1) {
+                    return Err(format!("{n} has no row {row}."));
+                }
+            }
             Step::Wait(s) => self.wait(*s),
             Step::Set(what) => {
                 let env = situation(self.app().env(), what)?;
