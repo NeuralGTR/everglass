@@ -53,3 +53,75 @@ fn shares_columns_and_sides() {
         assert_eq!([at("one"), at("three")], [(0.0, 100.0), (100.0, 300.0)], "{rtl}");
     }
 }
+
+/// What the app draws is given by the test.
+struct Shows(fn() -> El<()>);
+
+impl App for Shows {
+    type Msg = ();
+    fn update(&mut self, (): (), _: &mut Cx<()>) {}
+    fn view(&self, _: &Env) -> El<()> {
+        // The outermost box always fills the window.
+        col().child((self.0)())
+    }
+}
+
+#[test]
+fn text_and_pictures_with_room_inside_are_as_tall_as_what_is_in_them() {
+    let words = "forty letters in a row that have to wrap";
+    for wide in 200..420 {
+        let mut s = everglass::test(Shows(|| {
+            let words = "forty letters in a row that have to wrap";
+            let own = text(words).key("own").mono().px(12.0).py(8.0).border(1.0, Color::BLACK);
+            let around = col().key("around").align(Align::Stretch).px(12.0).py(8.0).border(1.0, Color::BLACK).child(text(words).mono());
+            col().w_full().align(Align::Stretch).child(own.fixed()).child(around.fixed())
+        }));
+        s.set(&format!("size {wide}x400")).unwrap();
+        assert_eq!(s.find("#own").unwrap().rect.height(), s.find("#around").unwrap().rect.height(), "{wide} wide: {words}");
+        assert!(s.audit().iter().all(|f| f.rule != Rule::CutText), "{wide} wide: {:#?}", s.audit());
+    }
+    let mut s = everglass::test(Shows(|| {
+        let picture = Image::from_rgba(100, 50, vec![0; 20_000]).unwrap();
+        col().w(220.0).align(Align::Stretch).child(image(&picture).key("picture").label("Nothing").fixed().p(10.0))
+    }));
+    assert_eq!(s.find("#picture").unwrap().rect.height(), 120.0);
+}
+
+#[test]
+fn control_and_tab_are_the_apps_own_also_from_a_field() {
+    #[derive(Default)]
+    struct Tabs(i32, String);
+    #[derive(Clone)]
+    enum Msg {
+        Go(i32),
+        Typed(String),
+    }
+    impl App for Tabs {
+        type Msg = Msg;
+        fn update(&mut self, m: Msg, _: &mut Cx<Msg>) {
+            match m {
+                Msg::Go(by) => self.0 += by,
+                Msg::Typed(s) => self.1 = s,
+            }
+        }
+        fn key(&self, key: &Key, mods: Mods) -> Option<Msg> {
+            (*key == Key::Tab && mods.ctrl).then_some(Msg::Go(if mods.shift { -1 } else { 1 }))
+        }
+        fn view(&self, _: &Env) -> El<Msg> {
+            let field = input(&self.1).key("field").label("Field").on_input(Msg::Typed);
+            let many = input(&self.1).key("many").label("Many").multiline().on_input(Msg::Typed);
+            let code = code(self.1.clone()).key("code").label("Code").h(60.0).on_input(Msg::Typed);
+            col().w_full().align(Align::Stretch).child(text(self.0.to_string()).key("at")).child(field).child(many).child(code)
+        }
+    }
+    let mut s = everglass::test(Tabs::default());
+    for field in ["#field", "#many", "#code"] {
+        s.click(field).unwrap();
+        for (key, at) in [("ctrl+tab", "1"), ("ctrl+tab", "2"), ("ctrl+shift+tab", "1"), ("ctrl+shift+tab", "0")] {
+            s.key(key).unwrap();
+            assert_eq!(s.find("#at").unwrap().name, at, "{key} in {field}");
+            let on = s.find(field).unwrap();
+            assert!(on.focused && on.value.as_deref() == Some(""), "{key} moved the keyboard or typed: {on}");
+        }
+    }
+}

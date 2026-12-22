@@ -1099,6 +1099,12 @@ impl<A: App> Runtime<A> {
                 style,
                 |_, _| 0.0,
                 |known, room| {
+                    // What is known is the whole box. What is in it has the room without its padding and border.
+                    let inside = |known: Option<f32>, room| match room {
+                        AvailableSpace::Definite(w) => known.map(|_| w.max(0.0)),
+                        _ => known,
+                    };
+                    let known = taffy::Size { width: inside(known.width, room.width), height: inside(known.height, room.height) };
                     let Some(node) = node.map(|i| &nodes[*i]) else { return taffy::Size::ZERO };
                     if let Kind::Image { image, .. } = &node.el.kind {
                         let (w, h) = (image.width() as f32, image.height() as f32);
@@ -1763,7 +1769,7 @@ impl<A: App> Runtime<A> {
         }
         let on = self.focused.and_then(|id| self.index(id));
         match key {
-            Key::Tab if !mods.primary() && !mods.alt => {
+            Key::Tab if !mods.ctrl && !mods.meta && !mods.alt => {
                 let order = self.focus_order();
                 if order.is_empty() {
                     return;

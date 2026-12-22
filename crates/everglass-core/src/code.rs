@@ -363,7 +363,7 @@ impl Code {
                 Did::Moved
             }
             Key::Char('c') if edge => Did::Copy(self.text[self.range()].to_owned()),
-            Key::Tab if leaving || m.primary() || m.alt || fixed => Did::Ignored,
+            Key::Tab if leaving || m.ctrl || m.meta || m.alt || fixed => Did::Ignored,
             _ if fixed => Did::Ignored,
             Key::Tab if m.shift => self.each_line(|l| {
                 let cut = l.strip_prefix('\t').or_else(|| l.strip_prefix(indent));
