@@ -6,23 +6,20 @@ An item is done when it has a test that can fail, an example in the gallery wher
 
 ## To do
 
-1. **Fields for more than text.** A number with steps, choices that are searched while typing, a date.
-2. **Drawing of an app's own.** Lines, shapes and words placed by hand, with a name and values for screen readers: charts.
-3. **Work that goes on.** Streams of messages, work that can be stopped, and something that happens every so often.
-4. **More layout.** Corners and edges one by one, and text on one baseline.
-5. **The window.** Its smallest size, full screen, staying in front, and a question before it closes.
-6. **SVG files and pictures that move.**
-7. **Markdown.**
-8. **Selecting text by touch, and gestures of two fingers.**
-9. **Copying pictures.**
-10. **What only screen readers notice.** News read out by itself, levels of headings, the caret in a field.
-11. **Languages.** Words from files, plurals, dates and numbers.
-12. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
-13. **Installers and updates.** Signed packages, a new version fetched by the app.
-14. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
-15. **The web.**
-16. **Changing code without a restart.**
-17. **Video and custom shaders.**
+1. **More layout.** Corners and edges one by one, and text on one baseline.
+2. **The window.** Its smallest size, full screen, staying in front, and a question before it closes.
+3. **SVG files and pictures that move.**
+4. **Markdown.**
+5. **Selecting text by touch, and gestures of two fingers.**
+6. **Copying pictures.**
+7. **What only screen readers notice.** News read out by itself, levels of headings, the caret in a field.
+8. **Languages.** Words from files, plurals, dates and numbers.
+9. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
+10. **Installers and updates.** Signed packages, a new version fetched by the app.
+11. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
+12. **The web.**
+13. **Changing code without a restart.**
+14. **Video and custom shaders.**
 
 ## Done since this list was made
 
@@ -32,3 +29,6 @@ An item is done when it has a test that can fail, an example in the gallery wher
 - **Lists that can be steered**, `cx.reveal_row`, `follow_row` and `on_rows`, and the step `row`.
 - **Tables**, `ui::Table`, and **trees**, `ui::tree`. Choosing several rows at once is not there yet.
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
+- **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, and `ui::DateField` with a calendar. Behind them, for any field: `on_commit` and `suggests`.
+- **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.
+- **Work that goes on**: `cx.work` sends many messages and can be stopped, `cx.every` comes back until it is stopped, `cx.after_quiet` waits for a pause. The step `until` waits for what they bring.

@@ -13,7 +13,7 @@ use kurbo::{Affine, Point, Rect, Size, Vec2};
 use peniko::Color;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
-use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Notice, Proxy, Shared};
+use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Running, Shared};
 use crate::carry::Carry;
 use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
@@ -22,6 +22,7 @@ use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Source, Span}
 use crate::input::{Input, Key, Mods, WheelUnit};
 use crate::menu::{FileAsk, Menu, Tray, Window};
 use crate::motion::{Offset, Spring};
+use crate::pen::Pen;
 use crate::popup::{Open, Tip};
 use crate::select::{Link, Selected};
 use crate::text::{Ask, TextEngine, TextLayout};
@@ -72,6 +73,14 @@ pub(crate) struct State {
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
     edit: Edit,
+    /// What is typed in a field that tells the app later, and what the app had there.
+    draft: Option<(String, String)>,
+    /// What it suggests was sent away.
+    pub hushed: bool,
+    /// Which of what it suggests the arrow keys are on.
+    pub option: Option<usize>,
+    /// Where it was last.
+    pub place: Rect,
     pub code: Code,
     /// What it last told the app is selected.
     told: Option<std::ops::Range<usize>>,
@@ -127,6 +136,8 @@ pub struct NodeInfo {
     pub visible: Rect,
     pub source: Source,
     pub pressable: bool,
+    /// Something was typed that the app is told when Enter is pressed or the keyboard leaves.
+    pub unfinished: bool,
     /// What is typed goes into it while it is focused.
     pub takes_text: bool,
     /// It can be picked up and let go somewhere else.
@@ -280,6 +291,10 @@ pub struct Runtime<A: App> {
     /// The link that is being pressed.
     link_down: Option<u64>,
     inspect: bool,
+    /// The field whose suggestions are shown.
+    pub(crate) suggesting: Option<u64>,
+    /// What had the keyboard before something new took it.
+    unfocused: Option<u64>,
     pub(crate) want_focus: Option<String>,
     want_reveal: Option<String>,
     want_rows: Vec<(String, usize)>,
@@ -310,6 +325,7 @@ impl<A: App> Runtime<A> {
             app,
             version: 0,
             timers: Vec::new(),
+            running: Running::default(),
             effects: Vec::new(),
             asks: VecDeque::new(),
             proxy: Proxy { tx, waker: Arc::default() },
@@ -350,6 +366,8 @@ impl<A: App> Runtime<A> {
             selected: None,
             link_down: None,
             inspect: false,
+            suggesting: None,
+            unfocused: None,
             want_focus: None,
             want_reveal: None,
             want_rows: Vec::new(),
@@ -372,7 +390,7 @@ impl<A: App> Runtime<A> {
             now: self.now,
             proxy: s.proxy.clone(),
             tasks: s.tasks.clone(),
-            timers: Vec::new(),
+            later: Vec::new(),
             effects: Vec::new(),
             asks: Vec::new(),
             focus: None,
@@ -386,7 +404,16 @@ impl<A: App> Runtime<A> {
     fn take(&mut self, cx: Cx<A::Msg>) {
         let mut s = self.shared.borrow_mut();
         s.version += 1;
-        s.timers.extend(cx.timers);
+        for l in cx.later {
+            match l {
+                Later::Timer(t) => s.timers.push(t),
+                Later::Work(key, stop) => s.running.begin(key, stop),
+                Later::Stop(key) => {
+                    s.timers.retain(|t| t.key.as_deref() != Some(&key));
+                    s.running.stop(&key);
+                }
+            }
+        }
         s.effects.extend(cx.effects);
         s.asks.extend(cx.asks);
         drop(s);
@@ -414,6 +441,9 @@ impl<A: App> Runtime<A> {
     pub(crate) fn refresh(&mut self) {
         // What the app is told about its layout may change it: a few times at most.
         for _ in 0..8 {
+            self.leave_fields();
+            let suggesting = self.suggester().map(|i| self.nodes[i].id);
+            self.dirty |= std::mem::replace(&mut self.suggesting, suggesting) != suggesting;
             let version = self.shared.borrow().version;
             if !self.dirty && version == self.version {
                 self.tell_selected();
@@ -693,8 +723,12 @@ impl<A: App> Runtime<A> {
         let is_new = !self.states.contains_key(&id);
         let state = self.states.entry(id).or_default();
         state.seen = true;
+        state.draft.take_if(|(_, of)| !matches!(&el.kind, Kind::Input { value, .. } if value == of && el.commit.is_some()));
+        if let (Kind::Input { value, .. }, Some((typed, _))) = (&mut el.kind, &state.draft) {
+            value.clone_from(typed);
+        }
         if is_new && el.autofocus {
-            self.focused = Some(id);
+            self.unfocused = self.focused.replace(id);
         }
         let here = Inherit {
             color: el.look.color.unwrap_or(from.color),
@@ -721,7 +755,9 @@ impl<A: App> Runtime<A> {
         if el.anchor.is_some() {
             // It is placed by hand, next to what it belongs to.
             el.style.position = taffy::Position::Absolute;
-            el.style.max_size.height = length((self.env.size.height - 16.0).max(1.0) as f32);
+            let most = (self.env.size.height - 16.0).max(1.0) as f32;
+            let own = el.style.max_size.height;
+            el.style.max_size.height = length(if own.is_auto() { most } else { own.into_raw().value().min(most) });
             el.style.max_size.width = length((self.env.size.width - 16.0).max(1.0) as f32);
         }
         // One placed by its edges is placed in the whole box.
@@ -962,6 +998,9 @@ impl<A: App> Runtime<A> {
         }
         let n = &mut self.nodes[i];
         (n.rect, n.clip, n.local) = (rect, clip, local);
+        if let Some(s) = self.states.get_mut(&n.id) {
+            s.place = rect;
+        }
         for c in children {
             self.place(c, inner, inner_clip);
         }
@@ -1042,11 +1081,13 @@ impl<A: App> Runtime<A> {
         if let Some(f) = self.front().filter(|f| self.fronts.iter().all(|(id, _)| *id != self.nodes[*f].id)) {
             let id = self.nodes[f].id;
             let inside = self.focused.and_then(|x| self.index(x)).is_some_and(|i| self.up(i, |n| n.id == id).is_some());
-            self.fronts.push((id, self.focused.filter(|_| !inside)));
+            // Its own field may have taken the keyboard already.
+            self.fronts.push((id, if inside { self.unfocused } else { self.focused }));
             if !inside {
                 self.focused = None;
             }
         }
+        self.unfocused = None;
         if let Some(key) = self.want_focus.take()
             && let Some(n) = self.nodes.iter().find(|n| n.el.key.as_deref() == Some(&key))
         {
@@ -1278,6 +1319,10 @@ impl<A: App> Runtime<A> {
         if self.nodes[i].disabled {
             return;
         }
+        if let Some(owner) = self.up(i, |n| n.el.beside).and_then(|b| self.nodes[b].parent).map(|o| self.nodes[o].id) {
+            self.hush(owner, true);
+            return self.nodes[i].el.press.clone().into_iter().for_each(|m| self.send(m));
+        }
         let id = self.nodes[i].id;
         if self.nodes[i].el.popup.as_ref().is_some_and(|p| !p.context) {
             self.toggle_popup(id, None);
@@ -1309,12 +1354,38 @@ impl<A: App> Runtime<A> {
         let id = self.nodes[i].id;
         if let Some(s) = self.states.get_mut(&id) {
             s.edit.pending = Some(caret..caret);
+            (s.hushed, s.option) = (false, None);
+            if let (Some(_), Kind::Input { value: before, .. }) = (&self.nodes[i].el.commit, &self.nodes[i].el.kind) {
+                let of = s.draft.take().map_or_else(|| before.clone(), |d| d.1);
+                s.draft = Some((value.clone(), of));
+                self.dirty = true;
+            }
         }
         self.redraw = true;
         if let Some(f) = self.nodes[i].el.input.clone() {
             let m = f(value);
             self.send(m);
         }
+    }
+
+    /// Tells the app what was typed in a field that waits for Enter.
+    fn enter(&mut self, id: u64) {
+        let Some((typed, _)) = self.states.get_mut(&id).and_then(|s| s.draft.take()) else { return };
+        self.dirty = true;
+        if let Some(m) = self.index(id).filter(|i| !self.nodes[*i].disabled).and_then(|i| Some(self.nodes[i].el.commit.as_ref()?(typed))) {
+            self.send(m);
+        }
+    }
+
+    pub(crate) fn unfinished(&self, id: u64) -> bool {
+        self.states.get(&id).is_some_and(|s| s.draft.is_some())
+    }
+
+    /// The same for those the keyboard has left.
+    fn leave_fields(&mut self) {
+        let left: Vec<u64> =
+            self.states.iter().filter(|(id, s)| s.draft.is_some() && self.focused != Some(**id)).map(|(id, _)| *id).collect();
+        left.into_iter().for_each(|id| self.enter(id));
     }
 
     /// The element that isn't a field but takes what is typed.
@@ -1366,7 +1437,7 @@ impl<A: App> Runtime<A> {
         let Kind::Input { value, multiline, .. } = &self.nodes[i].el.kind else { return };
         let clean: String = new.chars().filter(|c| !c.is_control() || (*multiline && matches!(c, '\n' | '\t'))).collect();
         let (value, id) = (value.clone(), self.nodes[i].id);
-        if clean.is_empty() || self.nodes[i].el.input.is_none() {
+        if clean.is_empty() || self.nodes[i].el.input.is_none() && self.nodes[i].el.commit.is_none() {
             return;
         }
         let Some(s) = self.states.get_mut(&id) else { return };
@@ -1376,6 +1447,15 @@ impl<A: App> Runtime<A> {
 
     fn key(&mut self, key: Key, mods: Mods) {
         if self.key_in_carry(&key, mods.shift) {
+            return;
+        }
+        let turns = matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
+        if let Some(i) = self.field().filter(|i| turns && self.nodes[*i].el.on_key.is_some()) {
+            // They go on from what was typed.
+            self.enter(self.nodes[i].id);
+            self.refresh();
+        }
+        if mods == Mods::default() && self.key_in_suggestions(&key) {
             return;
         }
         // The element the keyboard is on, and what it is in, come first.
@@ -1398,8 +1478,13 @@ impl<A: App> Runtime<A> {
             let node = &self.nodes[i];
             let Kind::Input { value, multiline, .. } = &node.el.kind else { return };
             let (value, multiline, id) = (value.clone(), *multiline, node.id);
+            if key == Key::Escape && self.states.get_mut(&id).is_some_and(|s| s.draft.take().is_some()) {
+                self.dirty = true;
+                return;
+            }
             if key == Key::Enter {
-                match node.el.submit.clone() {
+                self.enter(id);
+                match self.nodes[i].el.submit.clone() {
                     Some(m) if !(multiline && mods.shift) => self.emit(i, m),
                     _ if multiline => self.type_text("\n", false),
                     _ => {}
@@ -1459,6 +1544,13 @@ impl<A: App> Runtime<A> {
                     return self.send(m);
                 }
                 self.selected = None;
+            }
+            Key::Enter
+                if let Some((i, m)) = on
+                    .filter(|_| self.field().is_none() && self.editor().is_none())
+                    .and_then(|i| Some((i, self.nodes[i].el.submit.clone()?))) =>
+            {
+                return self.emit(i, m);
             }
             Key::Enter | Key::Char(' ')
                 if mods == Mods::default()
@@ -1538,10 +1630,15 @@ impl<A: App> Runtime<A> {
         let typist = target.is_some_and(|i| self.nodes[i].el.on_text.is_some() && self.nodes[i].el.on_drag.is_none());
         self.pressed = target.map(|i| self.nodes[i].id);
         // The rows of something that has the keyboard for all of them give it that.
-        self.focused = target
+        // What a field suggests is pressed without leaving the field.
+        let beside = hit.is_some_and(|i| self.up(i, |n| n.el.beside).is_some());
+        let to = target
             .and_then(|i| self.up(i, |n| focusable(n) || n.el.focus != Some(false)))
             .map(|i| self.nodes[i].id)
             .filter(|id| self.can_focus(*id));
+        if !beside {
+            self.focused = to;
+        }
         self.drag(at, Phase::Start);
         if let Some(i) = hit.filter(|_| target.is_some_and(|t| self.nodes[t].el.on_drag.is_none() && !takes_text(&self.nodes[t]))) {
             self.press_carrier(i, at);
@@ -1622,7 +1719,15 @@ impl<A: App> Runtime<A> {
         let n = &self.nodes[i];
         let r = inner(n);
         let mut o = r.origin();
-        let (Kind::Input { multiline: false, .. }, Some(l)) = (&n.el.kind, &n.shown) else { return o };
+        let Some(l) = &n.shown else { return o };
+        let field = matches!(n.el.kind, Kind::Input { multiline: false, .. });
+        if self.env.right_to_left && (field || n.el.look.truncate && !n.el.look.cells) {
+            // One line knows nothing of the room beside it.
+            o.x += (r.width() - f64::from(l.full_width())).max(0.0);
+        }
+        if !field {
+            return o;
+        }
         o.y += ((r.height() - f64::from(l.height())) / 2.0).max(0.0);
         if let Some(s) = self.states.get(&n.id).filter(|_| self.focused == Some(n.id)) {
             let x = s.edit.selection.focus().geometry(l, 1.0).x1;
@@ -1706,6 +1811,22 @@ impl<A: App> Runtime<A> {
                 if cut {
                     c.push(Op::Pop);
                 }
+            }
+            Kind::Canvas(_) if covered => fill_with(c, inner(n) + moved, look.radius, theme.muted),
+            Kind::Canvas(draw) => {
+                let room = inner(n) + moved;
+                c.push(Op::PushClip { rect: room, radius: 0.0 });
+                draw(&mut Pen {
+                    out: c,
+                    text: &mut self.shared.borrow_mut().text,
+                    size: room.size(),
+                    theme: *theme,
+                    text_scale: self.env.text_scale,
+                    right_to_left: self.env.right_to_left,
+                    now: self.now,
+                    at: room.origin().to_vec2(),
+                });
+                c.push(Op::Pop);
             }
             Kind::Icon { path, view, line } => {
                 let room = inner(n) + moved;
@@ -1813,7 +1934,7 @@ impl<A: App> Runtime<A> {
         c.push(Op::Stroke { rect, radius: 0.0, width: 1.0, color: mark });
         let words = vec![Span::new(format!("{info}\n{}", info.source))];
         let look = crate::el::text::<()>("").font_size(12.0).look;
-        let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE };
+        let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE, right: false };
         let layout = self.shared.borrow_mut().text.layout(&ask, Some((self.env.size.width as f32 - 40.0).clamp(80.0, 520.0)));
         let size = Size::new(f64::from(layout.width()) + 16.0, f64::from(layout.height()) + 12.0);
         let below = rect.y1 + 6.0 + size.height <= self.env.size.height;
@@ -1896,7 +2017,7 @@ pub(crate) fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
         Kind::Input { value, .. } => (Cow::Owned(vec![Span::new(value)]), n.color),
         _ => (Cow::Borrowed(&[][..]), n.color),
     };
-    Ask { spans, look: &n.el.look, color, scale: env.text_scale, link: env.theme.accent }
+    Ask { spans, look: &n.el.look, color, scale: env.text_scale, link: env.theme.accent, right: env.right_to_left && !n.el.look.cells }
 }
 
 /// About a third longer, with accents, in brackets: what a translation does to a screen.
@@ -2062,8 +2183,15 @@ impl<A: App> Drive for Runtime<A> {
             let next = {
                 let mut s = self.shared.borrow_mut();
                 let due =
-                    (0..s.timers.len()).filter(|i| s.timers[*i].0 <= self.now).min_by(|a, b| s.timers[*a].0.total_cmp(&s.timers[*b].0));
-                due.map(|i| s.timers.remove(i).1)
+                    (0..s.timers.len()).filter(|i| s.timers[*i].at <= self.now).min_by(|a, b| s.timers[*a].at.total_cmp(&s.timers[*b].at));
+                due.map(|i| match s.timers[i].every {
+                    Some(every) => {
+                        let t = &mut s.timers[i];
+                        t.at += every * ((self.now - t.at) / every).floor().max(0.0) + every;
+                        t.m.clone()
+                    }
+                    None => s.timers.remove(i).m,
+                })
             };
             let Some(m) = next else { break };
             self.send(m);
@@ -2078,7 +2206,10 @@ impl<A: App> Drive for Runtime<A> {
         let mut any = false;
         loop {
             let next = self.shared.borrow().rx.try_recv();
-            let Ok(m) = next else { break };
+            let Ok((from, m)) = next else { break };
+            if from.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
+                continue;
+            }
             self.send(m);
             any = true;
         }
@@ -2091,7 +2222,7 @@ impl<A: App> Drive for Runtime<A> {
 
     fn next_timer(&self) -> Option<f64> {
         let s = self.shared.borrow();
-        s.timers.iter().map(|t| t.0).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
+        s.timers.iter().map(|t| t.at).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
     }
 
     fn animating(&mut self) -> bool {
@@ -2160,7 +2291,7 @@ impl<A: App> Drive for Runtime<A> {
             (Action::Increment | Action::Decrement, _) if !self.nodes[i].disabled => {
                 let by = if r.action == Action::Increment { 0.05 } else { -0.05 };
                 if let Some(range) = self.nodes[i].el.range {
-                    self.set_number(i, range.value + (range.max - range.min) * by);
+                    self.set_number(i, range.value + self.nodes[i].el.step.map_or((range.max - range.min) * by, |s| s * by.signum()));
                 }
             }
             (Action::Click, _) if self.carry.as_ref().is_some_and(|c| c.held && c.id != id) && self.nodes[i].el.takes.is_some() => {
@@ -2182,6 +2313,7 @@ impl<A: App> Drive for Runtime<A> {
             (Action::SetValue, Some(ActionData::Value(v))) if !self.nodes[i].disabled => {
                 let end = v.len();
                 self.change(i, v.into(), end);
+                self.enter(id);
             }
             // Dictation and other tools that write where the caret is.
             (Action::ReplaceSelectedText, Some(ActionData::Value(v))) if !self.nodes[i].disabled => {

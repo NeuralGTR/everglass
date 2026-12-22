@@ -13,6 +13,8 @@ use crate::menu::{Item, Menu};
 use crate::motion::Spring;
 use crate::theme::{Theme, over};
 
+pub use crate::chart::{Plot, Series, chart, series_color, short_number};
+pub use crate::fields::{Date, DateField, DateMsg, DateWords, combo, number};
 pub use crate::table::{Column, Leaf, Table, tree};
 
 /// How tall the menu bar is where the app draws it itself.
@@ -30,12 +32,14 @@ pub enum Glyph {
     Search,
     More,
     Up,
+    Back,
+    Calendar,
 }
 
 impl Glyph {
     pub fn icon(self) -> &'static Icon {
         static ALL: OnceLock<Vec<Icon>> = OnceLock::new();
-        const PATHS: [&str; 9] = [
+        const PATHS: [&str; 11] = [
             "M5 12.5 L10 17.5 L19 7.5",
             "M6 9 L12 15 L18 9",
             "M9 6 L15 12 L9 18",
@@ -45,6 +49,8 @@ impl Glyph {
             "M16 16 L20.5 20.5 M18 11 A7 7 0 1 1 4 11 A7 7 0 1 1 18 11",
             "M5 12 H5.01 M12 12 H12.01 M19 12 H19.01",
             "M6 15 L12 9 L18 15",
+            "M15 6 L9 12 L15 18",
+            "M6 6 H18 A2 2 0 0 1 20 8 V18 A2 2 0 0 1 18 20 H6 A2 2 0 0 1 4 18 V8 A2 2 0 0 1 6 6 M4 11 H20 M8 3.5 V8 M16 3.5 V8",
         ];
         let all = ALL.get_or_init(|| PATHS.iter().map(|p| Icon::lines(p, 24.0, 2.2).expect("a path of ours")).collect());
         &all[self as usize]

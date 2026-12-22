@@ -44,11 +44,28 @@ impl<A: App> Runtime<A> {
                 a.set_has_popup(HasPopup::Menu);
                 a.set_expanded(self.states.get(&n.id).is_some_and(|s| s.open.is_some()));
             }
+            if n.el.suggests.is_some() {
+                let options = self.options(i);
+                a.set_has_popup(HasPopup::Listbox);
+                a.set_expanded(!options.is_empty());
+                if let Some(o) = self.states.get(&n.id).and_then(|s| s.option).and_then(|o| options.get(o)) {
+                    a.set_active_descendant(NodeId(self.nodes[*o].id));
+                }
+            }
+            if let Some(key) = &n.el.active
+                && let Some(on) = self.nodes.iter().position(|o| o.el.key.as_ref() == Some(key))
+                && self.up(on, |o| o.id == n.id).is_some()
+            {
+                a.set_active_descendant(NodeId(self.nodes[on].id));
+            }
+            if let Some(s) = n.el.step {
+                a.set_numeric_value_step(s);
+            }
             if info.disabled {
                 a.set_disabled();
             }
             // One of several is chosen; a switch is on.
-            let chosen = matches!(role, Role::Tab | Role::Row | Role::TreeItem | Role::ListBoxOption | Role::ListItem);
+            let chosen = matches!(role, Role::Tab | Role::Row | Role::TreeItem | Role::ListBoxOption | Role::ListItem | Role::GridCell);
             match info.checked {
                 Some(on) if chosen => a.set_selected(on),
                 Some(on) => a.set_toggled(if on { Toggled::True } else { Toggled::False }),

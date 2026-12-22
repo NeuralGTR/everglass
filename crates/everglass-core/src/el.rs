@@ -14,6 +14,7 @@ use crate::draw::Paint;
 use crate::image::Image;
 use crate::input::{Key, Mods, Pasted};
 use crate::motion::Spring;
+use crate::pen::Pen;
 
 /// The place in the app's code that made an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +137,8 @@ pub enum Kind<M> {
         image: Image,
         fit: Fit,
     },
+    /// Drawn by the app.
+    Canvas(Draws),
     Icon {
         path: Arc<BezPath>,
         /// The square the path was drawn in.
@@ -144,6 +147,10 @@ pub enum Kind<M> {
         line: Option<f64>,
     },
 }
+
+pub(crate) type Suggests<M> = Rc<dyn Fn() -> Option<El<M>>>;
+
+type Draws = Rc<dyn Fn(&mut Pen<'_>)>;
 
 /// How a picture fills a box of another shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +321,13 @@ pub struct El<M> {
     pub(crate) press: Option<M>,
     pub(crate) input: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) submit: Option<M>,
+    pub(crate) commit: Option<Rc<dyn Fn(String) -> M>>,
+    pub(crate) suggests: Option<Suggests<M>>,
+    /// It is what a field suggests: it is in front, and leaves the keyboard where it is.
+    pub(crate) beside: bool,
+    /// The key of the part the keyboard is on.
+    pub(crate) active: Option<String>,
+    pub(crate) step: Option<f64>,
     pub(crate) dismiss: Option<M>,
     pub(crate) popup: Option<Popup<M>>,
     pub(crate) tooltip: Option<String>,
@@ -401,6 +415,11 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         press: None,
         input: None,
         submit: None,
+        commit: None,
+        suggests: None,
+        beside: false,
+        active: None,
+        step: None,
         dismiss: None,
         popup: None,
         tooltip: None,
@@ -538,6 +557,15 @@ impl Icon {
 #[track_caller]
 pub fn icon<M>(i: &Icon, size: f32) -> El<M> {
     make(Kind::Icon { path: i.path.clone(), view: i.view, line: i.line }, FlexDirection::Row).size(size, size)
+}
+
+/// Drawn by the app: lines, shapes, words and pictures. It has the size it is given or grows to. Give it a label that says
+/// what it shows, and [`on_drag`](El::on_drag) to draw with the pointer.
+///
+/// What it draws should come from the app's state alone, so that it is the same in a window and in a picture.
+#[track_caller]
+pub fn canvas<M>(draw: impl Fn(&mut Pen<'_>) + 'static) -> El<M> {
+    make(Kind::Canvas(Rc::new(draw)), FlexDirection::Row)
 }
 
 /// Takes the space that is left.
@@ -889,7 +917,29 @@ impl<M> El<M> {
         self.input = Some(Rc::new(f));
         self
     }
-    /// Enter in a field (with Shift it makes a new line in one that has lines).
+    /// Takes what was typed in a field when Enter is pressed or the keyboard leaves it, instead of every letter. Until then
+    /// the field keeps it, and Escape brings back what was there.
+    pub fn on_commit(mut self, f: impl Fn(String) -> M + 'static) -> Self {
+        self.commit = Some(Rc::new(f));
+        self
+    }
+    /// Shown next to a field while the keyboard is in it, such as what it could be completed to. The keyboard stays in the
+    /// field: Up and Down go through what can be pressed in here, Enter or a press takes it, and Escape hides it.
+    pub fn suggests(mut self, make: impl Fn() -> Option<El<M>> + 'static) -> Self {
+        self.suggests = Some(Rc::new(make));
+        self
+    }
+    /// The key of the part of this that the arrow keys are on, for something that has the keyboard for all its parts, such as a calendar.
+    pub fn active(mut self, key: impl Into<String>) -> Self {
+        self.active = Some(key.into());
+        self
+    }
+    /// How much a screen reader changes the number of [`range`](Self::range) at a time.
+    pub fn step(mut self, by: f64) -> Self {
+        self.step = Some(by);
+        self
+    }
+    /// Enter in a field (with Shift it makes a new line in one that has lines), or on what has the keyboard.
     pub fn on_submit(mut self, m: M) -> Self {
         self.submit = Some(m);
         self
@@ -1206,11 +1256,20 @@ impl<M> El<M> {
                 Kind::List { count, row_height, row: Rc::new(move |i| row(i).map(f.clone())), fitted }
             }
             Kind::Image { image, fit } => Kind::Image { image, fit },
+            Kind::Canvas(draw) => Kind::Canvas(draw),
             Kind::Icon { path, view, line } => Kind::Icon { path, view, line },
         };
         let on_input = self.input.map(|g| {
             let f = f.clone();
             Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
+        });
+        let commit = self.commit.map(|g| {
+            let f = f.clone();
+            Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
+        });
+        let suggests = self.suggests.map(|g| {
+            let f = f.clone();
+            Rc::new(move || g().map(|el| el.map(f.clone()))) as Suggests<N>
         });
         let on_link = self.on_link.map(|g| {
             let f = f.clone();
@@ -1320,6 +1379,11 @@ impl<M> El<M> {
             press: self.press.map(&f),
             input: on_input,
             submit: self.submit.map(&f),
+            commit,
+            suggests,
+            beside: self.beside,
+            active: self.active,
+            step: self.step,
             dismiss: self.dismiss.map(&f),
             disabled: self.disabled,
             checked: self.checked,

@@ -157,6 +157,9 @@ impl std::fmt::Display for NodeInfo {
         if self.takes {
             marks.push("takes what is carried".to_owned());
         }
+        if self.unfinished {
+            marks.push("not entered yet".to_owned());
+        }
         if self.focused {
             marks.push("focused".to_owned());
         }
@@ -213,7 +216,7 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
         Kind::Input { .. } => Role::TextInput,
         Kind::Code { .. } => Role::MultilineTextInput,
         Kind::List { .. } => Role::List,
-        Kind::Image { .. } | Kind::Icon { .. } => Role::Image,
+        Kind::Image { .. } | Kind::Canvas(_) | Kind::Icon { .. } => Role::Image,
         Kind::Box if n.el.carries.is_some() => Role::ListItem,
         Kind::Box if n.el.scroll => Role::ScrollView,
         Kind::Box => Role::GenericContainer,
@@ -274,6 +277,7 @@ impl<A: App> Runtime<A> {
             visible,
             source: n.el.source,
             pressable: pressable(n),
+            unfinished: self.unfinished(n.id),
             takes_text: takes_text(n),
             carries: n.el.carries.is_some(),
             takes: n.el.takes.is_some(),

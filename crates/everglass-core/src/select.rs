@@ -376,6 +376,7 @@ impl<A: App> Runtime<A> {
                 rect,
                 visible: rect.intersect(n.clip).intersect(Rect::from_origin_size((0.0, 0.0), Drive::env(self).size)),
                 source: n.el.source,
+                unfinished: false,
                 pressable: true,
                 takes_text: false,
                 sorted: None,

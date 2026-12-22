@@ -8,8 +8,10 @@ use std::sync::Arc;
 use everglass::prelude::*;
 
 pub mod board;
+pub mod drawing;
 pub mod editor;
 pub mod files;
+pub mod forms;
 pub mod screen;
 
 pub struct Gallery {
@@ -35,6 +37,8 @@ pub struct Gallery {
     typed: String,
     room: (usize, usize),
     pub board: board::Board,
+    drawing: drawing::Drawing,
+    pub forms: forms::Forms,
     pub table: files::Files,
     source: Arc<str>,
     find: String,
@@ -65,6 +69,8 @@ pub enum Msg {
     Room(usize, usize),
     Put(String, board::To),
     Table(files::Msg),
+    Drawing(drawing::Msg),
+    Forms(forms::Msg),
     Source(String),
     Find(String),
     FindNext,
@@ -120,6 +126,8 @@ impl Default for Gallery {
             room: (0, 0),
             board: board::Board::default(),
             table: files::Files::default(),
+            drawing: drawing::Drawing::default(),
+            forms: forms::Forms::default(),
             source: editor::sample().into(),
             find: String::new(),
             caret: 0..0,
@@ -181,6 +189,8 @@ impl App for Gallery {
                     cx.after(3.0, Msg::Quiet);
                 }
             }
+            Msg::Forms(m) => self.forms.update(m, cx),
+            Msg::Drawing(m) => self.drawing.update(m),
             Msg::Source(s) => self.source = s.into(),
             Msg::Find(s) => self.find = s,
             Msg::FindNext => {
@@ -236,7 +246,12 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Log"], self.tab, Msg::Tab));
+            .child(ui::tabs(
+                t,
+                &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Log"],
+                self.tab,
+                Msg::Tab,
+            ));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),
@@ -246,6 +261,8 @@ impl App for Gallery {
             5 => editor::editor(env, &self.source, &self.find, &self.caret),
             6 => board::view(env, &self.board, Msg::Put),
             7 => self.table.view(env).map(Msg::Table),
+            8 => self.drawing.view(env).map(Msg::Drawing),
+            9 => self.forms.view(env).map(Msg::Forms),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);

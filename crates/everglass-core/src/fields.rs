@@ -1,0 +1,359 @@
+//! Fields for more than text: a number, one of many choices, a date.
+
+use std::rc::Rc;
+
+use accesskit::Role;
+
+use crate::app::Env;
+use crate::el::{Align, El, Side, col, icon, input, row, text};
+use crate::input::Key;
+use crate::ui::{Glyph, icon_button, menu, quiet};
+
+fn boxed<M>(env: &Env, el: El<M>) -> El<M> {
+    let t = &env.theme;
+    el.min_h(36.0).target().radius(9.0).fill(t.raised).border(1.0, t.border)
+}
+
+/// A number that is typed, or changed by `step` with the arrow keys and the two buttons. What is typed counts when Enter
+/// is pressed or the field is left; what is no number changes nothing.
+#[track_caller]
+pub fn number<M: Clone + 'static>(
+    env: &Env,
+    label: impl Into<String>,
+    value: f64,
+    range: (f64, f64),
+    step: f64,
+    set: impl Fn(f64) -> M + Clone + 'static,
+) -> El<M> {
+    let label = label.into();
+    let (min, max) = range;
+    let places = (0..6).find(|p| ((step * 10_f64.powi(*p)).round() - step * 10_f64.powi(*p)).abs() < 1e-9).unwrap_or(6) as usize;
+    let tidy = move |v: f64| {
+        let k = 10_f64.powi(places as i32);
+        ((v * k).round() / k).clamp(min, max)
+    };
+    let (typed, keys, exact) = (set.clone(), set.clone(), set.clone());
+    let field = input(format!("{value:.places$}"))
+        .role(Role::SpinButton)
+        .label(label.clone())
+        .range(value, min, max)
+        .step(step)
+        .on_set(move |v| exact(tidy(v)))
+        .on_commit(move |s| {
+            let read = s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+            typed(read.map_or(value, |v| v.clamp(min, max)))
+        })
+        .on_key(move |k, mods| {
+            let by = match k {
+                Key::Up => step,
+                Key::Down => -step,
+                Key::PageUp => step * 10.0,
+                Key::PageDown => -step * 10.0,
+                _ => return None,
+            };
+            (mods == Default::default()).then(|| keys(tidy(value + by)))
+        })
+        .target()
+        .px(12.0)
+        .py(7.0)
+        .grow()
+        .min_w(40.0);
+    let turn = |glyph: Glyph, by: f64| {
+        let to = tidy(value + by);
+        row()
+            .key(if by > 0.0 { "more" } else { "less" })
+            .fixed()
+            .center()
+            .size(30.0, 32.0)
+            .target()
+            .radius(8.0)
+            .hover_fill(quiet(&env.theme))
+            .disabled(to == value)
+            .label(format!("{label} {}{}", if by > 0.0 { "+" } else { "-" }, step))
+            // The arrow keys do it, so Tab needn't stop here.
+            .focusable(false)
+            .on_press(set(to))
+            .child(icon(glyph.icon(), 16.0).color(env.theme.muted))
+    };
+    boxed(env, row()).pe(2.0).child(field).child(turn(Glyph::Minus, -step)).child(turn(Glyph::Plus, step))
+}
+
+/// One of many, found by typing. The app keeps what is `typed`, and gives the `choices` that fit it. They are shown below
+/// while the keyboard is in the field: Up and Down go through them, Enter or a press takes one, and Escape hides them.
+#[track_caller]
+pub fn combo<M: Clone + 'static>(
+    env: &Env,
+    label: impl Into<String>,
+    typed: impl Into<String>,
+    choices: Vec<String>,
+    type_in: impl Fn(String) -> M + 'static,
+    choose: impl Fn(usize) -> M + 'static,
+) -> El<M> {
+    let theme = env.theme;
+    let label = label.into();
+    let name = label.clone();
+    boxed(env, input(typed)).role(Role::ComboBox).label(label).px(12.0).py(7.0).on_input(type_in).suggests(move || {
+        let lines = choices.iter().enumerate().map(|(i, c)| {
+            row()
+                .fixed()
+                .min_h(32.0)
+                .px(10.0)
+                .radius(7.0)
+                .target()
+                .role(Role::ListBoxOption)
+                .label(c.clone())
+                .hover_fill(quiet(&theme))
+                .on_press(choose(i))
+                .child(text(c.clone()).truncate().grow())
+        });
+        (!choices.is_empty()).then(|| menu(&theme).role(Role::ListBox).label(name.clone()).max_h(280.0).children(lines))
+    })
+}
+
+/// A day of the calendar in use nearly everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Date {
+    pub year: i32,
+    /// 1 to 12.
+    pub month: u8,
+    /// 1 to 31.
+    pub day: u8,
+}
+
+impl Date {
+    /// None when there is no such day.
+    pub fn new(year: i32, month: u8, day: u8) -> Option<Self> {
+        ((1..=12).contains(&month) && day >= 1 && day <= days_in(year, month)).then_some(Self { year, month, day })
+    }
+    /// The day so many days after 1 January 1970, which is what a computer's clock counts from.
+    pub fn from_days(days: i64) -> Self {
+        // Counted in eras of 400 years, which are all as long, from the first of a March.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        Self { year: year as i32, month: month as u8, day: (doy - (153 * mp + 2) / 5 + 1) as u8 }
+    }
+    /// How many days it is after 1 January 1970.
+    pub fn days(self) -> i64 {
+        let y = i64::from(self.year) - i64::from(self.month <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y.rem_euclid(400);
+        let m = i64::from(self.month);
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(self.day) - 1;
+        era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    }
+    /// 0 is Monday and 6 is Sunday.
+    pub fn weekday(self) -> u8 {
+        (self.days() + 3).rem_euclid(7) as u8
+    }
+    pub fn plus_days(self, days: i64) -> Self {
+        Self::from_days(self.days() + days)
+    }
+    /// The same day of another month, or the last one there is.
+    pub fn plus_months(self, months: i32) -> Self {
+        let m = self.year * 12 + i32::from(self.month) - 1 + months;
+        let (year, month) = (m.div_euclid(12), m.rem_euclid(12) as u8 + 1);
+        Self { year, month, day: self.day.min(days_in(year, month)) }
+    }
+    /// Reads `2026-12-22`.
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.trim().split('-');
+        let (y, m, d) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+        parts.next().is_none().then(|| Self::new(y, m, d))?
+    }
+}
+
+/// `2026-12-22`
+impl std::fmt::Display for Date {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+fn days_in(year: i32, month: u8) -> u8 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// What a [`DateField`] says, for another language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DateWords {
+    pub months: [String; 12],
+    /// From Monday, as short as they are above a calendar.
+    pub days: [String; 7],
+    pub before: String,
+    pub after: String,
+    /// Weeks begin on this day; 0 is Monday.
+    pub first: u8,
+}
+
+impl Default for DateWords {
+    fn default() -> Self {
+        let months =
+            ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        Self {
+            months: months.map(Into::into),
+            days: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(Into::into),
+            before: "The month before".into(),
+            after: "The month after".into(),
+            first: 0,
+        }
+    }
+}
+
+/// A date, typed as `2026-12-22` or chosen from a calendar. The app keeps this and hands it what it is told.
+///
+/// In the calendar the arrow keys go to other days, Page Up and Page Down to other months, and Enter takes the day.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DateField {
+    pub value: Date,
+    /// The day the keyboard is on in the calendar, which shows its month.
+    at: Date,
+    pub words: Rc<DateWords>,
+}
+
+/// What happened in a [`DateField`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateMsg {
+    /// The calendar goes to another day.
+    To(Date),
+    Take(Date),
+}
+
+impl DateField {
+    pub fn new(value: Date) -> Self {
+        Self { value, at: value, words: Rc::default() }
+    }
+
+    pub fn update(&mut self, m: DateMsg) {
+        match m {
+            DateMsg::To(d) => self.at = d,
+            DateMsg::Take(d) => (self.at, self.value) = (d, d),
+        }
+    }
+
+    #[track_caller]
+    pub fn view<M: Clone + 'static>(&self, env: &Env, label: impl Into<String>, map: impl Fn(DateMsg) -> M + Clone + 'static) -> El<M> {
+        let label = label.into();
+        let value = self.value;
+        let typed = map.clone();
+        let field = input(value.to_string())
+            .label(label.clone())
+            .on_commit(move |s| typed(DateMsg::Take(Date::parse(&s).unwrap_or(value))))
+            .target()
+            .px(12.0)
+            .py(7.0)
+            .grow()
+            .min_w(100.0);
+        let (this, inner) = (self.clone(), env.clone());
+        let open = row()
+            .key("calendar")
+            .fixed()
+            .center()
+            .size(32.0, 32.0)
+            .target()
+            .radius(8.0)
+            .hover_fill(quiet(&env.theme))
+            .label(format!("{label}, calendar"))
+            .child(icon(Glyph::Calendar.icon(), 17.0).color(env.theme.muted))
+            .popup(Side::Below, move || this.calendar(&inner).map(map.clone()));
+        boxed(env, row()).pe(2.0).child(field).child(open)
+    }
+
+    fn calendar(&self, env: &Env) -> El<DateMsg> {
+        let t = &env.theme;
+        let (at, words) = (self.at, &self.words);
+        let first = Date { day: 1, ..at };
+        let lead = (i64::from(first.weekday()) - i64::from(words.first)).rem_euclid(7);
+        let side = if env.touch { 44.0 } else { 34.0 };
+        let day = |d: Date| {
+            let (on, here) = (d == self.value, d == at);
+            row()
+                .key(d.to_string())
+                .fixed()
+                .center()
+                .size(side, side)
+                .radius(8.0)
+                .role(Role::GridCell)
+                .label(format!("{} {} {}", d.day, words.months[usize::from(d.month) - 1], d.year))
+                .checked(on)
+                .focusable(false)
+                .when(on, |r| r.fill(t.accent).color(t.on_accent))
+                .when(!on, |r| r.hover_fill(quiet(t)))
+                .when(here && !on, |r| r.border(1.5, t.accent))
+                .on_press(DateMsg::Take(d))
+                .child(text(d.day.to_string()))
+        };
+        let blank = || row().fixed().size(side, side);
+        let weeks = (0..(lead + i64::from(days_in(at.year, at.month))).div_euclid(7) + 1).map(|w| {
+            let days = (0..7).map(|k| first.plus_days(w * 7 + k - lead));
+            row().children(days.map(|d| if d.month == at.month { day(d) } else { blank() }))
+        });
+        let names = (0..7).map(|k| {
+            let name = words.days[(usize::from(words.first) + k) % 7].clone();
+            blank().child(text(name).font_size(12.0).color(t.muted)).center()
+        });
+        let rtl = env.right_to_left;
+        let days = col()
+            .key("days")
+            .role(Role::Grid)
+            .label(format!("{} {}", words.months[usize::from(at.month) - 1], at.year))
+            .radius(8.0)
+            .focusable(true)
+            .active(at.to_string())
+            .autofocus()
+            .on_key(move |k, mods| {
+                let to = match k {
+                    _ if mods.alt || mods.primary() => return None,
+                    Key::Left => at.plus_days(if rtl { 1 } else { -1 }),
+                    Key::Right => at.plus_days(if rtl { -1 } else { 1 }),
+                    Key::Up => at.plus_days(-7),
+                    Key::Down => at.plus_days(7),
+                    Key::PageUp => at.plus_months(if mods.shift { -12 } else { -1 }),
+                    Key::PageDown => at.plus_months(if mods.shift { 12 } else { 1 }),
+                    Key::Home => first,
+                    Key::End => Date { day: days_in(at.year, at.month), ..at },
+                    _ => return None,
+                };
+                Some(DateMsg::To(to))
+            })
+            .on_submit(DateMsg::Take(at))
+            .child(row().children(names))
+            .children(weeks);
+        let (back, on) = if rtl { (Glyph::Next, Glyph::Back) } else { (Glyph::Back, Glyph::Next) };
+        let head = row()
+            .stays_open()
+            .child(icon_button(t, back.icon(), words.before.clone(), DateMsg::To(at.plus_months(-1))))
+            .child(text(format!("{} {}", words.months[usize::from(at.month) - 1], at.year)).weight(600.0).text_center().grow())
+            .child(icon_button(t, on.icon(), words.after.clone(), DateMsg::To(at.plus_months(1))));
+        menu(t).role(Role::Dialog).label(self.value.to_string()).p(10.0).gap(6.0).align(Align::Stretch).child(head).child(days)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_are_counted_as_calendars_do() {
+        for (s, days, weekday) in [("1970-01-01", 0, 3), ("2000-02-29", 11_016, 1), ("2026-12-22", 20_809, 1), ("1969-12-31", -1, 2)] {
+            let d = Date::parse(s).unwrap();
+            assert_eq!((d.days(), d.weekday(), Date::from_days(days)), (days, weekday, d), "{s}");
+        }
+        for days in (-800_000..800_000).step_by(37) {
+            assert_eq!(Date::from_days(days).days(), days);
+        }
+        assert_eq!(Date::parse("2026-02-29"), None);
+        assert_eq!(Date::parse("2024-01-31").unwrap().plus_months(1).to_string(), "2024-02-29");
+        assert_eq!(Date::parse("2024-01-31").unwrap().plus_months(-13).to_string(), "2022-12-31");
+    }
+}

@@ -48,6 +48,8 @@ pub(crate) struct Ask<'a> {
     pub scale: f32,
     /// The colour of links that have none of their own.
     pub link: Color,
+    /// Lines start on the right, whatever they are written in.
+    pub right: bool,
 }
 
 /// Shapes text, and keeps what it shaped for the next frame.
@@ -114,7 +116,7 @@ impl TextEngine {
                 .hash(&mut h);
         }
         let l = ask.look;
-        (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
+        (ask.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
         (bytes(ask.color), bytes(ask.link), ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
         let key = h.finish();
         if let Some((layout, used)) = self.cache.get_mut(&key) {
@@ -195,7 +197,11 @@ impl TextEngine {
             b.push(StyleProperty::LetterSpacing(*by), range.clone());
         }
         let mut layout = b.build(all);
-        let alignment = if ask.look.center_text { Alignment::Center } else { Alignment::Start };
+        let alignment = match () {
+            () if ask.look.center_text => Alignment::Center,
+            () if ask.right => Alignment::Right,
+            () => Alignment::Start,
+        };
         // First: lines are placed as they are broken.
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
@@ -208,7 +214,7 @@ impl TextEngine {
         let spans = Cow::Owned(vec![Span::new("0".repeat(MANY))]);
         // Its own letters say how wide a column is.
         let look = &Look { cells: false, ..look.clone() };
-        let row = self.layout(&Ask { spans, look, color: Color::BLACK, scale, link: Color::BLACK }, None);
+        let row = self.layout(&Ask { spans, look, color: Color::BLACK, scale, link: Color::BLACK, right: false }, None);
         (f64::from(row.full_width()) / MANY as f64, f64::from(row.height()))
     }
 
@@ -273,7 +279,7 @@ fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
     if let Some(last) = spans.last_mut() {
         last.text = format!("{}…", last.text.trim_end());
     }
-    Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link }
+    Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link, right: ask.right }
 }
 
 #[cfg(test)]
@@ -286,7 +292,8 @@ mod tests {
         let mut engine = TextEngine::new(Fonts::Bundled);
         let look = crate::el::text::<()>("").mono().when(cells, |t| t.cells()).look;
         let spans = vec![Span::new(text)];
-        let l = engine.layout(&Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK }, None);
+        let l = engine
+            .layout(&Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false }, None);
         let at = |i| Cursor::from_byte_index(&l, i, Affinity::Downstream).geometry(&l, 1.0).x0 as f32;
         text.match_indices('|').map(|(i, _)| at(i)).collect()
     }

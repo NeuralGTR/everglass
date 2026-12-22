@@ -9,14 +9,17 @@ mod a11y;
 mod app;
 mod audit;
 mod carry;
+mod chart;
 mod code;
 mod draw;
 mod edit;
 mod el;
+mod fields;
 mod image;
 mod input;
 mod menu;
 mod motion;
+mod pen;
 mod popup;
 mod runtime;
 mod select;
@@ -27,19 +30,21 @@ mod theme;
 pub mod ui;
 
 pub use accesskit;
-pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass};
+pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass, Work};
 pub use audit::{Finding, Rule};
 pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
-    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, code, col, feed, grid, grid_of,
-    icon, image, input, lines, list, rich, row, spacer, stack, text,
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, canvas, code, col, feed, grid,
+    grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
 };
 pub use image::Image;
 pub use input::{Input, Key, Mods, Pasted, WheelUnit};
+pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use menu::{FileAsk, FileKind, Item, Menu, Tray, Window};
 pub use motion::Spring;
+pub use pen::Pen;
 pub use peniko::Color;
 pub use runtime::{Drive, NodeInfo, Runtime};
 pub use snapshot::Change;

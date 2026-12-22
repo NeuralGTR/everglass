@@ -4,7 +4,7 @@ use peniko::Color;
 
 use crate::app::App;
 use crate::el::{Kind, Source};
-use crate::runtime::{Runtime, focusable, inner, pressable, reference};
+use crate::runtime::{Node, Runtime, focusable, inner, pressable, reference};
 use crate::theme::{contrast, over};
 
 /// Something that is wrong with a screen whatever the app is.
@@ -91,10 +91,12 @@ impl<A: App> Runtime<A> {
             let out_by = [window.x0 - r.x0, r.x1 - window.x1, window.y0 - r.y0, r.y1 - window.y1];
             let (across, along) = (out_by[0].max(out_by[1]), out_by[2].max(out_by[3]));
             let worst = if slides { 0.0_f64 } else { across }.max(if scrolls { 0.0 } else { along });
-            if matches!(n.el.kind, Kind::Image { .. }) && info.name.trim().is_empty() && self.up(i, pressable).is_none() {
+            let named = |n: &Node<A::Msg>| pressable(n) || n.el.role == Some(accesskit::Role::GraphicsDocument) && n.el.label.is_some();
+            if matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_)) && info.name.trim().is_empty() && self.up(i, named).is_none() {
                 say(Rule::NoName, "say what the picture shows with a label".into());
             }
-            let draws = shows || matches!(n.el.kind, Kind::Image { .. }) || n.el.look.fill.is_some() || n.el.look.paint.is_some();
+            let draws =
+                shows || matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_)) || n.el.look.fill.is_some() || n.el.look.paint.is_some();
             let placed = n.el.layer || n.el.style.position == taffy::Position::Absolute;
             if n.el.style.position == taffy::Position::Absolute
                 && n.el.anchor.is_none()

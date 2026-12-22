@@ -43,6 +43,22 @@ impl<A: App> Runtime<A> {
             popup.anchor = Some(open.at.map_or(Anchor::Side(p.side), Anchor::At));
             children.push(popup);
         }
+        if let Some(make) = el.suggests.as_ref().filter(|_| self.suggesting == Some(id)) {
+            let state = self.states.get(&id);
+            let (on, place) = state.map_or((None, Rect::ZERO), |s| (s.option, s.place));
+            if let Some(mut list) = make() {
+                mark_option(&mut list, &mut 0, on);
+                list.key.get_or_insert_with(|| "suggestions".into());
+                list.style.min_size.width = taffy::prelude::length(place.width() as f32);
+                // It never covers the field: it is as tall as there is room below or above it.
+                let room = (self.env.size.height - place.y1).max(place.y0) - GAP - EDGE;
+                let own = list.style.max_size.height;
+                let own = if own.is_auto() { f32::MAX } else { own.into_raw().value() };
+                list.style.max_size.height = taffy::prelude::length(own.min(room.max(44.0) as f32));
+                (list.layer, list.beside, list.anchor) = (true, true, Some(Anchor::Side(Side::Below)));
+                children.push(list);
+            }
+        }
         if let (Some(words), Some(_)) = (&el.tooltip, self.tip.filter(|t| t.shown && t.id == id)) {
             let t = &self.env.theme;
             let mut tip = text(words.clone())
@@ -65,7 +81,7 @@ impl<A: App> Runtime<A> {
     pub(crate) fn adopt_popup(&mut self, owner: usize, kids: &[usize]) {
         let id = self.nodes[owner].id;
         for k in kids {
-            if self.nodes[*k].el.anchor.is_some() && !self.nodes[*k].el.passive {
+            if self.nodes[*k].el.anchor.is_some() && !self.nodes[*k].el.passive && !self.nodes[*k].el.beside {
                 self.nodes[*k].popup_of = Some(id);
             }
         }
@@ -134,6 +150,9 @@ impl<A: App> Runtime<A> {
 
     /// A press outside what is in front closes it. True when that is all the press did.
     pub(crate) fn press_outside(&mut self, at: Point) -> bool {
+        if self.hit(at).is_some_and(|i| self.up(i, |n| n.el.beside).is_some()) {
+            return false;
+        }
         let mut closed = false;
         while let Some(f) = self.front() {
             if self.nodes[f].rect.contains(at) {
@@ -216,6 +235,57 @@ impl<A: App> Runtime<A> {
         self.wait_for_tip(self.index(id).filter(|i| self.nodes[*i].el.tooltip.is_some()).map(|_| id));
     }
 
+    /// The field with the keyboard that has something to suggest, and may.
+    pub(crate) fn suggester(&self) -> Option<usize> {
+        let i = self.index(self.focused?)?;
+        (self.nodes[i].el.suggests.is_some() && !self.nodes[i].disabled && !self.states.get(&self.nodes[i].id)?.hushed).then_some(i)
+    }
+
+    pub(crate) fn hush(&mut self, field: u64, yes: bool) {
+        if let Some(s) = self.states.get_mut(&field) {
+            (s.hushed, s.option) = (yes, None);
+            self.dirty = true;
+        }
+    }
+
+    /// What can be pressed in what a field suggests.
+    pub(crate) fn options(&self, field: usize) -> Vec<usize> {
+        let Some(list) = self.nodes[field].children.iter().copied().find(|c| self.nodes[*c].el.beside) else { return Vec::new() };
+        (0..self.nodes.len())
+            .filter(|i| self.nodes[*i].el.press.is_some() && self.up(*i, |n| n.id == self.nodes[list].id).is_some())
+            .collect()
+    }
+
+    /// Up, Down, Enter and Escape while a field suggests something. True when it took the key.
+    pub(crate) fn key_in_suggestions(&mut self, key: &Key) -> bool {
+        let Some(id) = self.focused else { return false };
+        let Some(i) = self.index(id).filter(|i| self.nodes[*i].el.suggests.is_some()) else { return false };
+        let all = self.options(i);
+        let on = self.states.get(&id).and_then(|s| s.option);
+        match key {
+            Key::Down if self.states.get(&id).is_some_and(|s| s.hushed) => self.hush(id, false),
+            Key::Down | Key::Up if !all.is_empty() => {
+                let to = match (key, on) {
+                    (Key::Down, None) => 0,
+                    (Key::Down, Some(o)) => (o + 1) % all.len(),
+                    (_, Some(o)) if o > 0 => o - 1,
+                    _ => all.len() - 1,
+                };
+                if let Some(s) = self.states.get_mut(&id) {
+                    s.option = Some(to);
+                }
+                self.dirty = true;
+                self.refresh();
+                let option = self.index(id).and_then(|i| self.options(i).get(to).map(|o| self.nodes[*o].id));
+                option.into_iter().for_each(|o| Drive::reveal(self, o));
+            }
+            Key::Enter if let Some(o) = on.and_then(|o| all.get(o)) => self.press(*o),
+            Key::Escape if !all.is_empty() => self.hush(id, true),
+            _ => return false,
+        }
+        true
+    }
+
     /// Arrows, first letters and the like in an open menu. True when it took the key.
     pub(crate) fn key_in_popup(&mut self, key: &Key, mods: Mods) -> bool {
         let Some(f) = self.front().filter(|f| self.nodes[*f].popup_of.is_some()) else { return false };
@@ -257,4 +327,17 @@ impl<A: App> Runtime<A> {
         }
         true
     }
+}
+
+/// Shows which one the arrow keys are on, and keeps Tab from going through them.
+fn mark_option<M>(el: &mut El<M>, nth: &mut usize, on: Option<usize>) {
+    if el.press.is_some() {
+        let here = on == Some(*nth);
+        *nth += 1;
+        (el.focus, el.checked) = (Some(false), Some(here));
+        if here {
+            el.look.fill = el.look.hover_fill.or(el.look.fill);
+        }
+    }
+    el.children.iter_mut().for_each(|c| mark_option(c, nth, on));
 }

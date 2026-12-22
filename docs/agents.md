@@ -24,11 +24,12 @@ When more than one element matches, nothing is done and the answer lists them.
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
 | `row #list 300` | scrolls a list until its row 300 can be seen; the first is 1 |
 | `wait 0.5` | lets the app's clock run |
+| `until "Ready"` | waits in real time until this can be seen, ten seconds at most: for what comes from work that goes on |
 | `right-click #file` | opens its context menu |
 | `hover #save` | puts the pointer over it, as for a tooltip |
 | `drag #handle 40 0` | drags it so many pixels right and down |
 | `carry #card to #done` | picks it up and lets it go on another element; `above` or `below` instead of `to` means its upper or lower half |
-| `put #volume = 30` | sets the number of a slider |
+| `put #volume = 30` | sets the number of a slider or a number field |
 | `drop #photos = a.png, b.png` | lets files go over it |
 | `over #photos` | holds files over it without letting go; `over` alone takes them away |
 | `paste-files a.png, b.png` | pastes files, as if copied in the system's file window |
@@ -39,7 +40,9 @@ When more than one element matches, nothing is done and the answer lists them.
 | `close` | closes the window in front |
 | `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
 
-After each step the app runs until nothing moves and its background work is back, for at most ten seconds.
+After each step the app runs until nothing moves and its background work is back, for at most ten seconds. Work that goes on (`cx.work`) isn't waited for: use `until`.
+
+A field marked `not entered yet` tells the app what was typed when Enter is pressed or another element is chosen.
 
 ## On the command line
 

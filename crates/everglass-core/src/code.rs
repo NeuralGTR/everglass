@@ -442,7 +442,14 @@ impl<A: App> Runtime<A> {
             };
             made.filter(fits).unwrap_or_else(|| vec![Span::new(words)])
         };
-        let ask = Ask { spans: spans.into(), look: &n.el.look, color: n.color, scale: self.env.text_scale, link: self.env.theme.accent };
+        let ask = Ask {
+            spans: spans.into(),
+            look: &n.el.look,
+            color: n.color,
+            scale: self.env.text_scale,
+            link: self.env.theme.accent,
+            right: false,
+        };
         self.shared.borrow_mut().text.layout(&ask, None)
     }
 
@@ -628,7 +635,7 @@ impl<A: App> Runtime<A> {
             if look.numbers {
                 let spans = vec![Span::new((line + 1).to_string())];
                 let color = if focused && line == now { n.color } else { theme.muted };
-                let ask = Ask { spans: spans.into(), look: &n.el.look, color, scale: self.env.text_scale, link: color };
+                let ask = Ask { spans: spans.into(), look: &n.el.look, color, scale: self.env.text_scale, link: color, right: false };
                 let layout = self.shared.borrow_mut().text.layout(&ask, None);
                 let x = room.x0 + gutter - code.cell * 1.5 - f64::from(layout.width());
                 Words { layout, at: Point::new(x, y(line)) }.paint(c);

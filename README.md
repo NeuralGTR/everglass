@@ -99,6 +99,9 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Text you can select across elements with a mouse, and links | works; not yet by touch |
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
+| Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
+| Drawing of an app's own, and charts: lines, areas and bars over one scale, each point named for screen readers and agents | tested without a window. No pies, no zooming |
+| Work on other threads that sends many messages and can be stopped, and messages that come every so often | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
 | Lists that go to a row and tell which ones are seen; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row is chosen at a time |
 | What a terminal needs: lines of letters in columns, wide ones and other fonts too, any number of them, selected and copied; taking what is typed and pasted; knowing how many letters fit | tested without a window; not yet tried by hand |

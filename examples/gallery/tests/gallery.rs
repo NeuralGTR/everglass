@@ -635,3 +635,168 @@ fn a_table_tells_screen_readers_where_they_are() {
     assert_eq!((node(folder).level(), node(folder).is_expanded()), (Some(2), Some(false)));
     assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
 }
+
+#[test]
+fn charts_say_what_they_show() {
+    let mut s = tab("Charts");
+    let point = s.find("graphics-symbol \"Jun: Visits 1,620, Sales 330\"").unwrap();
+    assert!(s.find("graphics-symbol \"Apr: Degrees 12, Rain –\"").is_ok(), "a gap is said too");
+    // The highest bar is where its words are.
+    let at = Point::new(point.rect.center().x - 6.0, point.rect.y1 - 6.0);
+    let picture = s.picture();
+    let k = (at.y as usize * usize::from(picture.width) + at.x as usize) * 4;
+    assert_eq!(picture.rgba[k..k + 3], [0x25, 0x7d, 0xe0], "the bar of the first series");
+    // Resting on it shows the same words.
+    s.step("hover \"Jun: Visits 1,620, Sales 330\"").unwrap();
+    s.wait(1.0);
+    assert!(s.find("tooltip").unwrap().name.contains("Visits 1,620"));
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
+}
+
+#[test]
+fn a_sheet_is_drawn_on() {
+    let mut s = tab("Charts");
+    s.step("drag #sheet 60 20").unwrap();
+    assert_eq!(s.find("#sheet").unwrap().name, "A sheet with 1 lines");
+    let r = s.find("#sheet").unwrap().visible;
+    let picture = s.picture();
+    let k = (r.center().y as usize * usize::from(picture.width) + r.center().x as usize) * 4;
+    assert_eq!(picture.rgba[k..k + 3], [0x24, 0x57, 0xd6]);
+}
+
+#[test]
+fn a_number_is_typed_and_stepped() {
+    let mut s = tab("Fields");
+    let seats = |s: &mut Session| s.find("spin-button \"Seats\"").unwrap();
+    s.step("click \"Seats +1\"").unwrap();
+    assert_eq!(seats(&mut s).value.as_deref(), Some("3"));
+    // What is typed waits for Enter, so that 1 on the way to 10 changes nothing.
+    s.fill("spin-button \"Seats\"", "10").unwrap();
+    assert!(seats(&mut s).unfinished && seats(&mut s).range.unwrap().value == 3.0);
+    s.key("escape").unwrap();
+    assert_eq!(seats(&mut s).value.as_deref(), Some("3"));
+    s.fill("spin-button \"Seats\"", "10").unwrap();
+    s.key("up").unwrap();
+    assert_eq!(seats(&mut s).value.as_deref(), Some("11"), "from what was typed");
+    s.fill("spin-button \"Seats\"", "900").unwrap();
+    s.key("tab").unwrap();
+    assert_eq!(seats(&mut s).value.as_deref(), Some("12"), "no more than there are, once it is left");
+    assert!(s.find("button \"Seats +1\"").unwrap().disabled);
+    s.fill("spin-button \"Seats\"", "many").unwrap();
+    s.key("enter").unwrap();
+    assert_eq!(seats(&mut s).value.as_deref(), Some("12"), "what is no number changes nothing");
+    s.step("put spin-button \"Weight\" = 2.25").unwrap();
+    assert_eq!(s.find("spin-button \"Weight\"").unwrap().value.as_deref(), Some("2.25"));
+}
+
+#[test]
+fn a_city_is_found_by_typing() {
+    let mut s = tab("Fields");
+    s.fill("#city", "ro").unwrap();
+    assert!(s.find("list-box-option \"Cairo\"").is_ok() && s.find("list-box-option \"Paris\"").is_err());
+    s.key("down").unwrap();
+    s.key("down").unwrap();
+    s.key("down").unwrap();
+    assert_eq!(s.find("list-box-option \"Rotterdam\"").unwrap().checked, Some(true));
+    assert!(s.find("#city").unwrap().focused, "the keyboard stays in the field");
+    s.key("enter").unwrap();
+    assert_eq!(s.find("#city").unwrap().value.as_deref(), Some("Rotterdam"));
+    assert!(s.find("list-box-option").is_err(), "taken, so nothing more is suggested");
+    s.fill("#city", "o").unwrap();
+    s.step("click list-box-option \"Tokyo\"").unwrap();
+    assert_eq!(s.find("#city").unwrap().value.as_deref(), Some("Tokyo"));
+    assert!(s.find("#city").unwrap().focused);
+    s.fill("#city", "l").unwrap();
+    s.key("escape").unwrap();
+    assert!(s.find("list-box-option").is_err());
+    s.key("down").unwrap();
+    assert!(s.find("list-box-option \"Lima\"").is_ok());
+    s.key("tab").unwrap();
+    assert!(s.find("list-box-option").is_err() && !s.find("#city").unwrap().focused);
+}
+
+#[test]
+fn a_day_is_typed_or_chosen() {
+    let mut s = tab("Fields");
+    let day = |s: &mut Session| s.find("text-input \"Day\"").unwrap().value.unwrap();
+    s.step("click \"Day, calendar\"").unwrap();
+    // December has five rows from Tuesday the first; down a week is January, left a day is still that.
+    for k in ["down", "down", "left"] {
+        s.key(k).unwrap();
+    }
+    assert!(s.find("grid \"January 2027\"").unwrap().focused);
+    s.key("enter").unwrap();
+    assert_eq!(day(&mut s), "2027-01-04");
+    assert!(s.find("grid").is_err());
+    assert!(s.find("\"Day, calendar\"").unwrap().focused, "the keyboard goes back to where it was");
+    s.step("click \"Day, calendar\"").unwrap();
+    s.step("click \"The month before\"").unwrap();
+    s.step("click \"24 December 2026\"").unwrap();
+    assert_eq!(day(&mut s), "2026-12-24");
+    s.fill("text-input \"Day\"", "2028-02-29").unwrap();
+    s.key("enter").unwrap();
+    s.fill("text-input \"Day\"", "2027-02-29").unwrap();
+    s.key("enter").unwrap();
+    assert_eq!(day(&mut s), "2028-02-29", "a day that isn't there changes nothing");
+    s.step("click \"Day, calendar\"").unwrap();
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
+}
+
+#[test]
+fn seconds_go_on_until_they_are_stopped() {
+    let mut s = tab("Fields");
+    s.step("click \"Count seconds\"").unwrap();
+    s.wait(3.5);
+    assert_eq!(s.find("#seconds").unwrap().name, "3");
+    s.step("click \"Count seconds\"").unwrap();
+    s.wait(5.0);
+    assert_eq!(s.find("#seconds").unwrap().name, "3");
+}
+
+#[test]
+fn an_answer_comes_in_words_and_can_be_stopped() {
+    let mut s = tab("Fields");
+    s.step("click \"Answer me\"").unwrap();
+    s.step("until \"An answer can\"").unwrap();
+    s.step("click \"Stop\"").unwrap();
+    let so_far = s.find("#answer").unwrap().name;
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    s.wait(0.1);
+    assert_eq!(s.find("#answer").unwrap().name, so_far, "nothing arrives once it is stopped");
+    s.step("click \"Answer me\"").unwrap();
+    s.step("until \"half way.\"").unwrap();
+    s.step("until button \"Answer me\"").unwrap();
+}
+
+#[test]
+fn what_is_suggested_never_covers_the_field() {
+    let mut s = tab("Fields");
+    for size in ["size 700x640", "size 700x420", "size 700x700, rtl"] {
+        s.set(size).unwrap();
+        s.fill("#city", "a").unwrap();
+        let (field, list) = (s.find("#city").unwrap().rect, s.find("#suggestions").unwrap().rect);
+        assert!(list.intersect(field).area() <= 0.0, "{size}: {list:?} over {field:?}");
+    }
+}
+
+#[test]
+fn a_line_starts_on_the_right_when_reading_does() {
+    let ink = |s: &mut Session, what: &str| {
+        let r = s.find(what).unwrap().visible;
+        let p = s.picture();
+        let at = |x: f64| {
+            let k = (r.center().y as usize * usize::from(p.width) + x as usize) * 4;
+            p.rgba[k..k + 3].to_vec()
+        };
+        let ground = at(r.x0 + 3.0);
+        let xs: Vec<f64> = (r.x0 as i32 + 3..r.x1 as i32 - 3).map(f64::from).filter(|x| at(*x) != ground).collect();
+        (xs[0] - r.x0, r.x1 - xs[xs.len() - 1])
+    };
+    let mut s = tab("Fields");
+    s.fill("#city", "ro").unwrap();
+    let (left, right) = ink(&mut s, "list-box-option \"Cairo\"");
+    assert!(left < 20.0 && right > 100.0, "{left} {right}");
+    s.set("rtl").unwrap();
+    let (left, right) = ink(&mut s, "list-box-option \"Cairo\"");
+    assert!(right < 20.0 && left > 100.0, "{left} {right}");
+}

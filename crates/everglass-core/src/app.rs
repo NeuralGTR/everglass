@@ -1,6 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -157,9 +157,12 @@ pub(crate) enum Effect {
 
 pub(crate) type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
 
+/// A message from another thread, and whether the work it comes from was stopped.
+pub(crate) type Sent<M> = (Option<Arc<AtomicBool>>, M);
+
 /// Sends messages to the app from another thread.
 pub struct Proxy<M> {
-    pub(crate) tx: Sender<M>,
+    pub(crate) tx: Sender<Sent<M>>,
     pub(crate) waker: Waker,
 }
 
@@ -172,11 +175,70 @@ impl<M> Clone for Proxy<M> {
 impl<M> Proxy<M> {
     /// False when the app is gone.
     pub fn send(&self, m: M) -> bool {
-        let sent = self.tx.send(m).is_ok();
+        self.pass(None, m)
+    }
+
+    fn pass(&self, from: Option<Arc<AtomicBool>>, m: M) -> bool {
+        let sent = self.tx.send((from, m)).is_ok();
         if let Some(wake) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             wake();
         }
         sent
+    }
+}
+
+/// Work that goes on in a thread of its own, from [`Cx::work`].
+pub struct Work<M> {
+    proxy: Proxy<M>,
+    stop: Arc<AtomicBool>,
+}
+
+impl<M> Work<M> {
+    /// Sends the app a message. False when the work was stopped or the app is gone: then it is time to return.
+    pub fn send(&self, m: M) -> bool {
+        !self.stopped() && self.proxy.pass(Some(self.stop.clone()), m)
+    }
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// A message that comes later.
+pub(crate) struct Timer<M> {
+    pub at: f64,
+    pub key: Option<String>,
+    /// It comes again after so many seconds.
+    pub every: Option<f64>,
+    pub m: M,
+}
+
+/// What an update did to timers and work, in order.
+pub(crate) enum Later<M> {
+    Timer(Timer<M>),
+    Work(String, Arc<AtomicBool>),
+    Stop(String),
+}
+
+/// The work that goes on, by its key. It is told to stop when the app ends.
+#[derive(Default)]
+pub(crate) struct Running(HashMap<String, Arc<AtomicBool>>);
+
+impl Running {
+    pub fn stop(&mut self, key: &str) {
+        if let Some(stop) = self.0.remove(key) {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+    pub fn begin(&mut self, key: String, stop: Arc<AtomicBool>) {
+        // What nobody else holds has ended.
+        self.0.retain(|_, s| Arc::strong_count(s) > 1);
+        self.0.insert(key, stop);
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.values().for_each(|s| s.store(true, Ordering::SeqCst));
     }
 }
 
@@ -185,7 +247,7 @@ pub struct Cx<M> {
     pub(crate) now: f64,
     pub(crate) proxy: Proxy<M>,
     pub(crate) tasks: Arc<AtomicUsize>,
-    pub(crate) timers: Vec<(f64, M)>,
+    pub(crate) later: Vec<Later<M>>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) asks: Vec<Asked<M>>,
     pub(crate) focus: Option<String>,
@@ -206,11 +268,12 @@ pub(crate) struct Shared<A: App> {
     pub app: A,
     /// Goes up with every message, so each window knows when to look again.
     pub version: u64,
-    pub timers: Vec<(f64, A::Msg)>,
+    pub timers: Vec<Timer<A::Msg>>,
+    pub running: Running,
     pub effects: Vec<Effect>,
     pub asks: VecDeque<Asked<A::Msg>>,
     pub proxy: Proxy<A::Msg>,
-    pub rx: Receiver<A::Msg>,
+    pub rx: Receiver<Sent<A::Msg>>,
     pub tasks: Arc<AtomicUsize>,
     pub text: TextEngine,
 }
@@ -222,7 +285,35 @@ impl<M: Send + 'static> Cx<M> {
     }
     /// Sends a message later, on the app's clock.
     pub fn after(&mut self, seconds: f64, m: M) {
-        self.timers.push((self.now + seconds, m));
+        self.later.push(Later::Timer(Timer { at: self.now + seconds, key: None, every: None, m }));
+    }
+    /// Sends a message later, unless this or [`stop`](Self::stop) is called with the same key before: what is done once
+    /// someone stops typing.
+    pub fn after_quiet(&mut self, key: impl Into<String>, seconds: f64, m: M) {
+        let key = key.into();
+        self.later.push(Later::Stop(key.clone()));
+        self.later.push(Later::Timer(Timer { at: self.now + seconds, key: Some(key), every: None, m }));
+    }
+    /// Sends a message every so many seconds, on the app's clock, until [`stop`](Self::stop) with the same key. Starting it
+    /// again starts it over. When the app couldn't run for a while it comes once, not for every time it was missed.
+    pub fn every(&mut self, key: impl Into<String>, seconds: f64, m: M) {
+        let (key, seconds) = (key.into(), seconds.max(0.001));
+        self.later.push(Later::Stop(key.clone()));
+        self.later.push(Later::Timer(Timer { at: self.now + seconds, key: Some(key), every: Some(seconds), m }));
+    }
+    /// Starts work on another thread that may take long and send many messages: a download, a socket, an answer that comes
+    /// word by word. It stops what was started with the same key before. Once it is stopped nothing it sent arrives any more.
+    pub fn work(&mut self, key: impl Into<String>, work: impl FnOnce(&Work<M>) + Send + 'static) {
+        let key = key.into();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.later.push(Later::Stop(key.clone()));
+        self.later.push(Later::Work(key, stop.clone()));
+        let w = Work { proxy: self.proxy.clone(), stop };
+        std::thread::spawn(move || work(&w));
+    }
+    /// Stops the timer or the work with this key. Work finds out from [`Work::send`] or [`Work::stopped`].
+    pub fn stop(&mut self, key: impl Into<String>) {
+        self.later.push(Later::Stop(key.into()));
     }
     pub fn proxy(&self) -> Proxy<M> {
         self.proxy.clone()

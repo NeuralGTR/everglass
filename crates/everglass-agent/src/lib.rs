@@ -380,6 +380,16 @@ impl Session {
                 }
             }
             Step::Wait(s) => self.wait(*s),
+            Step::Until(s) => {
+                let start = Instant::now();
+                while let Err(e) = self.find(s) {
+                    if start.elapsed() > Duration::from_secs(10) {
+                        return Err(format!("Waited ten seconds. {e}"));
+                    }
+                    std::thread::sleep(Duration::from_secs_f64(FRAME));
+                    self.wait(FRAME);
+                }
+            }
             Step::Set(what) => {
                 let env = situation(self.app().env(), what)?;
                 self.app().set_env(env);
