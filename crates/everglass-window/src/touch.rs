@@ -49,6 +49,12 @@ impl Touches {
                 app.handle(Input::Leave);
                 self.finger = None;
             }
+            // One that rested on something that can be carried picks it up.
+            (TouchPhase::Moved, Some(f)) if f.id == id && !f.scrolling && now - f.since > HOLD && app.carries(f.from) => {
+                f.drags = true;
+                app.handle(Input::Down { at: f.from, clicks: 1, shift: false });
+                app.handle(Input::Move(p));
+            }
             (TouchPhase::Moved, Some(f)) if f.id == id => {
                 f.scrolling |= (p - f.from).hypot() > SLIP;
                 if f.scrolling {

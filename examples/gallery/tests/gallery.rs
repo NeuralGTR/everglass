@@ -544,3 +544,14 @@ fn a_program_is_searched_and_edited_with_its_colours() {
     assert!(s.app().paint(PaintMode::Screen) != plain, "what is searched for is marked");
     assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
 }
+
+#[test]
+fn cards_are_carried_across_a_board() {
+    let mut s = tab("Board");
+    s.step("carry \"Buy flour\" to #Done").unwrap();
+    s.step("carry \"Water the plants\" above \"Bake the bread\"").unwrap();
+    let left = |s: &mut everglass::agent::Session, name: &str| s.find(&format!("list-item {name:?}")).unwrap().rect;
+    let (flour, plants, bread) = (left(&mut s, "Buy flour"), left(&mut s, "Water the plants"), left(&mut s, "Bake the bread"));
+    assert!(flour.x0 > bread.x0 && plants.x0 == bread.x0 && plants.y0 < bread.y0);
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
+}

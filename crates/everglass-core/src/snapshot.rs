@@ -56,6 +56,7 @@ impl Change {
             }
             let mut what = Vec::new();
             for (was, is, yes, no) in [
+                (o.carried, n.carried, "carried", "put down"),
                 (o.focused, n.focused, "focused", "not focused"),
                 (o.disabled, n.disabled, "disabled", "enabled"),
                 (o.checked == Some(true), n.checked == Some(true), "on", "off"),
@@ -147,6 +148,14 @@ impl std::fmt::Display for NodeInfo {
         if self.takes_text && self.value.is_none() {
             marks.push("takes keys".to_owned());
         }
+        if self.carried {
+            marks.push("carried".to_owned());
+        } else if self.carries {
+            marks.push("can be carried".to_owned());
+        }
+        if self.takes {
+            marks.push("takes what is carried".to_owned());
+        }
         if self.focused {
             marks.push("focused".to_owned());
         }
@@ -195,6 +204,7 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
         Kind::Code { .. } => Role::MultilineTextInput,
         Kind::List { .. } => Role::List,
         Kind::Image { .. } | Kind::Icon { .. } => Role::Image,
+        Kind::Box if n.el.carries.is_some() => Role::ListItem,
         Kind::Box if n.el.scroll => Role::ScrollView,
         Kind::Box => Role::GenericContainer,
     }
@@ -219,7 +229,10 @@ impl<A: App> Runtime<A> {
         if let Kind::Input { placeholder, .. } = &n.el.kind {
             return placeholder.clone();
         }
-        if pressable(n) || matches!(n.el.kind, Kind::Text(_)) || matches!(n.el.role, Some(Role::MenuItem | Role::Tab | Role::ListBoxOption))
+        if pressable(n)
+            || n.el.carries.is_some()
+            || matches!(n.el.kind, Kind::Text(_))
+            || matches!(n.el.role, Some(Role::MenuItem | Role::Tab | Role::ListBoxOption))
         {
             let mut words = Vec::new();
             self.words(i, &mut words);
@@ -252,6 +265,9 @@ impl<A: App> Runtime<A> {
             source: n.el.source,
             pressable: pressable(n),
             takes_text: takes_text(n),
+            carries: n.el.carries.is_some(),
+            takes: n.el.takes.is_some(),
+            carried: self.carry.as_ref().is_some_and(|c| c.held && c.id == n.id),
             focused: self.focused == Some(n.id),
             disabled: n.disabled,
             checked: n.el.checked,

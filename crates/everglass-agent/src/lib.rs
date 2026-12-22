@@ -11,13 +11,13 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Theme, Vec2,
+    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Theme, Vec2,
     WheelUnit,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
 pub use record::Recorder;
-pub use step::Step;
+pub use step::{Place, Step};
 
 /// An app in the hands of an agent or a test. Its clock only moves when it is told to.
 pub struct Session {
@@ -177,7 +177,7 @@ impl Session {
         // The words in a button are found as the button.
         if found.len() > 1 && kind.is_empty() {
             let all = found.clone();
-            found.retain(|n| !all.iter().any(|b| b.pressable && within(&nodes, n, b.id)));
+            found.retain(|n| !all.iter().any(|b| (b.pressable || b.carries) && within(&nodes, n, b.id)));
         }
         match found.as_slice() {
             [one] => Ok((*one).clone()),
@@ -298,6 +298,7 @@ impl Session {
                 }
                 self.app().handle(Input::Up(at + Vec2::new(*x, *y)));
             }
+            Step::Carry(s, place, to) => self.carry(s, *place, to)?,
             Step::Put(s, v) => {
                 let n = self.find(s)?;
                 let r = n.range.ok_or_else(|| format!("{n} has no number to set."))?;
@@ -385,6 +386,41 @@ impl Session {
         Ok(())
     }
 
+    /// Picks something up and lets it go, with the pointer, where a person could.
+    fn carry(&mut self, what: &str, place: Place, to: &str) -> Result<(), String> {
+        let target = self.find(to)?;
+        let (n, at) = self.reach(what)?;
+        self.app().handle(Input::Move(at));
+        self.app().handle(Input::Down { at, clicks: 1, shift: false });
+        self.app().handle(Input::Move(at + Vec2::new(4.0, 4.0)));
+        if self.app().carrying().is_none_or(|c| c.0 != n.id) {
+            self.app().handle(Input::Up(at));
+            return Err(format!("{n} can't be carried."));
+        }
+        self.app().reveal(target.id);
+        let across = [0.5, 0.1, 0.9, 0.3, 0.7];
+        let down: &[f64] = match place {
+            Place::On => &[0.5, 0.9, 0.1, 0.7, 0.3, 0.97, 0.03],
+            Place::Above => &[0.25, 0.1],
+            Place::Below => &[0.75, 0.9],
+        };
+        for (y, x) in down.iter().flat_map(|y| across.iter().map(move |x| (*y, *x))) {
+            // Things may make room while it is held over them.
+            let Some(t) = self.app().nodes().into_iter().find(|t| t.id == target.id) else { break };
+            let to = Point::new(t.rect.x0 + t.rect.width() * x, t.rect.y0 + t.rect.height() * y);
+            if t.visible.contains(to) {
+                self.app().handle(Input::Move(to));
+                if self.app().carrying().is_some_and(|c| c.1 == Some(t.id)) {
+                    self.app().handle(Input::Up(to));
+                    return Ok(());
+                }
+            }
+        }
+        self.app().handle(Input::Key { key: Key::Escape, mods: Mods::default() });
+        self.app().handle(Input::Up(at));
+        Err(format!("{target} doesn't take {n}, or is covered."))
+    }
+
     fn paste(&mut self, what: Pasted) -> Result<(), String> {
         if !self.app().takes_things() {
             return Err("Nothing takes files or pictures where the keyboard is. Click where they go first.".into());
@@ -434,7 +470,7 @@ impl Session {
         for n in nodes.iter().skip(1) {
             let above = n.parent.and_then(|p| depths.iter().rev().find(|d| d.0 == p)).map_or(0, |d| d.1);
             // The words of something that is named by them, and boxes that only arrange, say nothing new.
-            let named = n.role == Role::Label && nodes.iter().any(|b| b.pressable && within(&nodes, n, b.id));
+            let named = n.role == Role::Label && nodes.iter().any(|b| (b.pressable || b.carries) && within(&nodes, n, b.id));
             let quiet = n.role == Role::GenericContainer && n.key.is_none() && n.name.is_empty();
             if named || quiet {
                 depths.push((n.id, above));

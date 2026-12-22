@@ -102,6 +102,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
 | What a terminal needs: lines of letters in columns, wide ones and other fonts too, any number of them, selected and copied; taking what is typed and pasted; knowing how many letters fit | tested without a window; not yet tried by hand |
 | Files and pictures pasted; files dropped, and shown where they would go while held | tested without a window; not yet tried by hand. No dropped files on Wayland |
+| Things carried from place to place in a window, with the pointer, the arrow keys, a screen reader or by an agent | tested without a window; not yet tried by hand, or with a finger. Nothing is dragged out to other apps |
 | Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers | connected through AccessKit; not yet tried with each reader |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |

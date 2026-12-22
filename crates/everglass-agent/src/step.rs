@@ -1,3 +1,12 @@
+/// Where something is let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    On,
+    /// On the upper half: in a list, before it.
+    Above,
+    Below,
+}
+
 /// One thing done to an app. Written as a line of text, so a session can be kept and played again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -12,6 +21,8 @@ pub enum Step {
     Hover(String),
     /// By so many pixels right and down.
     Drag(String, f64, f64),
+    /// Picks up an element and lets it go on another one, or on its upper or lower half.
+    Carry(String, Place, String),
     /// Sets the number of a slider.
     Put(String, f64),
     /// Lets files go over an element.
@@ -32,13 +43,22 @@ pub enum Step {
     Close,
 }
 
+/// `#a above #b`, where the words between are not in quotes.
+fn carry(s: &str) -> Option<Step> {
+    let words = [(" to ", Place::On), (" above ", Place::Above), (" below ", Place::Below)];
+    let quoted = |at: usize| s[..at].matches('"').count() % 2 == 1;
+    let (at, word, place) =
+        words.iter().flat_map(|(w, p)| s.match_indices(w).map(move |(at, _)| (at, *w, *p))).find(|(at, ..)| !quoted(*at))?;
+    Some(Step::Carry(s[..at].trim().into(), place, s[at + word.len()..].trim().into()))
+}
+
 fn paths(s: &str) -> Vec<String> {
     s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(Into::into).collect()
 }
 
 impl Step {
     /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `wait 0.5`
-    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `put #volume = 30`,
+    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
     /// `choose File > Save`, `window settings` or `close`.
     pub fn parse(line: &str) -> Result<Step, String> {
@@ -82,6 +102,10 @@ impl Step {
                     _ => return bad("write drag #handle 40 0, in pixels right and down"),
                 }
             }
+            "carry" => match carry(rest) {
+                Some(step) => step,
+                None => return bad("write carry #card to #done, or above or below it"),
+            },
             "put" => match rest.rsplit_once('=').and_then(|(s, v)| Some((s, v.trim().parse().ok()?))) {
                 Some((s, v)) => Step::Put(s.trim().into(), v),
                 None => return bad("write put #volume = 30"),
@@ -96,7 +120,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, right-click, hover, drag, fill, type, key, scroll, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait and set",
+                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait and set",
                 );
             }
         })
@@ -129,6 +153,14 @@ impl std::fmt::Display for Step {
             Step::RightClick(s) => write!(f, "right-click {s}"),
             Step::Hover(s) => write!(f, "hover {s}"),
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),
+            Step::Carry(s, place, to) => {
+                let word = match place {
+                    Place::On => "to",
+                    Place::Above => "above",
+                    Place::Below => "below",
+                };
+                write!(f, "carry {s} {word} {to}")
+            }
             Step::Put(s, v) => write!(f, "put {s} = {v}"),
             Step::Drop(s, p) => write!(f, "drop {s} = {}", p.join(", ")),
             Step::Over(s) => write!(f, "over {}", s.as_deref().unwrap_or_default()),

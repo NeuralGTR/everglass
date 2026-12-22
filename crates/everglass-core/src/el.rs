@@ -8,6 +8,7 @@ use kurbo::{BezPath, Point, Vec2};
 use peniko::Color;
 use taffy::prelude::*;
 
+use crate::carry::Carried;
 use crate::code::CodeLook;
 use crate::draw::Paint;
 use crate::image::Image;
@@ -218,6 +219,8 @@ pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
 }
 
 type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
+type Takes<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
+type OnCarry<M> = Rc<dyn Fn(Option<&Carried>) -> M>;
 type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
 
 pub(crate) struct Popup<M> {
@@ -317,6 +320,9 @@ pub struct El<M> {
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
+    pub(crate) carries: Option<String>,
+    pub(crate) takes: Option<Takes<M>>,
+    pub(crate) on_carry: Option<OnCarry<M>>,
     pub(crate) on_files_over: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_paste: Option<Rc<dyn Fn(Pasted) -> M>>,
     pub(crate) on_text: Option<Rc<dyn Fn(String) -> M>>,
@@ -394,6 +400,9 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         on_hover: None,
         on_drag: None,
         on_drop: None,
+        carries: None,
+        takes: None,
+        on_carry: None,
         on_files_over: None,
         on_paste: None,
         on_text: None,
@@ -966,6 +975,25 @@ impl<M> El<M> {
         self.on_drag = Some(Rc::new(f));
         self
     }
+    /// It can be picked up and let go on an element that [`takes`](Self::takes) it, which gets these words: the card's or
+    /// the file's id. A finger rests on it first. On the keyboard Space picks it up, the arrows and Tab go to where it can
+    /// go, Enter or Space lets it go and Escape puts it back.
+    pub fn carries(mut self, what: impl Into<String>) -> Self {
+        self.carries = Some(what.into());
+        self
+    }
+    /// What to do with something let go on it; None when it doesn't take that. It is asked while something is held over it
+    /// too, so it only says what would be done.
+    pub fn takes(mut self, f: impl Fn(&Carried) -> Option<M> + 'static) -> Self {
+        self.takes = Some(Rc::new(f));
+        self
+    }
+    /// What it [`takes`](Self::takes) is held over it, or no longer is. For showing where it would go; without this a line
+    /// is drawn around the element.
+    pub fn on_carry(mut self, f: impl Fn(Option<&Carried>) -> M + 'static) -> Self {
+        self.on_carry = Some(Rc::new(f));
+        self
+    }
     /// Files were dropped on it.
     pub fn on_drop(mut self, f: impl Fn(Vec<PathBuf>) -> M + 'static) -> Self {
         self.on_drop = Some(Rc::new(f));
@@ -1085,6 +1113,14 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
         });
+        let takes = self.takes.map(|g| {
+            let f = f.clone();
+            Rc::new(move |c: &Carried| g(c).map(&f)) as Takes<N>
+        });
+        let on_carry = self.on_carry.map(|g| {
+            let f = f.clone();
+            Rc::new(move |c: Option<&Carried>| f(g(c))) as OnCarry<N>
+        });
         let on_files_over = self.on_files_over.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
@@ -1125,6 +1161,9 @@ impl<M> El<M> {
             on_hover,
             on_drag,
             on_drop,
+            carries: self.carries,
+            takes,
+            on_carry,
             on_files_over,
             on_paste,
             on_text,

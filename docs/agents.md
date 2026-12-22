@@ -26,6 +26,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `right-click #file` | opens its context menu |
 | `hover #save` | puts the pointer over it, as for a tooltip |
 | `drag #handle 40 0` | drags it so many pixels right and down |
+| `carry #card to #done` | picks it up and lets it go on another element; `above` or `below` instead of `to` means its upper or lower half |
 | `put #volume = 30` | sets the number of a slider |
 | `drop #photos = a.png, b.png` | lets files go over it |
 | `over #photos` | holds files over it without letting go; `over` alone takes them away |

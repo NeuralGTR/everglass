@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use everglass_core::{Drive, Input, Key, Mods, NodeInfo, Pasted, Point};
 
-use crate::{Step, selector};
+use crate::{Place, Step, selector};
 
 /// Writes down what a person does in a window, as steps that [`Session::replay`](crate::Session::replay) does again.
 ///
@@ -48,6 +48,19 @@ impl Recorder {
             Input::Up(at) => {
                 let Some((from, n, s)) = self.down.take() else { return Ok(()) };
                 let by = *at - from;
+                if let Some((id, over)) = app.carrying() {
+                    let find = |id: u64| nodes.iter().find(|n| n.id == id);
+                    if let (Some(n), Some(to)) = (find(id), over.and_then(find)) {
+                        // Between rows the half matters.
+                        let place = match () {
+                            () if !to.carries => Place::On,
+                            () if at.y < to.rect.center().y => Place::Above,
+                            () => Place::Below,
+                        };
+                        self.write(Step::Carry(selector(&nodes, n), place, selector(&nodes, to)))?;
+                    }
+                    return Ok(());
+                }
                 if by.hypot() > 4.0 {
                     self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
                 } else if n.pressable || n.takes_text {

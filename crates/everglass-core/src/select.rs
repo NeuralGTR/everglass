@@ -76,7 +76,9 @@ impl<A: App> Runtime<A> {
 
     fn can_select_in(&self, i: usize) -> bool {
         let said = self.up(i, |n| n.el.selectable.is_some()).and_then(|k| self.nodes[k].el.selectable);
-        said.unwrap_or_else(|| self.up(i, |n| pressable(n) || n.disabled || n.popup_of.is_some() || n.el.on_drag.is_some()).is_none())
+        said.unwrap_or_else(|| {
+            self.up(i, |n| pressable(n) || n.disabled || n.popup_of.is_some() || n.el.on_drag.is_some() || n.el.carries.is_some()).is_none()
+        })
     }
 
     fn words_of(&self, i: usize) -> String {
@@ -376,6 +378,9 @@ impl<A: App> Runtime<A> {
                 source: n.el.source,
                 pressable: true,
                 takes_text: false,
+                carries: false,
+                takes: false,
+                carried: false,
                 focused: self.focused == Some(l.id),
                 disabled: self.up(i, |n| n.disabled).is_some(),
                 checked: None,

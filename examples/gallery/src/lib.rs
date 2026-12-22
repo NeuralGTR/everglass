@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use everglass::prelude::*;
 
+pub mod board;
 pub mod editor;
 pub mod screen;
 
@@ -32,6 +33,7 @@ pub struct Gallery {
     /// What was typed on the screen, and how many letters fit there.
     typed: String,
     room: (usize, usize),
+    pub board: board::Board,
     source: Arc<str>,
     find: String,
     /// What is selected in the source.
@@ -59,6 +61,7 @@ pub enum Msg {
     Typed(String),
     Back,
     Room(usize, usize),
+    Put(String, board::To),
     Source(String),
     Find(String),
     FindNext,
@@ -112,6 +115,7 @@ impl Default for Gallery {
             note: String::new(),
             typed: String::new(),
             room: (0, 0),
+            board: board::Board::default(),
             source: editor::sample().into(),
             find: String::new(),
             caret: 0..0,
@@ -165,6 +169,7 @@ impl App for Gallery {
             Msg::Typed(s) => self.typed.push_str(&s),
             Msg::Back => drop(self.typed.pop()),
             Msg::Room(wide, tall) => self.room = (wide, tall),
+            Msg::Put(card, to) => self.board.put(&card, to),
             Msg::Source(s) => self.source = s.into(),
             Msg::Find(s) => self.find = s,
             Msg::FindNext => {
@@ -220,7 +225,7 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Log"], self.tab, Msg::Tab));
+            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Log"], self.tab, Msg::Tab));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),
@@ -228,6 +233,7 @@ impl App for Gallery {
             3 => self.keys(env),
             4 => self.screen(env),
             5 => editor::editor(env, &self.source, &self.find, &self.caret),
+            6 => board::view(env, &self.board, Msg::Put),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);

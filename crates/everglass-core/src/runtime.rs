@@ -14,6 +14,7 @@ use peniko::Color;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
 use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Notice, Proxy, Shared};
+use crate::carry::Carry;
 use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
 use crate::edit::{DOT, Edit, Outcome};
@@ -125,6 +126,12 @@ pub struct NodeInfo {
     pub pressable: bool,
     /// What is typed goes into it while it is focused.
     pub takes_text: bool,
+    /// It can be picked up and let go somewhere else.
+    pub carries: bool,
+    /// Things can be let go on it.
+    pub takes: bool,
+    /// It is picked up.
+    pub carried: bool,
     pub focused: bool,
     pub disabled: bool,
     pub checked: Option<bool>,
@@ -214,6 +221,10 @@ pub trait Drive {
     fn set_value(&mut self, id: u64, value: f64);
     /// Whether a finger that moves from here drags something, rather than scrolling.
     fn drags(&mut self, at: Point) -> bool;
+    /// Whether what is here can be picked up.
+    fn carries(&mut self, at: Point) -> bool;
+    /// What is picked up, and what it would be let go on.
+    fn carrying(&self) -> Option<(u64, Option<u64>)>;
     /// Whether pressing here and moving drags the window.
     fn moves_window(&mut self, at: Point) -> bool;
     /// Whether the app draws behind the window's title bar.
@@ -251,13 +262,14 @@ pub struct Runtime<A: App> {
     pub(crate) pressed: Option<u64>,
     /// Where the pointer was when it last dragged.
     dragged: Option<Point>,
+    pub(crate) carry: Option<Carry>,
     pub(crate) pointer: Option<Point>,
     pub(crate) tip: Option<Tip>,
     pub(crate) selected: Option<Selected>,
     /// The link that is being pressed.
     link_down: Option<u64>,
     inspect: bool,
-    want_focus: Option<String>,
+    pub(crate) want_focus: Option<String>,
     want_reveal: Option<String>,
     want_insert: Vec<Insert>,
     want_select: Vec<(String, std::ops::Range<usize>)>,
@@ -320,6 +332,7 @@ impl<A: App> Runtime<A> {
             hover: None,
             pressed: None,
             dragged: None,
+            carry: None,
             pointer: None,
             tip: None,
             selected: None,
@@ -1085,6 +1098,8 @@ impl<A: App> Runtime<A> {
                 || e.on_hover.is_some()
                 || e.on_drop.is_some()
                 || e.on_files_over.is_some()
+                || e.carries.is_some()
+                || e.takes.is_some()
                 || e.on_text.is_some()
                 || e.moves_window
                 || e.tooltip.is_some();
@@ -1276,6 +1291,9 @@ impl<A: App> Runtime<A> {
     }
 
     fn key(&mut self, key: Key, mods: Mods) {
+        if self.key_in_carry(&key, mods.shift) {
+            return;
+        }
         // The element the keyboard is on, and what it is in, come first.
         let mut at = self.focused.and_then(|id| self.index(id).or_else(|| Some(self.link(id)?.0)));
         while let Some(i) = at {
@@ -1358,6 +1376,12 @@ impl<A: App> Runtime<A> {
                 }
                 self.selected = None;
             }
+            Key::Enter | Key::Char(' ')
+                if mods == Mods::default()
+                    && on.is_some_and(|i| self.nodes[i].el.carries.is_some() && (key != Key::Enter || !pressable(&self.nodes[i]))) =>
+            {
+                return self.pick_up_by_key(on.unwrap_or_default());
+            }
             Key::Enter | Key::Char(' ') if on.is_some_and(|i| self.field().is_none() && pressable(&self.nodes[i])) => {
                 return self.press(on.unwrap_or_default());
             }
@@ -1412,6 +1436,7 @@ impl<A: App> Runtime<A> {
         self.tip = None;
         self.selected = None;
         self.link_down = None;
+        self.put_back();
         if self.inspect {
             return self.inspected(at);
         }
@@ -1430,6 +1455,9 @@ impl<A: App> Runtime<A> {
         self.pressed = target.map(|i| self.nodes[i].id);
         self.focused = self.pressed.filter(|id| self.can_focus(*id));
         self.drag(at, Phase::Start);
+        if let Some(i) = hit.filter(|_| target.is_some_and(|t| self.nodes[t].el.on_drag.is_none() && !takes_text(&self.nodes[t]))) {
+            self.press_carrier(i, at);
+        }
         // What a terminal shows can be selected, and it has the keyboard too.
         if target.is_none() || typist && hit.is_some_and(|i| self.selectable(i)) {
             self.start_selecting(at, clicks);
@@ -1456,6 +1484,9 @@ impl<A: App> Runtime<A> {
 
     fn moved(&mut self, at: Point) {
         self.pointer = Some(at);
+        if self.carry_to(at) {
+            return;
+        }
         let hover = self.hit(at).map(|i| self.nodes[i].id);
         if hover != self.hover {
             self.hover = hover;
@@ -1512,7 +1543,7 @@ impl<A: App> Runtime<A> {
         o
     }
 
-    fn paint_node(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
+    pub(crate) fn paint_node(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
         let n = &self.nodes[i];
         let motion = self.states.get(&n.id).and_then(|s| s.motion.as_ref()).filter(|_| n.el.motion.is_some());
         let moved = moved + motion.map_or(Vec2::ZERO, |m| Vec2::new(m.x.x, m.y.x));
@@ -1526,6 +1557,7 @@ impl<A: App> Runtime<A> {
         }
         let opacity =
             look.opacity * motion.map_or(1.0, |m| (1.0 + m.opacity.x) as f32).clamp(0.0, 1.0) * if n.el.disabled { 0.5 } else { 1.0 };
+        let opacity = if self.carry.as_ref().is_some_and(|c| c.held && c.id == n.id) { opacity * 0.35 } else { opacity };
         let opacity = match n.el.pulse.filter(|_| !self.env.reduced_motion) {
             Some((each, late)) => opacity * (0.65 + 0.35 * ((self.now + late) / each * std::f64::consts::TAU).cos() as f32),
             None => opacity,
@@ -1744,7 +1776,7 @@ pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
-    !n.disabled && (pressable(n) || takes_text(n) || n.el.on_set.is_some())
+    !n.disabled && (pressable(n) || n.el.carries.is_some() || takes_text(n) || n.el.on_set.is_some())
 }
 
 pub(crate) fn takes_text<M>(n: &Node<M>) -> bool {
@@ -1829,6 +1861,12 @@ impl<A: App> Drive for Runtime<A> {
                 self.retarget();
             }
             Input::Up(at) => {
+                if self.let_go() {
+                    self.hover = self.hit(at).map(|i| self.nodes[i].id);
+                    self.refresh();
+                    self.retarget();
+                    return;
+                }
                 self.drag(at, Phase::End);
                 if let Some(s) = &mut self.selected {
                     s.dragging = false;
@@ -1931,6 +1969,7 @@ impl<A: App> Drive for Runtime<A> {
         self.ghosts.retain(|g| !g.left.settled(0.005));
         self.show_tip();
         self.scroll_while_selecting(dt);
+        self.scroll_while_carrying(dt);
         loop {
             let next = {
                 let mut s = self.shared.borrow_mut();
@@ -1971,6 +2010,7 @@ impl<A: App> Drive for Runtime<A> {
         self.refresh();
         !self.ghosts.is_empty()
             || self.selecting_past_edge()
+            || self.carrying_past_edge()
             || self.code_past_edge().is_some()
             || self.states.values_mut().filter_map(|s| s.motion.as_mut()).any(|m| m.parts().any(|(o, _)| *o != Offset::default()))
     }
@@ -1993,6 +2033,7 @@ impl<A: App> Drive for Runtime<A> {
         for g in &self.ghosts {
             self.paint_ghost(g, mode, &mut c);
         }
+        self.paint_carried(mode, &mut c);
         if self.inspect {
             self.paint_inspector(&mut c);
         }
@@ -2033,6 +2074,13 @@ impl<A: App> Drive for Runtime<A> {
                 if let Some(range) = self.nodes[i].el.range {
                     self.set_number(i, range.value + (range.max - range.min) * by);
                 }
+            }
+            (Action::Click, _) if self.carry.as_ref().is_some_and(|c| c.held && c.id != id) && self.nodes[i].el.takes.is_some() => {
+                self.let_go_on(i);
+            }
+            (Action::Click, _) if self.nodes[i].el.carries.is_some() && !pressable(&self.nodes[i]) => {
+                self.put_back();
+                self.pick_up_by_key(i);
             }
             (Action::Click, _) => self.press(i),
             (Action::Focus, _) => Drive::focus(self, id),
@@ -2156,6 +2204,9 @@ impl<A: App> Drive for Runtime<A> {
 
     fn pointer(&mut self) -> Pointer {
         self.refresh();
+        if self.carry.as_ref().is_some_and(|c| c.held) {
+            return Pointer::Grabbing;
+        }
         let Some(at) = self.pointer else { return Pointer::Arrow };
         if self.link_at(at).is_some() {
             return Pointer::Hand;
@@ -2226,6 +2277,13 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn merged_title_bar(&self) -> bool {
         self.shared.borrow().app.merged_title_bar()
+    }
+    fn carries(&mut self, at: Point) -> bool {
+        self.refresh();
+        self.hit(at).and_then(|i| self.up(i, |n| n.el.carries.is_some() && !n.disabled)).is_some()
+    }
+    fn carrying(&self) -> Option<(u64, Option<u64>)> {
+        self.carry.as_ref().filter(|c| c.held).map(|c| (c.id, c.over))
     }
     fn drags(&mut self, at: Point) -> bool {
         self.refresh();

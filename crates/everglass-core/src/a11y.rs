@@ -49,7 +49,8 @@ impl<A: App> Runtime<A> {
             if let Some(on) = info.checked {
                 a.set_toggled(if on { Toggled::True } else { Toggled::False });
             }
-            if info.pressable && !info.disabled {
+            let lands = info.takes && self.carry.as_ref().is_some_and(|c| c.held);
+            if (info.pressable || info.carries || lands) && !info.disabled {
                 a.add_action(Action::Click);
             }
             if crate::runtime::focusable(n) {
