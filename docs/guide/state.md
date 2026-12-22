@@ -147,3 +147,33 @@ let mut s = everglass::test(Two::default());
 s.click("button \"More dogs\"").unwrap();
 assert!(s.find("label \"1 dogs\"").is_ok() && s.find("label \"0 cats\"").is_ok());
 ```
+
+## A thousand parts of which one changes
+
+Each change makes the whole view again. That costs about a microsecond for a small row, so it only matters with many hundreds of them. For a long list whose rows are as tall as each other, `list` makes only the ones in sight. For others there is `keep`: the element is only made again when what it is made of has changed.
+
+```rust
+use everglass::prelude::*;
+
+struct Inbox(Vec<(u32, String, bool)>);
+
+impl App for Inbox {
+    type Msg = u32;
+    fn update(&mut self, id: u32, _: &mut Cx<u32>) {
+        self.0.iter_mut().filter(|m| m.0 == id).for_each(|m| m.2 = true);
+    }
+    fn view(&self, _: &Env) -> El<u32> {
+        self.0.iter().fold(col().scroll(), |page, (id, title, read)| {
+            page.keep(id.to_string(), (title, read), || {
+                row().on_press(*id).child(text(title.clone())).maybe(read.then(|| text("read")))
+            })
+        })
+    }
+}
+
+let mut s = everglass::test(Inbox((0..1000).map(|i| (i, format!("Letter {i}"), false)).collect()));
+s.click("#3").unwrap();
+assert!(s.find("label \"read\"").is_ok());
+```
+
+The first part is the key, the second is everything the third uses besides `env`. A debug build makes the element anyway and panics when something was left out, so a test finds it.

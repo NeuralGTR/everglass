@@ -327,7 +327,7 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn find_links(&mut self) {
-        for i in 0..self.nodes.len() {
+        for i in self.special.clone() {
             let n = &self.nodes[i];
             let Kind::Text(spans) = &n.el.kind else { continue };
             if n.secret || !spans.iter().any(|s| s.link.is_some()) {

@@ -417,7 +417,7 @@ impl Code {
 /// The text of an editor with what an input method is writing in it, line by line.
 impl<A: App> Runtime<A> {
     pub(crate) fn code(&self, i: usize) -> Option<&Code> {
-        matches!(self.nodes[i].el.kind, Kind::Code { .. }).then(|| self.states.get(&self.nodes[i].id))?.map(|s| &s.code)
+        matches!(self.nodes[i].el.kind, Kind::Code { .. }).then(|| self.states.get(&self.nodes[i].id))?.map(|s| &*s.code)
     }
 
     fn code_look(&self, i: usize) -> Option<&CodeLook> {
@@ -508,7 +508,7 @@ impl<A: App> Runtime<A> {
 
     /// Scrolls editors whose caret moved until it can be seen.
     pub(crate) fn follow_carets(&mut self) {
-        for i in 0..self.nodes.len() {
+        for i in self.special.clone() {
             if !self.code(i).is_some_and(|c| c.follow) {
                 continue;
             }

@@ -1,3 +1,7 @@
+use rustc_hash::{FxHashMap as HashMap, FxHasher};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::panic::Location;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -484,27 +488,162 @@ pub struct Made<M> {
     pub(crate) role: Option<Role>,
     pub(crate) label: Option<String>,
     pub(crate) press: Option<M>,
-    pub(crate) press_with: Option<Rc<dyn Fn(Mods) -> M>>,
     pub(crate) many: bool,
     pub(crate) input: Option<Rc<dyn Fn(String) -> M>>,
+    /// It is what a field suggests: it is in front, and leaves the keyboard where it is.
+    pub(crate) beside: bool,
+    pub(crate) shy: bool,
+    pub(crate) group: bool,
+    pub(crate) paused: bool,
+    pub(crate) live: bool,
+    pub(crate) baseline: bool,
+    pub(crate) pointer: Option<Pointer>,
+    pub(crate) selectable: Option<bool>,
+    pub(crate) stays_open: bool,
+    pub(crate) passive: bool,
+    pub(crate) target: bool,
+    pub(crate) moves_window: bool,
+    pub(crate) scroll_x: bool,
+    pub(crate) clip: bool,
+    pub(crate) is_stack: bool,
+    pub(crate) disabled: bool,
+    pub(crate) checked: Option<bool>,
+    pub(crate) secret: bool,
+    pub(crate) scroll: bool,
+    pub(crate) stick_to_end: bool,
+    pub(crate) layer: bool,
+    pub(crate) autofocus: bool,
+    pub(crate) children: Vec<El<M>>,
+    /// The number of what it was made of, for one that [`El::keep`] made.
+    pub(crate) kept: Option<u64>,
+    /// Instead of an element: where the one from last time is, and how many are in it.
+    pub(crate) again: Option<Again<M>>,
+    /// It was built before, so what a build changes about it is changed already.
+    pub(crate) built: bool,
+    /// What few elements have. It is only there when something in it was set.
+    pub(crate) more: Option<Box<More<M>>>,
+}
+
+impl<M> std::ops::Deref for Made<M> {
+    type Target = More<M>;
+    fn deref(&self) -> &More<M> {
+        self.more.as_deref().unwrap_or(const { &More::NONE })
+    }
+}
+
+impl<M> std::ops::DerefMut for Made<M> {
+    fn deref_mut(&mut self) -> &mut More<M> {
+        self.more.get_or_insert_with(|| Box::new(More::NONE))
+    }
+}
+
+impl<M> More<M> {
+    const NONE: Self = Self {
+        press_with: None,
+        submit: None,
+        commit: None,
+        suggests: None,
+        active: None,
+        step: None,
+        parts: None,
+        film: None,
+        act: None,
+        on_zoom: None,
+        dismiss: None,
+        popup: None,
+        tooltip: None,
+        on_link: None,
+        on_hover: None,
+        on_drag: None,
+        on_drop: None,
+        on_rows: None,
+        follow: None,
+        focus: None,
+        sorted: None,
+        level: None,
+        expanded: None,
+        carries: None,
+        takes: None,
+        on_carry: None,
+        on_files_over: None,
+        on_paste: None,
+        on_text: None,
+        on_letters: None,
+        on_select: None,
+        whole: Vec::new(),
+        on_key: None,
+        range: None,
+        on_set: None,
+        pulse: None,
+        anchor: None,
+        exit: None,
+        enter: None,
+        motion: None,
+        lines: None,
+        allow: Vec::new(),
+    };
+}
+
+/// Stands for an element that is the same as last time.
+pub(crate) struct Again<M> {
+    /// Where it was among all elements, and how many there are with those in it.
+    pub at: (usize, usize),
+    /// In debug builds it is made all the same, to see whether it really is the same.
+    pub new: Option<El<M>>,
+}
+
+/// The elements of the last build that can be kept.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// By the number of what they were made of: where it was, and how many elements with those in it.
+    at: HashMap<u64, (usize, usize)>,
+    /// Whether some are in others.
+    nested: bool,
+    /// Those that are kept, from where to where.
+    taken: BTreeMap<usize, usize>,
+}
+
+impl Known {
+    pub fn new(at: HashMap<u64, (usize, usize)>, nested: bool) -> Self {
+        Self { at, nested, taken: BTreeMap::new() }
+    }
+
+    /// Each can be there once, on its own or in another one that is kept.
+    fn take(&mut self, number: u64) -> Option<(usize, usize)> {
+        let (from, many) = self.at.remove(&number)?;
+        if !self.nested {
+            return Some((from, many));
+        }
+        let before = self.taken.range(..=from).next_back().is_some_and(|(_, end)| *end > from);
+        let inside = self.taken.range(from..).next().is_some_and(|(start, _)| *start < from + many);
+        if before || inside {
+            return None;
+        }
+        self.taken.insert(from, from + many);
+        Some((from, many))
+    }
+}
+
+thread_local! {
+    /// What the window that is being built can keep.
+    pub(crate) static KNOWN: RefCell<Known> = RefCell::default();
+}
+
+/// What few elements have, kept apart so that the others stay small.
+#[doc(hidden)]
+pub struct More<M> {
+    pub(crate) press_with: Option<Rc<dyn Fn(Mods) -> M>>,
     pub(crate) submit: Option<M>,
     pub(crate) commit: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) suggests: Option<Suggests<M>>,
-    /// It is what a field suggests: it is in front, and leaves the keyboard where it is.
-    pub(crate) beside: bool,
     /// The key of the part the keyboard is on.
     pub(crate) active: Option<String>,
     pub(crate) step: Option<f64>,
-    pub(crate) shy: bool,
-    pub(crate) group: bool,
     pub(crate) parts: Option<Parts>,
     /// The frames, for a picture that moves, and whether it stands still.
     pub(crate) film: Option<Film>,
-    pub(crate) paused: bool,
     pub(crate) act: Option<Act>,
     pub(crate) on_zoom: Option<Rc<dyn Fn(Zoom) -> M>>,
-    pub(crate) live: bool,
-    pub(crate) baseline: bool,
     pub(crate) dismiss: Option<M>,
     pub(crate) popup: Option<Popup<M>>,
     pub(crate) tooltip: Option<String>,
@@ -532,32 +671,15 @@ pub struct Made<M> {
     pub(crate) on_key: Option<OnKey<M>>,
     pub(crate) range: Option<Range>,
     pub(crate) on_set: Option<Rc<dyn Fn(f64) -> M>>,
-    pub(crate) pointer: Option<Pointer>,
-    pub(crate) selectable: Option<bool>,
-    pub(crate) stays_open: bool,
-    pub(crate) passive: bool,
-    pub(crate) target: bool,
-    pub(crate) moves_window: bool,
     /// Seconds a wave takes, and how far into it this starts.
     pub(crate) pulse: Option<(f64, f64)>,
     pub(crate) anchor: Option<Anchor>,
     pub(crate) exit: Option<Enter>,
     /// Its rows are lines of text in its own font, and whether one goes on in the next.
     pub(crate) lines: Option<Lines>,
-    pub(crate) scroll_x: bool,
-    pub(crate) clip: bool,
-    pub(crate) is_stack: bool,
-    pub(crate) disabled: bool,
-    pub(crate) checked: Option<bool>,
-    pub(crate) secret: bool,
-    pub(crate) scroll: bool,
-    pub(crate) stick_to_end: bool,
-    pub(crate) layer: bool,
-    pub(crate) autofocus: bool,
     pub(crate) motion: Option<Spring>,
     pub(crate) enter: Option<Enter>,
     pub(crate) allow: Vec<(crate::Rule, &'static str)>,
-    pub(crate) children: Vec<El<M>>,
 }
 
 #[track_caller]
@@ -593,59 +715,20 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         role: None,
         label: None,
         press: None,
-        press_with: None,
         many: false,
         input: None,
-        submit: None,
-        commit: None,
-        suggests: None,
         beside: false,
-        active: None,
-        step: None,
         shy: false,
         group: false,
-        parts: None,
-        film: None,
         paused: false,
-        act: None,
-        on_zoom: None,
         live: false,
         baseline: false,
-        dismiss: None,
-        popup: None,
-        tooltip: None,
-        on_link: None,
-        on_hover: None,
-        on_drag: None,
-        on_drop: None,
-        on_rows: None,
-        follow: None,
-        focus: None,
-        sorted: None,
-        level: None,
-        expanded: None,
-        carries: None,
-        takes: None,
-        on_carry: None,
-        on_files_over: None,
-        on_paste: None,
-        on_text: None,
-        on_letters: None,
-        on_select: None,
-        whole: Vec::new(),
-        on_key: None,
-        range: None,
-        on_set: None,
         pointer: None,
         selectable: None,
         stays_open: false,
         passive: false,
         target: false,
         moves_window: false,
-        pulse: None,
-        anchor: None,
-        exit: None,
-        lines: None,
         scroll_x: false,
         clip: false,
         is_stack: false,
@@ -656,9 +739,10 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         stick_to_end: false,
         layer: false,
         autofocus: false,
-        motion: None,
-        enter: None,
-        allow: Vec::new(),
+        kept: None,
+        again: None,
+        built: false,
+        more: None,
         children: Vec::new(),
     }))
 }
@@ -850,6 +934,42 @@ impl<M> El<M> {
     /// Puts several elements in it, after those it has.
     pub fn children(mut self, els: impl IntoIterator<Item = El<M>>) -> Self {
         self.children.extend(els);
+        self
+    }
+    /// Puts an element in it that is only made again when `of` changed: for rows and cards of which there are many.
+    ///
+    /// `of` is everything `make` uses besides the [`Env`](crate::Env), such as `(name, unread)`. What it leaves out
+    /// isn't seen when it changes; debug builds make the element anyway and panic when it shows something else. `key`
+    /// has to be another one for each element that this line of code makes.
+    ///
+    /// It can hold text, pictures, drawings and boxes, also ones that are pressed. One with a field, a list, a menu or a
+    /// tooltip in it is made every time, as without `keep`.
+    ///
+    /// ```
+    /// use everglass_core::{El, col, text};
+    /// let names = ["Ada", "Grace"];
+    /// let page: El<()> = names.iter().fold(col(), |page, name| page.keep(*name, name, || text(*name)));
+    /// ```
+    #[track_caller]
+    pub fn keep(mut self, key: impl Into<String>, of: impl Hash, make: impl FnOnce() -> El<M>) -> Self {
+        let at = Location::caller();
+        let key = key.into();
+        let mut h = FxHasher::default();
+        (at.file(), at.line(), at.column(), &key).hash(&mut h);
+        of.hash(&mut h);
+        let number = h.finish();
+        let known = KNOWN.with_borrow_mut(|k| k.take(number));
+        let mut el = match known {
+            Some(at) => {
+                let mut el = self::make(Kind::Box, FlexDirection::Row);
+                el.again = Some(Again { at, new: cfg!(debug_assertions).then(make) });
+                el
+            }
+            None => make(),
+        };
+        el.kept = Some(number);
+        el.key = Some(key);
+        self.children.push(el);
         self
     }
     /// Adds the child only when there is one.
@@ -1614,121 +1734,147 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
         });
-        let commit = made.commit.map(|g| {
-            let f = f.clone();
-            Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
-        });
-        let suggests = made.suggests.map(|g| {
-            let f = f.clone();
-            Rc::new(move || g().map(|el| el.map(f.clone()))) as Suggests<N>
-        });
-        let on_zoom = made.on_zoom.map(|g| {
-            let f = f.clone();
-            Rc::new(move |z| f(g(z))) as Rc<dyn Fn(Zoom) -> N>
-        });
-        let on_link = made.on_link.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
-        });
-        let on_hover = made.on_hover.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
-        });
-        let on_drag = made.on_drag.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Drag) -> N>
-        });
-        let on_drop = made.on_drop.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
-        });
-        let on_rows = made.on_rows.map(|g| {
-            let f = f.clone();
-            Rc::new(move |r| f(g(r))) as OnRows<N>
-        });
-        let takes = made.takes.map(|g| {
-            let f = f.clone();
-            Rc::new(move |c: &Carried| g(c).map(&f)) as Takes<N>
-        });
-        let on_carry = made.on_carry.map(|g| {
-            let f = f.clone();
-            Rc::new(move |c: Option<&Carried>| f(g(c))) as OnCarry<N>
-        });
-        let on_files_over = made.on_files_over.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
-        });
-        let on_paste = made.on_paste.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Pasted) -> N>
-        });
-        let on_text = made.on_text.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
-        });
-        let on_letters = made.on_letters.map(|g| {
-            let f = f.clone();
-            Rc::new(move |x, y| f(g(x, y))) as Rc<dyn Fn(usize, usize) -> N>
-        });
-        let on_select = made.on_select.map(|g| {
-            let f = f.clone();
-            Rc::new(move |r| f(g(r))) as OnSelect<N>
-        });
-        let on_set = made.on_set.map(|g| {
-            let f = f.clone();
-            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
-        });
-        let on_key = made.on_key.map(|g| {
-            let f = f.clone();
-            Rc::new(move |k: &Key, m| g(k, m).map(&f)) as OnKey<N>
-        });
-        let popup = made.popup.map(|p| {
-            let f = f.clone();
-            Popup {
-                side: p.side,
-                beside: p.beside,
-                room: p.room,
-                end: p.end,
-                context: p.context,
-                make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,
-            }
+        let more = made.more.map(|more| {
+            let m = *more;
+            let commit = m.commit.map(|g| {
+                let f = f.clone();
+                Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
+            });
+            let suggests = m.suggests.map(|g| {
+                let f = f.clone();
+                Rc::new(move || g().map(|el| el.map(f.clone()))) as Suggests<N>
+            });
+            let on_zoom = m.on_zoom.map(|g| {
+                let f = f.clone();
+                Rc::new(move |z| f(g(z))) as Rc<dyn Fn(Zoom) -> N>
+            });
+            let on_link = m.on_link.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
+            });
+            let on_hover = m.on_hover.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
+            });
+            let on_drag = m.on_drag.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Drag) -> N>
+            });
+            let on_drop = m.on_drop.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
+            });
+            let on_rows = m.on_rows.map(|g| {
+                let f = f.clone();
+                Rc::new(move |r| f(g(r))) as OnRows<N>
+            });
+            let takes = m.takes.map(|g| {
+                let f = f.clone();
+                Rc::new(move |c: &Carried| g(c).map(&f)) as Takes<N>
+            });
+            let on_carry = m.on_carry.map(|g| {
+                let f = f.clone();
+                Rc::new(move |c: Option<&Carried>| f(g(c))) as OnCarry<N>
+            });
+            let on_files_over = m.on_files_over.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
+            });
+            let on_paste = m.on_paste.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Pasted) -> N>
+            });
+            let on_text = m.on_text.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
+            });
+            let on_letters = m.on_letters.map(|g| {
+                let f = f.clone();
+                Rc::new(move |x, y| f(g(x, y))) as Rc<dyn Fn(usize, usize) -> N>
+            });
+            let on_select = m.on_select.map(|g| {
+                let f = f.clone();
+                Rc::new(move |r| f(g(r))) as OnSelect<N>
+            });
+            let on_set = m.on_set.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
+            });
+            let on_key = m.on_key.map(|g| {
+                let f = f.clone();
+                Rc::new(move |k: &Key, m| g(k, m).map(&f)) as OnKey<N>
+            });
+            let popup = m.popup.map(|p| {
+                let f = f.clone();
+                Popup {
+                    side: p.side,
+                    beside: p.beside,
+                    room: p.room,
+                    end: p.end,
+                    context: p.context,
+                    make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,
+                }
+            });
+            Box::new(More {
+                press_with: m.press_with.map(|g| {
+                    let f = f.clone();
+                    Rc::new(move |held| f(g(held))) as _
+                }),
+                submit: m.submit.map(&f),
+                commit,
+                suggests,
+                active: m.active,
+                step: m.step,
+                parts: m.parts,
+                film: m.film,
+                act: m.act,
+                on_zoom,
+                dismiss: m.dismiss.map(&f),
+                popup,
+                tooltip: m.tooltip,
+                on_link,
+                on_hover,
+                on_drag,
+                on_drop,
+                on_rows,
+                follow: m.follow,
+                focus: m.focus,
+                sorted: m.sorted,
+                level: m.level,
+                expanded: m.expanded,
+                carries: m.carries,
+                takes,
+                on_carry,
+                on_files_over,
+                on_paste,
+                on_text,
+                on_letters,
+                on_select,
+                whole: m.whole,
+                on_key,
+                range: m.range,
+                on_set,
+                pulse: m.pulse,
+                anchor: m.anchor,
+                exit: m.exit,
+                enter: m.enter,
+                motion: m.motion,
+                lines: m.lines,
+                allow: m.allow,
+            })
         });
         El(Box::new(Made {
+            more,
+            kept: made.kept,
+            again: made.again.map(|a| Again { at: a.at, new: a.new.map(|el| el.map(f.clone())) }),
+            built: made.built,
             kind,
             moves_window: made.moves_window,
-            popup,
-            on_link,
-            on_hover,
-            on_drag,
-            on_drop,
-            on_rows,
-            follow: made.follow,
-            focus: made.focus,
-            sorted: made.sorted,
-            level: made.level,
-            expanded: made.expanded,
-            carries: made.carries,
-            takes,
-            on_carry,
-            on_files_over,
-            on_paste,
-            on_text,
-            on_letters,
-            on_select,
-            whole: made.whole,
-            on_key,
-            on_set,
-            tooltip: made.tooltip,
-            range: made.range,
             pointer: made.pointer,
             selectable: made.selectable,
             stays_open: made.stays_open,
             passive: made.passive,
             target: made.target,
-            pulse: made.pulse,
-            anchor: made.anchor,
-            exit: made.exit,
-            lines: made.lines,
             scroll_x: made.scroll_x,
             clip: made.clip,
             is_stack: made.is_stack,
@@ -1739,28 +1885,14 @@ impl<M> El<M> {
             role: made.role,
             label: made.label,
             press: made.press.map(&f),
-            press_with: made.press_with.map(|g| {
-                let f = f.clone();
-                Rc::new(move |m| f(g(m))) as _
-            }),
             many: made.many,
             input: on_input,
-            submit: made.submit.map(&f),
-            commit,
-            suggests,
             beside: made.beside,
-            active: made.active,
-            step: made.step,
             shy: made.shy,
             group: made.group,
-            parts: made.parts,
-            film: made.film,
             paused: made.paused,
-            act: made.act,
-            on_zoom,
             live: made.live,
             baseline: made.baseline,
-            dismiss: made.dismiss.map(&f),
             disabled: made.disabled,
             checked: made.checked,
             secret: made.secret,
@@ -1768,9 +1900,6 @@ impl<M> El<M> {
             stick_to_end: made.stick_to_end,
             layer: made.layer,
             autofocus: made.autofocus,
-            motion: made.motion,
-            enter: made.enter,
-            allow: made.allow,
             children: made.children.into_iter().map(|c| c.map(f.clone())).collect(),
         }))
     }

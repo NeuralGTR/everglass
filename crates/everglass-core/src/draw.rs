@@ -226,6 +226,9 @@ impl Words {
 
     /// Draws it, with what is behind and under its parts.
     pub(crate) fn paint(self, c: &mut Drawing) {
+        if !self.layout.marked {
+            return c.push(Op::Words(self));
+        }
         let fill = |rect, radius, color| Op::Fill { rect, radius: f64::into(radius), paint: Paint::Solid(color) };
         c.extend(self.marks().into_iter().map(|(b, color)| fill(b, 0.0, color)));
         let paint = |[r, g, b, a]: [u8; 4]| Color::from_rgba8(r, g, b, a);

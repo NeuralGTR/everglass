@@ -128,3 +128,139 @@ fn a_look_chosen_in_the_app_shows_at_once_and_the_systems_comes_back() {
     choose(&mut rt, "dark");
     assert!(shows(&mut rt), "without a new size");
 }
+
+/// Rows that are kept, with everything that could go wrong around them.
+struct Keeps {
+    rows: Vec<(u32, u32)>,
+    ink: Color,
+    late: bool,
+    keep: bool,
+}
+
+#[derive(Clone)]
+enum Change {
+    Add(u32),
+    Remove(usize),
+    Bump(usize),
+    Swap(usize, usize),
+    Ink(Color),
+    Late(bool),
+}
+
+impl App for Keeps {
+    type Msg = Change;
+    fn update(&mut self, m: Change, _: &mut Cx<Change>) {
+        match m {
+            Change::Add(id) => self.rows.insert(0, (id, 0)),
+            Change::Remove(i) => drop(self.rows.remove(i)),
+            Change::Bump(i) => self.rows[i].1 += 1,
+            Change::Swap(a, b) => self.rows.swap(a, b),
+            Change::Ink(c) => self.ink = c,
+            Change::Late(on) => self.late = on,
+        }
+    }
+    fn view(&self, _: &Env) -> El<Change> {
+        let line = |id: u32, n: u32| {
+            let words = rich(vec![Span::new(format!("row {id} is {n} ")), Span::new("more").link("https://example.com")]);
+            row().p(4.0).fill(EDGE).child(words).child(text("bump").key("bump").on_press(Change::Bump(0)))
+        };
+        let list = self.rows.iter().fold(col().scroll().h(200.0).align(Align::Stretch).color(self.ink), |list, (id, n)| {
+            let made = || line(*id, *n);
+            if self.keep { list.keep(id.to_string(), n, made) } else { list.child(made().key(id.to_string())) }
+        });
+        col().when(self.late, |c| c.child(text("Above"))).child(list.key("list"))
+    }
+}
+
+#[test]
+fn what_is_kept_looks_and_works_as_if_it_was_made_again() {
+    let app = |keep| Keeps { rows: (0..30).map(|i| (i, 0)).collect(), ink: INK, late: false, keep };
+    let start = |keep| Runtime::new(app(keep), Env::default(), Fonts::Bundled);
+    let (mut kept, mut plain) = (start(true), start(false));
+    let see = |rt: &mut Runtime<Keeps>| {
+        let all: Vec<_> = rt.nodes().into_iter().map(|n| (n.name, n.key, n.rect, n.role)).collect();
+        // Two layouts of the same text aren't equal, but they are of one place.
+        (all, format!("{:?}", rt.paint(PaintMode::Screen)), rt.audit().len())
+    };
+    let wide = |w: f64| Env { size: Size::new(w, 500.0), ..Env::default() };
+    type Step = Box<dyn Fn(&mut Runtime<Keeps>)>;
+    let steps: Vec<Step> = vec![
+        Box::new(|rt| rt.send(Change::Bump(3))),
+        Box::new(|rt| rt.send(Change::Add(99))),
+        Box::new(|rt| rt.send(Change::Swap(1, 7))),
+        Box::new(|rt| rt.send(Change::Remove(4))),
+        Box::new(|rt| rt.send(Change::Late(true))),
+        Box::new(|rt| {
+            rt.handle(Input::Wheel { at: Point::new(20.0, 60.0), by: (0.0, 90.0).into(), unit: everglass_core::WheelUnit::Pixels })
+        }),
+        Box::new(|rt| rt.send(Change::Ink(FILL))),
+        Box::new(move |rt| rt.set_env(wide(120.0))),
+        Box::new(|rt| rt.send(Change::Bump(0))),
+        Box::new(|rt| rt.set_env(Env { right_to_left: true, ..rt.env().clone() })),
+        Box::new(|rt| rt.send(Change::Bump(5))),
+        Box::new(|rt| rt.send(Change::Late(false))),
+        Box::new(|rt| rt.handle(Input::Down { at: Point::new(60.0, 10.0), clicks: 1, mods: Mods::default() })),
+        Box::new(|rt| rt.handle(Input::Up(Point::new(60.0, 10.0)))),
+    ];
+    assert_eq!(see(&mut kept), see(&mut plain));
+    for (i, step) in steps.iter().enumerate() {
+        step(&mut kept);
+        step(&mut plain);
+        assert_eq!(see(&mut kept), see(&mut plain), "after step {i}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "it shows something else than before")]
+fn what_keep_was_not_told_of_is_found() {
+    struct Forgets(u32);
+    impl App for Forgets {
+        type Msg = ();
+        fn update(&mut self, (): (), _: &mut Cx<()>) {
+            self.0 += 1;
+        }
+        fn view(&self, _: &Env) -> El<()> {
+            col().keep("one", (), || text(format!("{}", self.0)))
+        }
+    }
+    let mut rt = Runtime::new(Forgets(0), Env::default(), Fonts::Bundled);
+    rt.nodes();
+    rt.send(());
+    rt.nodes();
+}
+
+/// Kept in one that is kept, and one of them somewhere else for a while.
+#[test]
+fn kept_in_kept() {
+    struct Nests(u32, u32, bool);
+    impl App for Nests {
+        type Msg = u8;
+        fn update(&mut self, m: u8, _: &mut Cx<u8>) {
+            match m {
+                0 => self.0 += 1,
+                1 => self.1 += 1,
+                _ => self.2 = !self.2,
+            }
+        }
+        fn view(&self, _: &Env) -> El<u8> {
+            let inner = |i: u32| {
+                let n = if i == 1 { self.0 } else { 0 };
+                move |c: El<u8>| c.keep(format!("inner {i}"), n, || text(format!("inner {i} is {n}")))
+            };
+            let outer = || (0..3).fold(col().child(text(format!("outer is {}", self.1))), |c, i| inner(i)(c));
+            let page = col().keep("outer", (self.0, self.1), outer);
+            if self.2 { inner(2)(page) } else { page }
+        }
+    }
+    let mut rt = Runtime::new(Nests(0, 0, false), Env::default(), Fonts::Bundled);
+    let words = |rt: &mut Runtime<Nests>| rt.nodes().into_iter().map(|n| n.name).filter(|n| n.contains(" is ")).collect::<Vec<_>>();
+    for m in [9, 0, 1, 2, 9, 1, 2, 0, 2, 2, 1] {
+        if m < 3 {
+            rt.send(m);
+        }
+        let now = words(&mut rt);
+        assert_eq!(now.iter().filter(|n| n.starts_with("inner 1 is ")).count(), 1, "{now:?}");
+        assert!(now.len() == 4 || now.len() == 5 && now[4] == "inner 2 is 0", "{now:?}");
+    }
+    assert_eq!(words(&mut rt)[..3], ["outer is 3", "inner 0 is 0", "inner 1 is 2"]);
+}

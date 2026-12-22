@@ -15,14 +15,16 @@ enum Scene {
     Cards,
     Rows,
     Many,
+    Kept,
     Typing,
     Wrapping,
 }
 
-const SCENES: [(Scene, &str); 5] = [
+const SCENES: [(Scene, &str); 6] = [
     (Scene::Cards, "48 cards, one changes"),
     (Scene::Rows, "50,000 rows, scrolled 40 points, all in sight change"),
     (Scene::Many, "1,000 rows that are all built, one changes"),
+    (Scene::Kept, "the same rows, each made with `keep`"),
     (Scene::Typing, "a letter typed into 48 paragraphs"),
     (Scene::Wrapping, "48 paragraphs in another width"),
 ];
@@ -87,6 +89,10 @@ impl App for Bench {
             )),
             Scene::Rows => list(50_000, 32.0, move |i| line(&t, i, count)).key("rows").grow(),
             Scene::Many => page.key("rows").children((0..1000).map(|i| line(&t, i, if i == 3 { count } else { 0 }).key(i.to_string()))),
+            Scene::Kept => (0..1000).fold(page.key("rows"), |page, i| {
+                let count = if i == 3 { count } else { 0 };
+                page.keep(i.to_string(), count, || line(&t, i, count))
+            }),
             Scene::Typing => page.p(20.0).child(input(self.text.clone()).key("field").label("Text").multiline().on_input(Msg::Typed)),
             Scene::Wrapping => page.p(20.0).gap(12.0).max_w(700.0 + (count % 200) as f32).children(paragraphs().into_iter().map(text)),
         }
@@ -113,7 +119,7 @@ fn frame(rt: &mut Runtime<Bench>, scene: Scene, now: &mut f64) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
-fn measure(scene: Scene) -> [f64; 3] {
+fn measure(scene: Scene) -> [f64; 4] {
     let env = Env { size: SIZE.into(), scale: 2.0, ..Env::default() };
     let start = Instant::now();
     let mut rt = Runtime::new(app(scene), env, Fonts::Bundled);
@@ -129,7 +135,7 @@ fn measure(scene: Scene) -> [f64; 3] {
     }
     let mut all: Vec<f64> = (0..300).map(|_| frame(&mut rt, scene, &mut now)).collect();
     all.sort_by(f64::total_cmp);
-    [first, all[150], all[285]]
+    [first, all[0], all[150], all[285]]
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -143,10 +149,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{name}: {:.2?} ms", measure(scene));
         }
     }
-    println!("| Scene | First frame | Middle frame | Slowest of twenty |\n| --- | --- | --- | --- |");
+    println!("| Scene | First frame | Fastest | Middle frame | Slowest of twenty |\n| --- | --- | --- | --- | --- |");
     for (scene, name) in SCENES {
-        let [first, middle, slow] = measure(scene);
-        println!("| {name} | {first:.1} ms | {middle:.2} ms | {slow:.2} ms |");
+        let [first, fast, middle, slow] = measure(scene);
+        println!("| {name} | {first:.1} ms | {fast:.2} ms | {middle:.2} ms | {slow:.2} ms |");
     }
     Ok(())
 }

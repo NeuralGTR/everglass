@@ -64,6 +64,60 @@ pub(crate) struct Node<M> {
     /// The number of how its text looks, for text and fields.
     words: u64,
     layout: NodeId,
+    /// How many elements there are with those in it: they follow it.
+    many: usize,
+    /// Nothing in it depends on more than what it was made of, so it can be kept as it is.
+    calm: bool,
+    /// The width its text was laid out for.
+    width: f32,
+    /// It is in front, as in its element.
+    layer: bool,
+    /// Kept from the last build with all that is in it, and not moved since.
+    whole: bool,
+    /// It has something that few elements have.
+    special: bool,
+    kept: Option<u64>,
+}
+
+/// Something few elements need: it takes no room until it is changed.
+pub(crate) struct Seldom<T>(Option<Box<T>>);
+
+impl<T> Default for Seldom<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+/// What a [`Seldom`] that was never changed shows.
+pub(crate) trait Blank: Default + 'static {
+    fn blank() -> &'static Self;
+}
+
+impl Blank for Edit {
+    fn blank() -> &'static Self {
+        static BLANK: std::sync::OnceLock<Edit> = std::sync::OnceLock::new();
+        BLANK.get_or_init(Edit::default)
+    }
+}
+
+impl Blank for Code {
+    fn blank() -> &'static Self {
+        static BLANK: std::sync::OnceLock<Code> = std::sync::OnceLock::new();
+        BLANK.get_or_init(Code::default)
+    }
+}
+
+impl<T: Blank> std::ops::Deref for Seldom<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_deref().unwrap_or_else(|| T::blank())
+    }
+}
+
+impl<T: Blank> std::ops::DerefMut for Seldom<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.get_or_insert_default()
+    }
 }
 
 #[derive(Default)]
@@ -80,7 +134,7 @@ pub(crate) struct State {
     pub hovered: bool,
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
-    pub edit: Edit,
+    pub edit: Seldom<Edit>,
     /// What is typed in a field that tells the app later, and what the app had there.
     draft: Option<(String, String)>,
     /// What it suggests was sent away.
@@ -91,7 +145,7 @@ pub(crate) struct State {
     pub option: Option<usize>,
     /// Where it was last.
     pub place: Rect,
-    pub code: Code,
+    pub code: Seldom<Code>,
     /// What it last told the app is selected.
     told: Option<std::ops::Range<usize>>,
     /// The row it was last scrolled to, and the rows it last told are in sight.
@@ -99,8 +153,7 @@ pub(crate) struct State {
     /// The part the arrow keys were on.
     active: Option<String>,
     rows_told: Option<std::ops::Range<usize>>,
-    motion: Option<Motion>,
-    seen: bool,
+    motion: Option<Box<Motion>>,
 }
 
 struct Motion {
@@ -328,8 +381,6 @@ struct Kept {
     leaf: bool,
     /// What its size comes from besides its style.
     content: u64,
-    /// The last time it was there.
-    seen: u64,
 }
 
 /// An app that runs: its state, its screen, and what the user is doing with it. It knows no window and no clock; whoever drives it tells it what happens.
@@ -347,7 +398,6 @@ pub struct Runtime<A: App> {
     kept: HashMap<(u64, bool), Kept>,
     /// Those of elements whose id another one has too.
     twins: Vec<NodeId>,
-    laid: u64,
     pub(crate) dirty: bool,
     pub(crate) redraw: bool,
     /// Go straight to the new places: the window changed, not the app.
@@ -384,6 +434,22 @@ pub struct Runtime<A: App> {
     fronts: Vec<(u64, Option<u64>)>,
     /// Popups and tooltips, laid out beside everything else.
     loose: Vec<NodeId>,
+    /// The elements that move or show a film.
+    moving: Vec<usize>,
+    /// Whether a menu or a dialog is open.
+    pub(crate) any_front: bool,
+    /// The elements of the last build, while the next one is made.
+    before: Vec<Option<Node<A::Msg>>>,
+    /// Those with something that few elements have.
+    pub(crate) special: Vec<usize>,
+    /// What isn't there any more.
+    gone: Vec<u64>,
+    /// Whether a menu may be open.
+    pub(crate) any_open: bool,
+    /// Those made by [`El::keep`].
+    keeps: Vec<usize>,
+    /// The surroundings changed, so nothing is as it was.
+    changed: bool,
 }
 
 struct Inherit {
@@ -443,7 +509,6 @@ impl<A: App> Runtime<A> {
             tree: TaffyTree::new(),
             kept: HashMap::default(),
             twins: Vec::new(),
-            laid: 0,
             dirty: true,
             redraw: true,
             jump: true,
@@ -470,6 +535,14 @@ impl<A: App> Runtime<A> {
             over: None,
             fronts: Vec::new(),
             loose: Vec::new(),
+            moving: Vec::new(),
+            any_front: false,
+            before: Vec::new(),
+            special: Vec::new(),
+            gone: Vec::new(),
+            any_open: false,
+            keeps: Vec::new(),
+            changed: false,
         }
     }
 
@@ -548,8 +621,10 @@ impl<A: App> Runtime<A> {
             }
             if version != self.version {
                 let app = &self.shared.borrow().app;
+                let was = (self.env.theme, self.env.language.clone());
                 Self::settle_language(app, &mut self.env);
                 self.env.theme = app.theme(self.env.dark);
+                self.changed |= was != (self.env.theme, self.env.language.clone());
             }
             self.rebuild(version);
             self.insert_wanted();
@@ -606,7 +681,7 @@ impl<A: App> Runtime<A> {
     /// Tells the app what is selected in its fields, when that changed.
     fn tell_selected(&mut self) {
         let mut told = Vec::new();
-        for n in &self.nodes {
+        for n in self.special.iter().map(|i| &self.nodes[*i]) {
             let (Some(f), Some(s)) = (&n.el.on_select, self.states.get_mut(&n.id)) else { continue };
             let now = match &n.el.kind {
                 Kind::Code { .. } => s.code.range(),
@@ -624,7 +699,7 @@ impl<A: App> Runtime<A> {
     /// Goes to the rows the app asked for, and to those that lists follow.
     fn follow_rows(&mut self) {
         let mut to = Vec::new();
-        for (i, n) in self.nodes.iter().enumerate() {
+        for (i, n) in self.special.iter().map(|i| (*i, &self.nodes[*i])) {
             if let Some(s) = self.states.get_mut(&n.id)
                 && s.followed != n.el.follow
             {
@@ -642,7 +717,7 @@ impl<A: App> Runtime<A> {
 
     /// Keeps the part that the arrow keys are on in sight, for what scrolls sideways.
     fn follow_active(&mut self) {
-        for i in 0..self.nodes.len() {
+        for i in self.special.clone() {
             let n = &self.nodes[i];
             let Some(s) = self.states.get_mut(&n.id).filter(|s| s.active != n.el.active) else { continue };
             s.active.clone_from(&n.el.active);
@@ -709,7 +784,7 @@ impl<A: App> Runtime<A> {
     /// Tells the app which rows can be seen, when that changed.
     fn tell_rows(&mut self) {
         let mut told = Vec::new();
-        for i in 0..self.nodes.len() {
+        for i in self.special.clone() {
             let Some(f) = &self.nodes[i].el.on_rows else { continue };
             let now = self.rows_in_sight(i).map_or(0..0, |(a, b)| a..b + 1);
             if let Some(s) = self.states.get_mut(&self.nodes[i].id)
@@ -725,7 +800,7 @@ impl<A: App> Runtime<A> {
     /// Tells elements how many letters fit in them, when that changed.
     fn tell_letters(&mut self) {
         let mut told = Vec::new();
-        for i in 0..self.nodes.len() {
+        for i in self.special.clone() {
             let n = &self.nodes[i];
             let Some(f) = &n.el.on_letters else { continue };
             let (wide, tall) = self.shared.borrow_mut().text.letter(&n.el.look, self.env.text_scale);
@@ -748,24 +823,30 @@ impl<A: App> Runtime<A> {
         self.version = version;
         self.redraw = true;
         self.shared.borrow_mut().text.next_frame();
+        self.any_open = self.any_open && self.states.values().any(|s| s.open.is_some());
+        let quiet = self.tip.is_none() && !self.any_open;
+        self.know(quiet);
         let root = self.root();
-        let before = std::mem::take(&mut self.nodes);
-        self.ids.clear();
-        for s in self.states.values_mut() {
-            s.seen = false;
-        }
         self.lay_out(root);
+        let before = std::mem::take(&mut self.before);
         // Lists find out how tall they and their rows are, and may need others: a few times at most.
         for _ in 0..6 {
             if !self.dirty {
                 break;
             }
+            self.know(quiet);
             let root = self.root();
             self.lay_out(root);
         }
+        self.before.clear();
         self.dirty = false;
         self.haunt(before);
-        self.states.retain(|_, s| s.seen);
+        for id in std::mem::take(&mut self.gone) {
+            if self.index(id).is_none() {
+                self.states.remove(&id);
+                self.ids.remove(&id);
+            }
+        }
         self.find_links();
         self.follow_focus();
         self.retarget();
@@ -778,6 +859,14 @@ impl<A: App> Runtime<A> {
         {
             self.reveal(id);
         }
+    }
+
+    /// Says which elements [`El::keep`] may keep.
+    fn know(&self, quiet: bool) {
+        let numbers = self.keeps.iter().map(|i| (*i, &self.nodes[*i])).filter(|(_, n)| quiet && !self.changed && n.calm);
+        let at = numbers.filter_map(|(i, n)| Some((n.kept?, (i, n.many)))).collect();
+        let nested = self.keeps.windows(2).any(|w| w[1] < w[0] + self.nodes[w[0]].many);
+        crate::el::KNOWN.set(crate::el::Known::new(at, nested));
     }
 
     /// What the app shows, below its menu bar when it draws that itself.
@@ -796,32 +885,63 @@ impl<A: App> Runtime<A> {
 
     fn lay_out(&mut self, root: El<A::Msg>) {
         self.dirty = false;
-        self.nodes.clear();
-        self.ids.clear();
-        self.laid += 1;
+        self.before = std::mem::take(&mut self.nodes).into_iter().map(Some).collect();
+        self.nodes.reserve(self.before.len());
+        self.keeps.clear();
         for twin in std::mem::take(&mut self.twins) {
             self.tree.remove(twin).expect("a node of this tree");
         }
         let top = Inherit { color: self.env.theme.text, secret: false, disabled: false };
         self.loose.clear();
+        self.moving.clear();
+        self.special.clear();
+        self.any_front = false;
         let root = self.build(root, None, 0, &top, false);
+        crate::el::KNOWN.take();
+        self.changed = false;
         let mut ids = self.inside(root);
         ids.append(&mut self.loose);
         self.set_inside(self.nodes[root].layout, &ids);
-        let (laid, tree) = (self.laid, &mut self.tree);
-        self.kept.retain(|_, k| k.seen == laid || tree.remove(k.node).is_err());
+        let before = std::mem::take(&mut self.before);
+        for n in before.iter().flatten() {
+            let beside = n.el.anchor.is_some();
+            let there = self.index(n.id);
+            if there.is_none_or(|i| self.nodes[i].el.anchor.is_some() != beside)
+                && let Some(old) = self.kept.remove(&(n.id, beside))
+            {
+                self.tree.remove(old.node).expect("a node of this tree");
+            }
+            if there.is_none() {
+                self.gone.push(n.id);
+            }
+        }
+        self.before = before;
         self.measure(root);
         self.place(root, Point::ZERO, Rect::from_origin_size(Point::ZERO, self.env.size));
         self.lay_text();
     }
 
     /// Keeps a drawing of what left with an exit, so it can fade away.
-    fn haunt(&mut self, before: Vec<Node<A::Msg>>) {
-        let ids: HashSet<u64> = self.nodes.iter().map(|n| n.id).collect();
-        self.ghosts.retain(|g| !ids.contains(&g.id));
-        let leaves = |n: &Node<A::Msg>| n.el.exit.is_some() && n.el.motion.is_some() && !ids.contains(&n.id);
-        if self.env.reduced_motion || self.jump || !before.iter().any(leaves) {
+    fn haunt(&mut self, before: Vec<Option<Node<A::Msg>>>) {
+        let mut ghosts = std::mem::take(&mut self.ghosts);
+        ghosts.retain(|g| self.index(g.id).is_none());
+        self.ghosts = ghosts;
+        if self.env.reduced_motion || self.jump {
             return;
+        }
+        let can = before.iter().flatten().filter(|n| n.el.exit.is_some() && n.el.motion.is_some());
+        let left: HashSet<u64> = can.map(|n| n.id).filter(|id| self.index(*id).is_none()).collect();
+        if left.is_empty() {
+            return;
+        }
+        let leaves = |n: &Node<A::Msg>| left.contains(&n.id);
+        // Those that were kept are gone from it: the others move together.
+        let mut nth = 0..;
+        let places: Vec<Option<usize>> = before.iter().map(|n| n.as_ref().and_then(|_| nth.next())).collect();
+        let mut before: Vec<Node<A::Msg>> = before.into_iter().flatten().collect();
+        for n in &mut before {
+            n.parent = n.parent.and_then(|p| places[p]);
+            n.children = n.children.iter().filter_map(|c| places[*c]).collect();
         }
         let now = std::mem::replace(&mut self.nodes, before);
         let mut out = Vec::new();
@@ -859,12 +979,24 @@ impl<A: App> Runtime<A> {
             None => (nth, std::mem::discriminant(&el.kind)).hash(&mut h),
         }
         let id = h.finish();
+        if let Some(again) = el.again.take() {
+            if let Some(index) = self.move_over(again.at, id, parent, from, in_stack) {
+                if let Some(new) = again.new {
+                    self.check_kept(index, &new);
+                }
+                return index;
+            }
+            // It is somewhere else now, or looks different there.
+            el = self.unbuild(again.at.0);
+        }
         let mut children = std::mem::take(&mut el.children);
-        self.add_popup(id, &el, &mut children);
-        let composing = self.states.get(&id).and_then(|s| s.edit.composing.clone());
-        let is_new = !self.states.contains_key(&id);
-        let state = self.states.entry(id).or_default();
-        state.seen = true;
+        if self.any_open || self.tip.is_some() || self.suggesting.is_some() {
+            self.add_popup(id, &el, &mut children);
+        }
+        let entry = self.states.entry(id);
+        let is_new = matches!(entry, std::collections::hash_map::Entry::Vacant(_));
+        let state = entry.or_default();
+        let composing = state.edit.composing.clone();
         state.draft.take_if(|(_, of)| !matches!(&el.kind, Kind::Input { value, .. } if value == of && el.commit.is_some()));
         if let (Kind::Input { value, .. }, Some((typed, _))) = (&mut el.kind, &state.draft) {
             value.clone_from(typed);
@@ -877,12 +1009,14 @@ impl<A: App> Runtime<A> {
             secret: from.secret || el.secret,
             disabled: from.disabled || el.disabled,
         };
+        let built = std::mem::replace(&mut el.built, true);
         if self.env.pseudo
+            && !built
             && let Kind::Text(spans) = &mut el.kind
         {
             pseudo(spans);
         }
-        if self.env.right_to_left {
+        if self.env.right_to_left && !built {
             el.style.direction = taffy::Direction::Rtl;
             // They are given from where reading starts.
             let style = &mut el.style;
@@ -931,7 +1065,7 @@ impl<A: App> Runtime<A> {
             }
         }
         let text_scale = self.env.text_scale;
-        let (lines, line_look, source) = (el.lines.is_some(), el.look.clone(), el.source);
+        let lines = el.lines.is_some();
         // Only the rows in sight, and a few around them.
         let (mut first, mut above, mut content) = (0, 0.0, 0.0);
         let rows: Vec<El<A::Msg>> = match &el.kind {
@@ -964,12 +1098,13 @@ impl<A: App> Runtime<A> {
                 let (first, last) = self.selected.as_ref().filter(|_| !lines).map_or((first, last), |s| s.widen(id, first, last, *count));
                 above = if *fitted { (0..first).map(each).sum() } else { guess * first as f64 };
                 let (row, fitted, height) = (row.clone(), *fitted, *row_height);
+                let (line_look, source) = (&el.look, el.source);
                 (first..last)
                     .map(|i| {
                         let mut r = row(i);
                         r.key.get_or_insert_with(|| i.to_string());
                         if lines {
-                            (r.look, r.source) = (crate::el::line_of(&line_look, height / (line_look.size * text_scale)), source);
+                            (r.look, r.source) = (crate::el::line_of(line_look, height / (line_look.size * text_scale)), source);
                         }
                         if fitted { r.fixed() } else { r.h(height).fixed() }
                     })
@@ -1006,6 +1141,13 @@ impl<A: App> Runtime<A> {
             composing,
             words: 0,
             layout: NodeId::from(0u64),
+            many: 1,
+            calm: false,
+            width: -1.0,
+            layer: false,
+            whole: false,
+            special: false,
+            kept: None,
         });
         let kids: Vec<usize> =
             children.into_iter().chain(rows).enumerate().map(|(i, c)| self.build(c, Some(index), i, &here, stack)).collect();
@@ -1013,8 +1155,108 @@ impl<A: App> Runtime<A> {
         self.nodes[index].children = kids;
         self.keep_layout(index);
         self.adopt_popup(index);
+        self.any_front |= self.nodes[index].is_front();
+        if self.nodes[index].el.motion.is_some() || self.nodes[index].el.film.is_some() {
+            self.moving.push(index);
+        }
         self.ids.insert(id, index);
+        let n = &self.nodes[index];
+        let own = matches!(n.el.kind, Kind::Box | Kind::Text(_) | Kind::Image { .. } | Kind::Canvas(_) | Kind::Icon { .. });
+        let plain = own
+            && !in_stack
+            && !n.el.scroll
+            && !n.el.scroll_x
+            && n.el.popup.is_none()
+            && n.el.tooltip.is_none()
+            && n.el.suggests.is_none()
+            && n.el.anchor.is_none();
+        let calm = plain && self.twins.last() != Some(&n.layout) && n.children.iter().all(|c| self.nodes[*c].calm);
+        let many = self.nodes.len() - index;
+        let n = &mut self.nodes[index];
+        (n.calm, n.many, n.layer, n.kept) = (calm, many, n.el.layer, n.el.kept);
+        let links = || matches!(&n.el.kind, Kind::Text(s) if s.iter().any(|s| s.link.is_some()));
+        n.special = !own || n.el.more.is_some() || n.el.scroll || n.el.scroll_x || links();
+        if n.special {
+            self.special.push(index);
+        }
+        if n.kept.is_some() {
+            self.keeps.push(index);
+        }
         index
+    }
+
+    /// Takes an element and all in it from the last build as it was. None when it has to be built again after all.
+    fn move_over(&mut self, at: (usize, usize), id: u64, parent: Option<usize>, from: &Inherit, in_stack: bool) -> Option<usize> {
+        let old = self.before[at.0].as_ref().expect("what is known is there once");
+        let here = (old.el.look.color.unwrap_or(from.color), from.secret || old.el.secret, from.disabled || old.el.disabled);
+        if in_stack || old.id != id || (old.color, old.secret, old.disabled) != here {
+            return None;
+        }
+        // Another one with this id was built already.
+        if self.index(id).is_some() {
+            return None;
+        }
+        let index = self.nodes.len();
+        let to = |i: usize| i - at.0 + index;
+        for i in at.0..at.0 + at.1 {
+            let mut n = self.before[i].take().expect("what is known is there once");
+            n.parent = if i == at.0 { parent } else { n.parent.map(to) };
+            let now = to(i);
+            if now != i {
+                n.children.iter_mut().for_each(|c| *c = to(*c));
+                if let Some(at) = self.tree.get_node_context_mut(n.layout) {
+                    *at = now;
+                }
+            }
+            if n.special {
+                self.special.push(now);
+                self.any_front |= n.is_front();
+                if n.el.motion.is_some() || n.el.film.is_some() {
+                    self.moving.push(now);
+                }
+            }
+            if n.kept.is_some() {
+                self.keeps.push(now);
+            }
+            if now != i {
+                self.ids.insert(n.id, now);
+            }
+            n.whole = i == at.0;
+            self.nodes.push(n);
+        }
+        Some(index)
+    }
+
+    /// The element from the last build, with all that was in it.
+    fn unbuild(&mut self, i: usize) -> El<A::Msg> {
+        let n = self.before[i].take().expect("what is known is there once");
+        let mut el = n.el;
+        el.children = n.children.into_iter().map(|c| self.unbuild(c)).collect();
+        el
+    }
+
+    /// Finds what [`El::keep`] wasn't told of.
+    fn check_kept(&self, i: usize, new: &El<A::Msg>) {
+        let n = &self.nodes[i];
+        let old = &n.el;
+        let words = |el: &El<A::Msg>| if let Kind::Text(s) = &el.kind { s.clone() } else { Vec::new() };
+        let same = (self.env.pseudo || words(old) == words(new))
+            && old.look == new.look
+            && (&old.role, &old.label, old.disabled, old.checked) == (&new.role, &new.label, new.disabled, new.checked)
+            && (new.kept.is_some() || old.kept.is_some() || old.key == new.key)
+            && n.children.len() == new.children.len();
+        assert!(
+            same,
+            "{}:{}: this was kept with `keep`, but it shows something else than before. `of` has to have all that it is made of.",
+            new.source.file, new.source.line
+        );
+        for (c, new) in n.children.iter().zip(&new.children) {
+            // One kept inside of it is only looked at when it was made.
+            match &new.again {
+                Some(a) => a.new.iter().for_each(|new| self.check_kept(*c, new)),
+                None => self.check_kept(*c, new),
+            }
+        }
     }
 
     /// The layouts of what is in an element, without what is placed beside everything else.
@@ -1032,7 +1274,7 @@ impl<A: App> Runtime<A> {
     /// Finds the layout an element had before, and marks it only when something about it changed: what is left alone
     /// doesn't have to be laid out again.
     fn keep_layout(&mut self, index: usize) {
-        let ids = self.inside(index);
+        let ids = if self.nodes[index].children.is_empty() { Vec::new() } else { self.inside(index) };
         let n = &self.nodes[index];
         let leaf = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. } | Kind::Code { .. } | Kind::Image { .. }) && ids.is_empty();
         let mut words = 0;
@@ -1050,9 +1292,9 @@ impl<A: App> Runtime<A> {
             }
         };
         let key = (n.id, n.el.anchor.is_some());
-        let node = match self.kept.get_mut(&key).filter(|k| k.leaf == leaf && k.seen != self.laid) {
+        let twin = self.index(n.id).is_some_and(|i| i != index);
+        let node = match self.kept.get_mut(&key).filter(|k| k.leaf == leaf && !twin) {
             Some(k) => {
-                k.seen = self.laid;
                 // Taffy only fails for nodes that aren't in the tree, and what is kept is.
                 if self.tree.style(k.node).expect("a node of this tree") != &n.el.style {
                     self.tree.set_style(k.node, n.el.style.clone()).expect("a node of this tree");
@@ -1069,10 +1311,10 @@ impl<A: App> Runtime<A> {
                 let style = n.el.style.clone();
                 let node =
                     if leaf { self.tree.new_leaf_with_context(style, index) } else { self.tree.new_leaf(style) }.expect("a new node");
-                let new = Kept { node, leaf, content, seen: self.laid };
+                let new = Kept { node, leaf, content };
                 match self.kept.insert(key, new) {
                     // Another one has this id already. It is only there this time.
-                    Some(other) if other.seen == self.laid => {
+                    Some(other) if twin => {
                         self.kept.insert(key, other);
                         self.twins.push(node);
                     }
@@ -1171,8 +1413,14 @@ impl<A: App> Runtime<A> {
             local = self.anchored(i, anchor, size) - origin.to_vec2();
         }
         let rect = Rect::from_origin_size(origin + local.to_vec2(), size);
-        let clip = if self.nodes[i].el.layer { Rect::from_origin_size(Point::ZERO, self.env.size) } else { clip };
-        let children = self.nodes[i].children.clone();
+        let clip = if self.nodes[i].layer { Rect::from_origin_size(Point::ZERO, self.env.size) } else { clip };
+        let n = &mut self.nodes[i];
+        n.whole &= n.rect == rect && n.clip == clip;
+        if n.whole {
+            n.local = local;
+            return;
+        }
+        let children = std::mem::take(&mut n.children);
         let mut inner = rect.origin();
         let mut inner_clip = if self.nodes[i].el.clip { clip.intersect(rect) } else { clip };
         if self.nodes[i].el.scroll_x {
@@ -1224,10 +1472,11 @@ impl<A: App> Runtime<A> {
         if let Some(s) = self.states.get_mut(&n.id) {
             s.place = rect;
         }
-        for (k, c) in children.into_iter().enumerate() {
+        for (k, c) in children.iter().enumerate() {
             let down = lines.get(k).copied().flatten().map_or(0.0, |l| lowest - l);
-            self.place(c, inner + Vec2::new(0.0, down), inner_clip);
+            self.place(*c, inner + Vec2::new(0.0, down), inner_clip);
         }
+        self.nodes[i].children = children;
     }
 
     /// How far below the top of its parent the first line of text in an element stands.
@@ -1282,11 +1531,21 @@ impl<A: App> Runtime<A> {
 
     /// Settles what every piece of text looks like at its final width.
     fn lay_text(&mut self) {
-        for i in 0..self.nodes.len() {
+        let mut next = 0;
+        while next < self.nodes.len() {
+            let i = next;
+            next += if self.nodes[i].whole { self.nodes[i].many } else { 1 };
+            if self.nodes[i].whole {
+                continue;
+            }
             let Self { nodes, env, states, shared, .. } = self;
             let text = &mut shared.borrow_mut().text;
             let node = &nodes[i];
             let width = inner(node).width() as f32;
+            // One that was kept has its text already.
+            if node.width == width && node.shown.is_some() && matches!(node.el.kind, Kind::Text(_)) {
+                continue;
+            }
             let mut short = false;
             let shown = match &node.el.kind {
                 Kind::Text(_) if node.el.look.cut.is_some() => {
@@ -1312,6 +1571,7 @@ impl<A: App> Runtime<A> {
                 _ => continue,
             };
             self.nodes[i].shown = Some(shown);
+            self.nodes[i].width = width;
             self.nodes[i].short = short;
         }
     }
@@ -1372,8 +1632,8 @@ impl<A: App> Runtime<A> {
     /// Points springs at where things are now.
     fn retarget(&mut self) {
         let still = self.env.reduced_motion;
-        for i in 0..self.nodes.len() {
-            let n = &self.nodes[i];
+        for k in 0..self.moving.len() {
+            let n = &self.nodes[self.moving[k]];
             if n.el.motion.is_none() {
                 continue;
             }
@@ -1399,7 +1659,7 @@ impl<A: App> Runtime<A> {
                         m.opacity = Offset::at(e.opacity - 1.0);
                         m.scale = Offset::at(e.scale - 1.0);
                     }
-                    s.motion = Some(m);
+                    s.motion = Some(Box::new(m));
                 }
                 Some(m) => {
                     let to = match target {
@@ -1492,11 +1752,15 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn index(&self, id: u64) -> Option<usize> {
-        self.ids.get(&id).copied()
+        // What is left of the last build shows an element that isn't the one.
+        self.ids.get(&id).copied().filter(|i| self.nodes.get(*i).is_some_and(|n| n.id == id))
     }
 
     /// The menu or dialog in front, if there is one.
     pub(crate) fn front(&self) -> Option<usize> {
+        if !self.any_front {
+            return None;
+        }
         self.order().into_iter().rev().find(|i| self.nodes[*i].is_front())
     }
 
@@ -2167,7 +2431,7 @@ impl<A: App> Runtime<A> {
             self.paint_code(i, moved, c, mode);
         }
         for k in &n.children {
-            if self.nodes[*k].el.layer {
+            if self.nodes[*k].layer {
                 front.push((*k, moved));
                 continue;
             }
@@ -2360,6 +2624,7 @@ impl<A: App> Drive for Runtime<A> {
             self.env = env;
             self.jump = true;
             self.dirty = true;
+            self.changed = true;
         }
     }
 
@@ -2490,7 +2755,7 @@ impl<A: App> Drive for Runtime<A> {
         self.refresh();
         let dt = (now - self.now).max(0.0);
         self.now = self.now.max(now);
-        for n in &self.nodes {
+        for n in self.moving.iter().map(|i| &self.nodes[*i]) {
             let Some(spring) = n.el.motion else { continue };
             let Some(m) = self.states.get_mut(&n.id).and_then(|s| s.motion.as_mut()) else { continue };
             for (o, tolerance) in m.parts().filter(|(o, _)| **o != Offset::default()) {
@@ -2501,7 +2766,7 @@ impl<A: App> Drive for Runtime<A> {
                 self.redraw = true;
             }
         }
-        for i in 0..self.nodes.len() {
+        for i in self.moving.clone() {
             let Some(f) = self.runs(i) else { continue };
             let Some(s) = self.states.get_mut(&self.nodes[i].id) else { continue };
             let before = f.nth(s.film);
@@ -2559,7 +2824,7 @@ impl<A: App> Drive for Runtime<A> {
 
     fn next_timer(&self) -> Option<f64> {
         let s = self.shared.borrow();
-        let films = (0..self.nodes.len()).filter_map(|i| {
+        let films = self.moving.iter().copied().filter_map(|i| {
             let next = self.runs(i)?.next(self.states.get(&self.nodes[i].id)?.film)?;
             // A little late, so that the frame has changed by then.
             Some(self.now + next + 0.001)

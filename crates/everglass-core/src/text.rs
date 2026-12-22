@@ -34,7 +34,20 @@ pub(crate) struct InkChip {
 /// How many columns a tab goes on to the next multiple of.
 pub(crate) const TAB: usize = 4;
 
-pub(crate) type TextLayout = Layout<Ink>;
+/// Text that was laid out.
+#[derive(Clone)]
+pub(crate) struct TextLayout {
+    layout: Layout<Ink>,
+    /// Something is drawn behind or under a part of it, besides its letters.
+    pub marked: bool,
+}
+
+impl std::ops::Deref for TextLayout {
+    type Target = Layout<Ink>;
+    fn deref(&self) -> &Layout<Ink> {
+        &self.layout
+    }
+}
 
 fn bytes(c: Color) -> [u8; 4] {
     let c = c.to_rgba8();
@@ -187,7 +200,7 @@ impl TextEngine {
         let layout = if width.is_some() && !ask.look.cells {
             // Its letters stay what they are: only its lines break elsewhere.
             let mut layout = (*self.layout(&ask, None)).clone();
-            layout.break_all_lines(width);
+            layout.layout.break_all_lines(width);
             Rc::new(layout)
         } else {
             Rc::new(self.shape(&ask, width))
@@ -318,7 +331,7 @@ impl TextEngine {
         // First: lines are placed as they are broken.
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
-        layout
+        TextLayout { layout, marked: ask.spans.iter().any(|s| s.chip.is_some() || s.behind.is_some() || s.wavy.is_some()) }
     }
 
     /// How wide a letter and how tall a line is, for a font whose letters are all as wide.

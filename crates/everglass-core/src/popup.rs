@@ -98,6 +98,7 @@ impl<A: App> Runtime<A> {
         for k in self.nodes[owner].children.clone() {
             if self.nodes[k].el.anchor.is_some() && !self.nodes[k].el.passive && !self.nodes[k].el.beside {
                 self.nodes[k].popup_of = Some(id);
+                self.any_front = true;
             }
         }
     }
@@ -235,6 +236,7 @@ impl<A: App> Runtime<A> {
     pub(crate) fn toggle_popup(&mut self, owner: u64, at: Option<Point>) {
         let Some(s) = self.states.get_mut(&owner) else { return };
         s.open = if s.open.is_some() && at.is_none() { None } else { Some(Open { at }) };
+        self.any_open |= s.open.is_some();
         self.tip = None;
         self.dirty = true;
     }
