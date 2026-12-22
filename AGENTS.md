@@ -12,7 +12,7 @@ For AI agents and people changing this repository.
 - Build it here, or use a general library; check that a new dependency's license fits MIT or Apache-2.0.
 - Every feature is for every platform. When one can't have it yet, say so in the README's table.
 - Say of another framework only what its own pages say, with the date, and never that it lacks something unless they say so.
-- The README claims only what was checked. Update it in the same change as the code.
+- Always keep the README and everything in `docs/` up to date, in the same change as the code. The README claims only what was checked.
 - No `unsafe`: the workspace forbids it.
 - The repository is meant for the public: no names, paths, addresses, keys or private matters in files or commits, and no lines that advertise an AI product.
 - Write plainly, in short sentences, without em dashes.
@@ -30,6 +30,18 @@ cargo run -p notes -- --look --picture /tmp/notes.png --audit-everywhere
 ```
 
 A behaviour change comes with a test that uses the app the way a person would (`everglass::test`), as in `examples/*/tests`.
+
+## Every week
+
+All packages, frameworks and Rust itself stay on their latest stable version. When the last check below is more than seven days ago, do it before other work, and write down the new date.
+
+```bash
+rustup update stable && cargo update && cargo update --dry-run --verbose
+```
+
+The last command lists what has a newer version that `Cargo.toml` doesn't allow yet: raise it there, and fix what broke. Look at the versions in `.github/workflows` too. Then do everything under "Checking a change". Never take a beta. Write below what has to wait, and why.
+
+Last check: 2026-12-22. Rust 1.100.1. Waiting: wgpu 31, until a vello_gpu uses it; generic-array and the wesl crates, which other packages hold back.
 
 ## Layout
 
