@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{FontUse, Fonts};
 use crate::el::{Cut, Look, Span};
+use crate::page::Page;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Ink {
@@ -49,13 +50,13 @@ impl std::ops::Deref for TextLayout {
     }
 }
 
-fn bytes(c: Color) -> [u8; 4] {
+fn bytes_of(c: Color) -> [u8; 4] {
     let c = c.to_rgba8();
     [c.r, c.g, c.b, c.a]
 }
 
 pub(crate) fn ink(c: Color) -> Ink {
-    Ink { color: bytes(c), chip: None, behind: None, wavy: None }
+    Ink { color: bytes_of(c), chip: None, behind: None, wavy: None }
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
@@ -96,26 +97,61 @@ fn mix(a: u64, b: u64) -> u64 {
 impl Ask<'_> {
     /// A number for how it looks before its lines are broken: the same number, the same look.
     pub fn key(&self) -> u64 {
+        self.key_of(0..usize::MAX)
+    }
+
+    /// The number of a part of it.
+    fn key_of(&self, bytes: Range<usize>) -> u64 {
         let mut h = FxHasher::default();
-        for s in self.spans.iter() {
-            s.text.hash(&mut h);
+        for (text, s) in self.within(bytes) {
+            text.hash(&mut h);
             (
                 s.bold,
                 s.italic,
                 s.mono,
                 s.underline,
                 s.strike,
-                s.color.map(bytes),
-                s.chip.map(|c| (bytes(c.fill), c.edge.map(bytes), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
+                s.color.map(bytes_of),
+                s.chip.map(|c| (bytes_of(c.fill), c.edge.map(bytes_of), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
                 s.link.is_some(),
-                (s.behind.map(bytes), s.wavy.map(bytes)),
+                (s.behind.map(bytes_of), s.wavy.map(bytes_of)),
             )
                 .hash(&mut h);
         }
         let l = self.look;
         (self.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
-        (bytes(self.color), bytes(self.link), self.scale.to_bits()).hash(&mut h);
+        (bytes_of(self.color), bytes_of(self.link), self.scale.to_bits()).hash(&mut h);
         h.finish()
+    }
+
+    /// What there is between two bytes, with its look.
+    fn within(&self, bytes: Range<usize>) -> impl Iterator<Item = (&str, &Span)> {
+        let mut at = 0;
+        self.spans.iter().filter_map(move |s| {
+            let from = bytes.start.max(at) - at;
+            let to = bytes.end.min(at + s.text.len()).checked_sub(at)?;
+            at += s.text.len();
+            // One without letters still says how tall a line is.
+            (from < to || s.text.is_empty()).then(|| (&s.text[from.min(to)..to], s))
+        })
+    }
+
+    /// Its paragraphs, without what ends them. A text of one line has only one.
+    fn paragraphs(&self, many: bool) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let (mut start, mut at, mut before) = (0, 0, 0);
+        for s in self.spans.iter() {
+            for (i, _) in s.text.match_indices('\n').filter(|_| many) {
+                let end = at + i;
+                let returns = if i > 0 { s.text.as_bytes()[i - 1] } else { before } == b'\r';
+                out.push(start..if returns { (end - 1).max(start) } else { end });
+                start = end + 1;
+            }
+            before = s.text.as_bytes().last().copied().unwrap_or(before);
+            at += s.text.len();
+        }
+        out.push(start..at);
+        out
     }
 }
 
@@ -126,6 +162,8 @@ pub(crate) struct TextEngine {
     cache: HashMap<u64, (Rc<TextLayout>, u64)>,
     /// The long ones in it.
     long: Vec<u64>,
+    /// The texts of fields, and when they and their paragraphs were used last.
+    pages: HashMap<u64, (Rc<Page>, u64, u64)>,
     frame: u64,
     sans: String,
     mono: String,
@@ -154,6 +192,7 @@ impl TextEngine {
             layouts: LayoutContext::new(),
             cache: HashMap::default(),
             long: Vec::new(),
+            pages: HashMap::default(),
             frame: 0,
             sans: sans.into(),
             mono: mono.into(),
@@ -178,6 +217,7 @@ impl TextEngine {
             Some((_, used)) if *used + 4 < frame => cache.remove(k).is_none(),
             found => found.is_some(),
         });
+        self.pages.retain(|_, (_, used, _)| *used + 4 >= frame);
         if self.cache.len() > 2000 {
             let old = self.frame.saturating_sub(120);
             self.cache.retain(|_, (_, used)| *used > old);
@@ -207,6 +247,30 @@ impl TextEngine {
         };
         self.keep(key, &ask, &layout);
         layout
+    }
+
+    /// The text of a field, in paragraphs when it has several lines. Only those that changed are shaped.
+    pub fn page<'a>(&mut self, key: u64, ask: impl FnOnce() -> Cow<'a, Ask<'a>>, width: Option<f32>) -> Rc<Page> {
+        let whole = mix(key, width.map_or(u64::MAX, |w| u64::from(w.to_bits())));
+        let frame = self.frame;
+        // Now and then its paragraphs are asked for all the same, so that they aren't forgotten.
+        if let Some((page, used, _)) = self.pages.get_mut(&whole).filter(|p| p.2 + 60 > frame) {
+            *used = frame;
+            return page.clone();
+        }
+        let ask = ask();
+        let parts = ask.paragraphs(width.is_some());
+        let page = Page::new(parts.into_iter().map(|r| {
+            let part = || {
+                let spans = ask.within(r.clone()).map(|(text, s)| Span { text: text.into(), ..s.clone() }).collect();
+                Cow::Owned(Ask { spans: Cow::Owned(spans), ..*ask })
+            };
+            let layout = self.layout_known(ask.key_of(r.clone()), part, width);
+            (layout, r)
+        }));
+        let page = Rc::new(page);
+        self.pages.insert(whole, (page.clone(), frame, frame));
+        page
     }
 
     fn keep(&mut self, key: u64, ask: &Ask<'_>, layout: &Rc<TextLayout>) {
@@ -293,8 +357,8 @@ impl TextEngine {
             }
             let color = s.color.or(s.link.as_ref().map(|_| ask.link));
             if let Some(chip) = s.chip {
-                let like = InkChip { fill: bytes(chip.fill), edge: chip.edge.map(bytes), radius: chip.radius, pad: chip.pad };
-                let wavy = s.wavy.map(bytes);
+                let like = InkChip { fill: bytes_of(chip.fill), edge: chip.edge.map(bytes_of), radius: chip.radius, pad: chip.pad };
+                let wavy = s.wavy.map(bytes_of);
                 b.push(StyleProperty::Brush(Ink { chip: Some(like), wavy, ..ink(color.unwrap_or(ask.color)) }), range.clone());
                 b.push(StyleProperty::FontSize(ask.look.size * ask.scale * chip.size), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
@@ -304,7 +368,7 @@ impl TextEngine {
                     b.push(StyleProperty::LetterSpacing(chip.pad.0), range.start - before.len_utf8()..range.start);
                 }
             } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
-                let (behind, wavy) = (s.behind.map(bytes), s.wavy.map(bytes));
+                let (behind, wavy) = (s.behind.map(bytes_of), s.wavy.map(bytes_of));
                 b.push(StyleProperty::Brush(Ink { behind, wavy, ..ink(color.unwrap_or(ask.color)) }), range);
             }
         }

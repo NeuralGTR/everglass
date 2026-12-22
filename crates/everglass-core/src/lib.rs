@@ -27,6 +27,7 @@ pub mod local;
 mod markdown;
 mod menu;
 mod motion;
+mod page;
 mod pen;
 mod popup;
 mod runtime;

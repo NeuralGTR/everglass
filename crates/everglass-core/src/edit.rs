@@ -1,14 +1,12 @@
 use std::ops::Range;
 
-use parley::{Affinity, Cursor, Selection};
-
 use crate::input::{Key, Mods};
-use crate::text::TextLayout;
+use crate::page::{Page, Place, Selected};
 
 /// The caret, selection and history of a text field. The text itself belongs to the app.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Edit {
-    pub selection: Selection,
+    pub selection: Selected,
     /// Text an input method is composing, and the part of the value it will replace.
     pub composing: Option<(Range<usize>, String)>,
     undo: Vec<(String, usize)>,
@@ -60,21 +58,21 @@ impl Edit {
     }
 
     pub fn caret(&self, value: &str) -> usize {
-        self.in_value(value, self.selection.focus().index())
+        self.in_value(value, self.selection.focus.index)
     }
 
     pub fn range(&self, value: &str) -> Range<usize> {
         if let Some((r, _)) = &self.composing {
             return r.clone();
         }
-        let r = self.selection.text_range();
+        let r = self.selection.range();
         self.in_value(value, r.start)..self.in_value(value, r.end)
     }
 
     /// Fits the caret to the text as it is laid out now.
-    pub fn settle(&mut self, value: &str, layout: &TextLayout) {
-        let at = |i: usize| Cursor::from_byte_index(layout, i, Affinity::Downstream);
-        let end = at(usize::MAX).index();
+    pub fn settle(&mut self, value: &str, page: &Page) {
+        let at = |i: usize| page.fit(Place::at(i));
+        let end = page.end();
         if let Some((r, text)) = &self.composing {
             self.selection = at(r.start + text.len()).into();
             return;
@@ -85,11 +83,11 @@ impl Edit {
         self.selection = match self.pending.take() {
             Some(r) => {
                 let shown = |i| self.in_shown(value, self.in_value_clamped(value, i));
-                Selection::new(at(shown(r.start)), at(shown(r.end)))
+                Selected::new(at(shown(r.start)), at(shown(r.end)))
             }
             // The app wrote something else, such as a choice that was taken: a caret at the end stays at the end.
-            None if self.end != end && self.selection.is_collapsed() && self.selection.focus().index() == self.end => at(end).into(),
-            None => self.selection.refresh(layout),
+            None if self.end != end && self.selection.is_collapsed() && self.selection.focus.index == self.end => at(end).into(),
+            None => self.selection.refresh(page),
         };
         self.end = end;
     }
@@ -130,10 +128,10 @@ impl Edit {
         (format!("{}{}{}", &value[..r.start], new, &value[r.end..]), caret)
     }
 
-    fn delete(&mut self, value: &str, to: Selection) -> Outcome {
+    fn delete(&mut self, value: &str, to: Selected) -> Outcome {
         let mut r = self.range(value);
         if r.is_empty() {
-            let other = self.in_value(value, to.focus().index());
+            let other = self.in_value(value, to.focus.index);
             r = r.start.min(other)..r.end.max(other);
         }
         if r.is_empty() {
@@ -156,26 +154,25 @@ impl Edit {
         in_front(before).filter(|_| ends).or_else(|| in_front(before.strip_suffix(' ')?))
     }
 
-    pub fn key(&mut self, value: &str, layout: &TextLayout, multiline: bool, key: &Key, m: Mods) -> Outcome {
+    pub fn key(&mut self, value: &str, page: &Page, multiline: bool, key: &Key, m: Mods) -> Outcome {
         let s = self.selection;
-        let shown = self.in_shown(value, value.len());
         let apple = cfg!(any(target_os = "macos", target_os = "ios"));
         let line = apple && m.meta;
         let moved = match key {
-            Key::Left if line => s.line_start(layout, m.shift),
-            Key::Right if line => s.line_end(layout, m.shift),
-            Key::Up if line => Selection::new(if m.shift { s.anchor() } else { start(layout) }, start(layout)),
-            Key::Down if line => Selection::new(if m.shift { s.anchor() } else { end(layout, shown) }, end(layout, shown)),
-            Key::Left if m.word() => s.previous_visual_word(layout, m.shift),
-            Key::Right if m.word() => s.next_visual_word(layout, m.shift),
-            Key::Left => s.previous_visual(layout, m.shift),
-            Key::Right => s.next_visual(layout, m.shift),
-            Key::Up if multiline => s.previous_line(layout, m.shift),
-            Key::Down if multiline => s.next_line(layout, m.shift),
-            Key::Up => s.line_start(layout, m.shift),
-            Key::Down => s.line_end(layout, m.shift),
-            Key::Home => s.line_start(layout, m.shift),
-            Key::End => s.line_end(layout, m.shift),
+            Key::Left if line => s.line_edge(page, false, m.shift),
+            Key::Right if line => s.line_edge(page, true, m.shift),
+            Key::Up if line => Selected::new(if m.shift { s.anchor } else { Place::at(0) }, Place::at(0)),
+            Key::Down if line => Selected::new(if m.shift { s.anchor } else { page.last() }, page.last()),
+            Key::Left if m.word() => s.word_left(page, m.shift),
+            Key::Right if m.word() => s.word_right(page, m.shift),
+            Key::Left => s.left(page, m.shift),
+            Key::Right => s.right(page, m.shift),
+            Key::Up if multiline => s.line(page, false, m.shift),
+            Key::Down if multiline => s.line(page, true, m.shift),
+            Key::Up => s.line_edge(page, false, m.shift),
+            Key::Down => s.line_edge(page, true, m.shift),
+            Key::Home => s.line_edge(page, false, m.shift),
+            Key::End => s.line_edge(page, true, m.shift),
             Key::Backspace if s.is_collapsed() && !line && !m.word() && self.whole_before(value).is_some() => {
                 let (from, to) = (self.whole_before(value).unwrap_or_default(), self.caret(value));
                 self.remember(value, false);
@@ -183,22 +180,19 @@ impl Edit {
             }
             Key::Backspace => {
                 let to = match () {
-                    () if line => s.line_start(layout, true),
-                    () if m.word() => s.previous_visual_word(layout, true),
-                    () => {
-                        // By character, so a letter with accents goes as a whole.
-                        let c = s.focus().previous_visual(layout);
-                        Selection::from(c)
-                    }
+                    () if line => s.line_edge(page, false, true),
+                    () if m.word() => s.word_left(page, true),
+                    // By character, so a letter with accents goes as a whole.
+                    () => Selected::from(s.focus).left(page, false),
                 };
                 return self.delete(value, to);
             }
             Key::Delete => {
-                let to = if m.word() { s.next_visual_word(layout, true) } else { Selection::from(s.focus().next_visual(layout)) };
+                let to = if m.word() { s.word_right(page, true) } else { Selected::from(s.focus).right(page, false) };
                 return self.delete(value, to);
             }
             Key::Char(c) if m.primary() => match c {
-                'a' => Selection::new(start(layout), end(layout, shown)),
+                'a' => Selected::new(Place::at(0), page.last()),
                 'c' | 'x' if self.masked => return Outcome::Moved,
                 'c' => return Outcome::Copy(value[self.range(value)].to_owned()),
                 'x' => {
@@ -227,12 +221,4 @@ impl Edit {
         self.selection = moved;
         Outcome::Moved
     }
-}
-
-fn start(layout: &TextLayout) -> Cursor {
-    Cursor::from_byte_index(layout, 0, Affinity::Downstream)
-}
-
-fn end(layout: &TextLayout, len: usize) -> Cursor {
-    Cursor::from_byte_index(layout, len, Affinity::Upstream)
 }

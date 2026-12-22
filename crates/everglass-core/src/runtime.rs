@@ -26,6 +26,7 @@ use crate::input::{Input, Key, Mods, WheelUnit};
 use crate::language::{choose_language, reads_right_to_left};
 use crate::menu::{FileAsk, Menu, Tray, Window};
 use crate::motion::{Offset, Spring};
+use crate::page::{self, Page, Place};
 use crate::pen::Pen;
 use crate::popup::{Open, Tip};
 use crate::select::{Link, Selected};
@@ -52,6 +53,8 @@ pub(crate) struct Node<M> {
     /// Not all of its text is shown.
     pub short: bool,
     pub shown: Option<Rc<TextLayout>>,
+    /// The text of a field.
+    pub page: Option<Rc<Page>>,
     /// The first row built, for lists.
     first: usize,
     /// How far down the first row built is.
@@ -668,8 +671,8 @@ impl<A: App> Runtime<A> {
                 }
                 Kind::Input { value, .. } => {
                     s.edit.pending = Some(r);
-                    if let Some(layout) = &self.nodes[i].shown {
-                        s.edit.settle(value, layout);
+                    if let Some(page) = &self.nodes[i].page {
+                        s.edit.settle(value, page);
                     }
                 }
                 _ => continue,
@@ -1133,6 +1136,7 @@ impl<A: App> Runtime<A> {
             content,
             wide: 0.0,
             shown: None,
+            page: None,
             short: false,
             first,
             above,
@@ -1380,6 +1384,10 @@ impl<A: App> Runtime<A> {
                         (None, AvailableSpace::MinContent) => Some(0.0),
                         (None, AvailableSpace::MaxContent) => None,
                     };
+                    if matches!(node.el.kind, Kind::Input { .. }) {
+                        let page = text.page(node.words, words, wrap);
+                        return taffy::Size { width: known.width.unwrap_or(0.0), height: known.height.unwrap_or(page.height().ceil()) };
+                    }
                     let layout = if wrap == Some(0.0) {
                         // As narrow as its longest word.
                         let whole = text.layout_known(node.words, words, None);
@@ -1388,9 +1396,8 @@ impl<A: App> Runtime<A> {
                     } else {
                         text.layout_known(node.words, words, wrap)
                     };
-                    let field = matches!(node.el.kind, Kind::Input { .. });
                     taffy::Size {
-                        width: known.width.unwrap_or(if field { 0.0 } else { layout.width().ceil() }),
+                        width: known.width.unwrap_or(layout.width().ceil()),
                         height: known.height.unwrap_or(layout.height().ceil()),
                     }
                 },
@@ -1485,7 +1492,10 @@ impl<A: App> Runtime<A> {
         let n = &self.nodes[i];
         let y = f64::from(l.location.y);
         if matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. }) {
-            let layout = self.shared.borrow_mut().text.layout(&ask(n, &self.env), None);
+            let ask = ask(n, &self.env);
+            let text = &mut self.shared.borrow_mut().text;
+            let page = matches!(n.el.kind, Kind::Input { .. }).then(|| text.page(ask.key(), || Cow::Borrowed(&ask), Some(f32::MAX)));
+            let layout = page.map_or_else(|| text.layout(&ask, None), |p| p.paragraphs[0].layout.clone());
             return Some(y + f64::from(l.padding.top + l.border.top) + f64::from(layout.lines().next()?.metrics().baseline));
         }
         n.children.iter().filter(|c| !self.nodes[**c].el.layer).find_map(|c| self.first_line(*c)).map(|b| y + b)
@@ -1560,13 +1570,14 @@ impl<A: App> Runtime<A> {
                     (!node.el.look.cells && !node.el.look.no_wrap).then_some(width),
                 ),
                 Kind::Input { value, multiline, .. } => {
-                    let layout = text.layout_known(node.words, || Cow::Owned(ask(node, env)), multiline.then_some(width));
+                    let page = text.page(node.words, || Cow::Owned(ask(node, env)), multiline.then_some(width));
                     if let Some(s) = states.get_mut(&node.id) {
                         s.edit.whole.clone_from(&node.el.whole);
                         s.edit.masked = node.el.secret;
-                        s.edit.settle(value, &layout);
+                        s.edit.settle(value, &page);
                     }
-                    layout
+                    self.nodes[i].page = Some(page);
+                    continue;
                 }
                 _ => continue,
             };
@@ -2017,8 +2028,8 @@ impl<A: App> Runtime<A> {
                 }
                 return;
             }
-            if let (Some(layout), Some(s)) = (node.shown.clone(), self.states.get_mut(&id)) {
-                match s.edit.key(&value, &layout, multiline, &key, mods) {
+            if let (Some(page), Some(s)) = (node.page.clone(), self.states.get_mut(&id)) {
+                match s.edit.key(&value, &page, multiline, &key, mods) {
                     Outcome::Ignored => {}
                     Outcome::Moved => {
                         self.redraw = true;
@@ -2180,17 +2191,16 @@ impl<A: App> Runtime<A> {
             self.press_code(i, at, clicks, shift);
         }
         if let Some(i) = target
-            && let Some(layout) = self.nodes[i].shown.clone()
-            && matches!(self.nodes[i].el.kind, Kind::Input { .. })
+            && let Some(page) = self.nodes[i].page.clone()
         {
             let p = at - self.text_origin(i).to_vec2();
             let (x, y) = (p.x as f32, p.y as f32);
             if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
                 s.edit.selection = match clicks {
-                    2 => parley::Selection::word_from_point(&layout, x, y),
-                    3.. => parley::Selection::line_from_point(&layout, x, y),
-                    _ if shift => s.edit.selection.shift_click_extension(&layout, x, y),
-                    _ => parley::Selection::from_point(&layout, x, y),
+                    2 => page::Selected::word_at(&page, x, y),
+                    3.. => page::Selected::line_at(&page, x, y),
+                    _ if shift => s.edit.selection.press_to(&page, x, y),
+                    _ => page.at_point(x, y).into(),
                 };
             }
         }
@@ -2215,11 +2225,11 @@ impl<A: App> Runtime<A> {
             self.drag_code(i, at);
         }
         if let Some(i) = self.pressed.and_then(|id| self.index(id))
-            && let (Kind::Input { .. }, Some(layout)) = (&self.nodes[i].el.kind, self.nodes[i].shown.clone())
+            && let Some(page) = self.nodes[i].page.clone()
         {
             let p = at - self.text_origin(i).to_vec2();
             if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
-                s.edit.selection = s.edit.selection.extend_to_point(&layout, p.x as f32, p.y as f32);
+                s.edit.selection = s.edit.selection.drag_to(&page, p.x as f32, p.y as f32);
                 self.redraw = true;
             }
         }
@@ -2260,18 +2270,22 @@ impl<A: App> Runtime<A> {
         let n = &self.nodes[i];
         let r = inner(n);
         let mut o = r.origin();
-        let Some(l) = &n.shown else { return o };
         let field = matches!(n.el.kind, Kind::Input { multiline: false, .. });
+        let (wide, tall) = match (&n.shown, &n.page) {
+            (Some(l), _) => (l.full_width(), l.height()),
+            (_, Some(p)) if field => (p.full_width(), p.height()),
+            _ => return o,
+        };
         if self.env.right_to_left && (field || (n.el.look.cut.is_some() || n.el.look.no_wrap) && !n.el.look.cells) {
             // One line knows nothing of the room beside it.
-            o.x += (r.width() - f64::from(l.full_width())).max(0.0);
+            o.x += (r.width() - f64::from(wide)).max(0.0);
         }
         if !field {
             return o;
         }
-        o.y += ((r.height() - f64::from(l.height())) / 2.0).max(0.0);
-        if let Some(s) = self.states.get(&n.id).filter(|_| self.focused == Some(n.id)) {
-            let x = s.edit.selection.focus().geometry(l, 1.0).x1;
+        o.y += ((r.height() - f64::from(tall)) / 2.0).max(0.0);
+        if let (Some(s), Some(page)) = (self.states.get(&n.id).filter(|_| self.focused == Some(n.id)), &n.page) {
+            let x = page.caret(s.edit.selection.focus, 1.0).x1;
             o.x -= (x - r.width() + 1.0).max(0.0);
         }
         o
@@ -2395,34 +2409,36 @@ impl<A: App> Runtime<A> {
             }
             _ => {}
         }
-        if let Some(layout) = &n.shown {
+        let hides = covered && !self.shows_placeholder(n);
+        if hides && (n.shown.is_some() || n.page.is_some()) {
+            fill_with(c, inner(n) + moved, 3.0, theme.muted);
+        }
+        if let Some(layout) = n.shown.as_ref().filter(|_| !hides) {
             let origin = self.text_origin(i) + moved;
-            let field = matches!(n.el.kind, Kind::Input { .. });
-            if field {
-                c.push(Op::PushClip { rect: inner(n) + moved, radius: 0.0.into() });
+            for (b, _) in self.selection_in(i).map(|s| s.geometry(layout)).unwrap_or_default() {
+                fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
             }
-            let focused = field && self.focused == Some(n.id);
-            let edit = self.states.get(&n.id).map(|s| &s.edit);
-            let selection = edit.filter(|_| focused).map(|e| e.selection).or_else(|| self.selection_in(i));
-            if covered && !self.shows_placeholder(n) {
-                fill_with(c, inner(n) + moved, 3.0, theme.muted);
-            } else {
-                for (b, _) in selection.map(|s| s.geometry(layout)).unwrap_or_default() {
-                    fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
+            Words { layout: layout.clone(), at: origin }.paint(c);
+        }
+        if let Some(page) = &n.page {
+            let origin = self.text_origin(i) + moved;
+            c.push(Op::PushClip { rect: inner(n) + moved, radius: 0.0.into() });
+            let edit = self.states.get(&n.id).map(|s| &s.edit).filter(|_| self.focused == Some(n.id));
+            // Only the paragraphs in sight.
+            let sight = (seen.y0 - origin.y - 100.0) as f32..(seen.y1 - origin.y + 100.0) as f32;
+            if !hides {
+                for b in edit.map(|e| e.selection.boxes(page, sight.clone())).unwrap_or_default() {
+                    fill_with(c, b + origin.to_vec2(), 2.0, theme.selection);
                 }
-                Words { layout: layout.clone(), at: origin }.paint(c);
+                for (layout, at) in page.between(sight) {
+                    Words { layout: layout.clone(), at: origin + at.to_vec2() }.paint(c);
+                }
             }
-            if let Some(e) = edit.filter(|_| focused) {
-                let b = if self.shows_placeholder(n) {
-                    parley::Cursor::from_byte_index(layout, 0, parley::Affinity::Downstream).geometry(layout, 1.5)
-                } else {
-                    e.selection.focus().geometry(layout, 1.5)
-                };
-                fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 0.0, theme.accent);
+            if let Some(e) = edit {
+                let at = if self.shows_placeholder(n) { Place::at(0) } else { e.selection.focus };
+                fill_with(c, page.caret(at, 1.5) + origin.to_vec2(), 0.0, theme.accent);
             }
-            if field {
-                c.push(Op::Pop);
-            }
+            c.push(Op::Pop);
         }
         if cuts {
             c.push(Op::PushClip { rect, radius: radii });
@@ -2924,9 +2940,9 @@ impl<A: App> Drive for Runtime<A> {
             }
             (Action::SetTextSelection, Some(ActionData::SetTextSelection(t))) if !self.nodes[i].disabled => {
                 if let (Some(a), Some(b)) = (self.text_place(i, t.anchor), self.text_place(i, t.focus)) {
-                    let (Some(layout), Some(s)) = (self.nodes[i].shown.clone(), self.states.get_mut(&id)) else { return };
-                    let at = |b| parley::Cursor::from_byte_index(&layout, b, parley::Affinity::Downstream);
-                    s.edit.selection = parley::Selection::new(at(a), at(b));
+                    let (Some(page), Some(s)) = (self.nodes[i].page.clone(), self.states.get_mut(&id)) else { return };
+                    let at = |b| page.fit(Place::at(b));
+                    s.edit.selection = page::Selected::new(at(a), at(b));
                     self.redraw = true;
                 }
             }
@@ -3010,8 +3026,8 @@ impl<A: App> Drive for Runtime<A> {
         }
         let i = self.field()?;
         let n = &self.nodes[i];
-        let b = self.states.get(&n.id)?.edit.selection.focus().geometry(n.shown.as_ref()?, 1.5);
-        Some(Rect::new(b.x0, b.y0, b.x1, b.y1) + self.text_origin(i).to_vec2())
+        let b = n.page.as_ref()?.caret(self.states.get(&n.id)?.edit.selection.focus, 1.5);
+        Some(b + self.text_origin(i).to_vec2())
     }
 
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>) {

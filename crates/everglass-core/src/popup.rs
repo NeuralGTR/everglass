@@ -189,11 +189,11 @@ impl<A: App> Runtime<A> {
                 let id = self.nodes[hit].id;
                 self.focused = Some(id);
                 let o = self.text_origin(hit);
-                if let (Kind::Input { value, .. }, Some(layout), Some(s)) =
-                    (&self.nodes[hit].el.kind, &self.nodes[hit].shown, self.states.get_mut(&id))
+                if let (Kind::Input { value, .. }, Some(page), Some(s)) =
+                    (&self.nodes[hit].el.kind, &self.nodes[hit].page, self.states.get_mut(&id))
                     && s.edit.range(value).is_empty()
                 {
-                    s.edit.selection = parley::Selection::word_from_point(layout, (at.x - o.x) as f32, (at.y - o.y) as f32);
+                    s.edit.selection = crate::page::Selected::word_at(page, (at.x - o.x) as f32, (at.y - o.y) as f32);
                 }
                 hit
             }

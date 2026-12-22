@@ -142,24 +142,26 @@ impl<A: App> Runtime<A> {
     /// The lines of a field, and where its caret and selection are.
     fn describe_text(&self, i: usize, a: &mut Node, nodes: &mut Vec<(NodeId, Node)>) {
         let n = &self.nodes[i];
-        let (Kind::Input { value, .. }, Some(layout), Some(s)) = (&n.el.kind, &n.shown, self.states.get(&n.id)) else { return };
+        let (Kind::Input { value, .. }, Some(page), Some(s)) = (&n.el.kind, &n.page, self.states.get(&n.id)) else { return };
         // Nothing of a secret, not even how long its words are. And no caret while an input method writes.
         if n.secret || s.edit.composing.is_some() {
             return;
         }
         let (scale, o) = (self.env.scale, self.text_origin(i));
-        let lines = if value.is_empty() { Vec::new() } else { layout.lines().collect::<Vec<_>>() };
+        let lines = if value.is_empty() { Vec::new() } else { page.lines().collect::<Vec<_>>() };
         let mut starts = Vec::new();
         let mut runs = Vec::new();
-        for (k, line) in lines.iter().enumerate() {
-            let range = line.text_range();
+        for (k, (line, range, down)) in lines.iter().enumerate() {
+            let range = range.clone();
+            // Where its letters are counted from.
+            let first = range.start - line.text_range().start;
             let Some(text) = value.get(range.clone()) else { return };
             let m = line.metrics();
             let mut places: Vec<(usize, usize, f32, f32)> = Vec::new();
             for run in line.runs() {
                 for c in run.visual_clusters() {
                     let r = c.text_range();
-                    places.push((r.start, r.len(), c.visual_offset().unwrap_or_default(), c.advance()));
+                    places.push((first + r.start, r.len(), c.visual_offset().unwrap_or_default(), c.advance()));
                 }
             }
             places.sort_by_key(|p| p.0);
@@ -191,7 +193,7 @@ impl<A: App> Runtime<A> {
                 byte += l.0;
             }
             run.set_word_starts(words);
-            let (top, bottom) = (o.y + f64::from(m.block_min_coord), o.y + f64::from(m.block_max_coord));
+            let (top, bottom) = (o.y + f64::from(down + m.block_min_coord), o.y + f64::from(down + m.block_max_coord));
             run.set_bounds(Rect { x0: o.x * scale, y0: top * scale, x1: (o.x + f64::from(end)) * scale, y1: bottom * scale });
             let mut ends = vec![range.start];
             for l in &letters {
@@ -212,7 +214,7 @@ impl<A: App> Runtime<A> {
             let character_index = starts[line].iter().position(|b| *b >= byte).unwrap_or(starts[line].len() - 1);
             accesskit::TextPosition { node: run_id(n.id, line), character_index }
         };
-        let (anchor, focus) = (s.edit.selection.anchor().index(), s.edit.selection.focus().index());
+        let (anchor, focus) = (s.edit.selection.anchor.index, s.edit.selection.focus.index);
         a.set_text_selection(accesskit::TextSelection { anchor: place(anchor), focus: place(focus) });
         a.add_action(Action::SetTextSelection);
         let mut children = a.children().to_vec();
@@ -224,15 +226,15 @@ impl<A: App> Runtime<A> {
     /// The byte of a field that a place in one of its lines stands for.
     pub(crate) fn text_place(&self, i: usize, p: accesskit::TextPosition) -> Option<usize> {
         let n = &self.nodes[i];
-        let (Kind::Input { value, .. }, Some(layout)) = (&n.el.kind, &n.shown) else { return None };
-        let line = (0..layout.len().max(1)).find(|k| run_id(n.id, *k) == p.node)?;
+        let (Kind::Input { value, .. }, Some(page)) = (&n.el.kind, &n.page) else { return None };
+        let (_, (line, range, _)) = page.lines().enumerate().find(|(k, _)| run_id(n.id, *k) == p.node)?;
         if value.is_empty() {
             return Some(0);
         }
-        let range = layout.get(line)?.text_range();
         let mut ends: Vec<usize> = Vec::new();
-        for run in layout.get(line)?.runs() {
-            ends.extend(run.visual_clusters().map(|c| c.text_range().start));
+        let first = range.start - line.text_range().start;
+        for run in line.runs() {
+            ends.extend(run.visual_clusters().map(|c| first + c.text_range().start));
         }
         ends.sort_unstable();
         Some(ends.get(p.character_index).copied().unwrap_or(range.end).min(value.len()))
