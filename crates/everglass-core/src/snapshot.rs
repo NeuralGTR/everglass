@@ -8,12 +8,38 @@ use crate::runtime::{Node, NodeInfo, Runtime, pressable, takes_text};
 /// What is different about an element between two moments.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
+    /// It is new.
     Added(NodeInfo),
+    /// It is gone.
     Removed(NodeInfo),
-    Moved { node: NodeInfo, from: Rect },
-    Renamed { node: NodeInfo, from: String },
-    Value { node: NodeInfo, from: Option<String> },
-    State { node: NodeInfo, what: String },
+    /// It is somewhere else now.
+    Moved {
+        /// The element, as it is now.
+        node: NodeInfo,
+        /// What it was before.
+        from: Rect,
+    },
+    /// It is called something else now.
+    Renamed {
+        /// The element, as it is now.
+        node: NodeInfo,
+        /// What it was before.
+        from: String,
+    },
+    /// It holds another value now.
+    Value {
+        /// The element, as it is now.
+        node: NodeInfo,
+        /// What it was before.
+        from: Option<String>,
+    },
+    /// It is ticked, disabled, focused or open now, or isn't any more.
+    State {
+        /// The element, as it is now.
+        node: NodeInfo,
+        /// What it is now, in words.
+        what: String,
+    },
 }
 
 pub(crate) const HIDDEN: &str = "[secret]";

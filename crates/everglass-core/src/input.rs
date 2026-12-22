@@ -5,19 +5,26 @@ use crate::image::Image;
 /// Something the user (or an agent, or a test) did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
+    /// The pointer moved here.
     Move(Point),
     /// The pointer left the window.
     Leave,
     /// The main button or a finger went down. `clicks` is 1, 2 (a word) or 3 (a line).
     Down {
+        /// Where it is.
         at: Point,
+        /// How many times in a row: 2 for a double click.
         clicks: u8,
+        /// Shift was held.
         shift: bool,
     },
+    /// The pointer was let go here.
     Up(Point),
     /// Two fingers moved apart (over 1) or together around a place.
     Zoom {
+        /// Between the two fingers.
         at: Point,
+        /// How many times further apart they are than at the last one.
         by: f64,
     },
     /// The other mouse button, or a long press.
@@ -28,16 +35,25 @@ pub enum Input {
     OverEnd,
     /// Files were let go over the window.
     Drop {
+        /// Where they were let go. None when the system doesn't say.
         at: Option<Point>,
+        /// The files.
         files: Vec<std::path::PathBuf>,
     },
+    /// The wheel or two fingers on a trackpad.
     Wheel {
+        /// Where the pointer is.
         at: Point,
+        /// How far, down and to the right.
         by: Vec2,
+        /// What it is counted in.
         unit: WheelUnit,
     },
+    /// A key went down.
     Key {
+        /// The key.
         key: Key,
+        /// What was held with it.
         mods: Mods,
     },
     /// One of [`App::global_keys`](crate::App::global_keys), as the app writes it.
@@ -63,39 +79,62 @@ pub enum Pasted {
     Picture(Image),
 }
 
+/// What a wheel counts in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WheelUnit {
+    /// Lines of text, for a wheel with notches.
     Lines,
+    /// Pixels, for a trackpad.
     Pixels,
 }
 
+/// A key of the keyboard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     /// A key that makes a character, lower-case and without its modifiers.
     Char(char),
+    /// Enter, also called Return.
     Enter,
+    /// Tab.
     Tab,
+    /// Escape.
     Escape,
+    /// Backspace, which takes the letter before the caret.
     Backspace,
+    /// Delete, which takes the letter after the caret.
     Delete,
+    /// The arrow to the left.
     Left,
+    /// The arrow to the right.
     Right,
+    /// The arrow up.
     Up,
+    /// The arrow down.
     Down,
+    /// Home.
     Home,
+    /// End.
     End,
+    /// Page up.
     PageUp,
+    /// Page down.
     PageDown,
+    /// Insert.
     Insert,
     /// F1 is `F(1)`.
     F(u8),
 }
 
+/// What is held while a key is pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mods {
+    /// Shift.
     pub shift: bool,
+    /// Control.
     pub ctrl: bool,
+    /// Alt, or Option on a Mac.
     pub alt: bool,
+    /// Command on a Mac, the Windows key elsewhere.
     pub meta: bool,
 }
 

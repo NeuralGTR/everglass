@@ -1,29 +1,40 @@
 /// Where something is let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
+    /// On it.
     On,
     /// On the upper half: in a list, before it.
     Above,
+    /// On its lower half.
     Below,
 }
 
 /// One thing done to an app. Written as a line of text, so a session can be kept and played again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
+    /// Presses an element: `click #save`.
     Click(String),
+    /// Replaces the text of a field: `fill #name = Ada`.
     Fill(String, String),
+    /// Types where the keyboard is.
     Type(String),
+    /// Presses a key, such as `primary+k`.
     Key(String),
+    /// Scrolls what an element is in by so many pixels, down when positive.
     Scroll(String, f64),
     /// Scrolls a list to the row with this number, counted from 1.
     Row(String, usize),
+    /// Lets the app's clock run for so many seconds.
     Wait(f64),
     /// Two fingers on it that move so many times apart, or together when under 1.
     Zoom(String, f64),
     /// Waits, in real time, until this can be seen: for what comes from work that goes on. Ten seconds at most.
     Until(String),
+    /// Changes the situation: `set size 375x812, dark`.
     Set(String),
+    /// Opens the context menu of an element.
     RightClick(String),
+    /// Puts the pointer over an element.
     Hover(String),
     /// By so many pixels right and down.
     Drag(String, f64, f64),

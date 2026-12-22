@@ -27,6 +27,7 @@
 //!
 //! `everglass::run("Counter", Counter::default())` opens it in a window. The same program started with `--agent`
 //! serves an AI agent instead.
+#![warn(missing_docs)]
 
 pub use everglass_core::*;
 

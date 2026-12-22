@@ -1,4 +1,5 @@
 //! Windows, graphics and system services for Everglass apps, on macOS, Windows, Linux, iOS and Android.
+#![warn(missing_docs)]
 
 mod desktop;
 mod gpu;

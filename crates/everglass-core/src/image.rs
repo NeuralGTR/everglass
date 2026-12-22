@@ -117,9 +117,11 @@ impl Image {
         Some(Self::ready(width, height as u32, pixels, clear))
     }
 
+    /// Its width in pixels.
     pub fn width(&self) -> u32 {
         self.0.width
     }
+    /// Its height in pixels.
     pub fn height(&self) -> u32 {
         self.0.height
     }
@@ -136,6 +138,7 @@ impl Image {
         let full = |c: u8, a: u8| if a == 0 { 0 } else { (u16::from(c) * 255 / u16::from(a)).min(255) as u8 };
         self.pixels().as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| [full(*r, *a), full(*g, *a), full(*b, *a), *a]).collect()
     }
+    /// Whether anything behind it can be seen through it.
     pub fn has_clear_parts(&self) -> bool {
         self.0.clear
     }

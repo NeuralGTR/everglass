@@ -31,10 +31,15 @@ pub enum Rule {
 /// A problem an [audit](crate::Drive::audit) found, and where it comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
+    /// Which rule it breaks.
     pub rule: Rule,
+    /// The element, as [`NodeInfo::id`](crate::NodeInfo::id).
     pub id: u64,
+    /// The element, as steps write it: `button "Save"`.
     pub element: String,
+    /// What is wrong, with the numbers.
     pub detail: String,
+    /// The line of code that made the element.
     pub source: Source,
 }
 

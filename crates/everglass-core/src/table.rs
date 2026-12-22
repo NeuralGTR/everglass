@@ -16,7 +16,9 @@ const PAGE: usize = 10;
 /// A column of a [`Table`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
+    /// What its head says.
     pub name: String,
+    /// How wide it is at first.
     pub width: f32,
     /// Takes the room that is left, and is at least its width.
     pub grows: bool,
@@ -25,13 +27,16 @@ pub struct Column {
 }
 
 impl Column {
+    /// A column this wide.
     pub fn new(name: impl Into<String>, width: f32) -> Self {
         Self { name: name.into(), width, grows: false, end: false }
     }
+    /// Takes the room that is left.
     pub fn grows(mut self) -> Self {
         self.grows = true;
         self
     }
+    /// Its text is at the end, as for numbers.
     pub fn end(mut self) -> Self {
         self.end = true;
         self
@@ -107,6 +112,7 @@ impl<M: Clone + 'static> Table<M> {
         self
     }
 
+    /// The table as an element.
     #[track_caller]
     pub fn view(self) -> El<M> {
         let t = self.env.theme;
@@ -215,6 +221,7 @@ fn step(k: &Key, on: Option<usize>, last: usize) -> Option<usize> {
 pub struct Leaf {
     /// Which one it is, for the messages. No other line has it.
     pub id: String,
+    /// What it says.
     pub name: String,
     /// The ones at the edge have 0, and what is in them 1.
     pub depth: usize,
@@ -223,9 +230,11 @@ pub struct Leaf {
 }
 
 impl Leaf {
+    /// A line of a tree, so many levels deep.
     pub fn new(id: impl Into<String>, name: impl Into<String>, depth: usize) -> Self {
         Self { id: id.into(), name: name.into(), depth, open: None }
     }
+    /// Whether what is in it is shown.
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
         self

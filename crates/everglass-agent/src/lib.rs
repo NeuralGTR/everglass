@@ -3,6 +3,7 @@
 //! A [`Session`] uses the app the way a person would: it finds things by what they are called, presses them where they
 //! are, and is told when something is in the way. [`serve`] offers the same to any AI agent that speaks the Model
 //! Context Protocol.
+#![warn(missing_docs)]
 
 mod mcp;
 mod record;
@@ -36,13 +37,16 @@ pub struct Session {
 /// One problem, and every situation it shows up in.
 #[derive(Clone, Debug)]
 pub struct Everywhere {
+    /// What was found.
     pub finding: Finding,
+    /// Where it was found, such as `375x812, dark`.
     pub situations: Vec<String>,
 }
 
 const FRAME: f64 = 1.0 / 60.0;
 
 impl Session {
+    /// An app without a window, as it is when it starts.
     pub fn new(app: impl Drive + 'static) -> Self {
         let mut s = Self {
             windows: vec![(String::new(), Box::new(app))],
@@ -59,6 +63,7 @@ impl Session {
         s
     }
 
+    /// The app itself, for what no step does.
     pub fn app(&mut self) -> &mut dyn Drive {
         &mut *self.windows[self.on].1
     }
@@ -246,6 +251,7 @@ impl Session {
         self.settle();
     }
 
+    /// Presses an element, as a person would.
     pub fn click(&mut self, selector: &str) -> Result<(), String> {
         self.run(Step::Click(selector.into()))
     }
@@ -559,6 +565,7 @@ impl Session {
         everglass_paint::picture(self.app(), PaintMode::Shared)
     }
 
+    /// A picture of the screen, as the bytes of a PNG file.
     pub fn png(&mut self) -> Vec<u8> {
         png(&self.picture())
     }
@@ -730,6 +737,7 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
     Ok(env)
 }
 
+/// A picture as the bytes of a PNG file.
 pub fn png(p: &Picture) -> Vec<u8> {
     let mut out = Vec::new();
     let mut e = png::Encoder::new(&mut out, p.width.into(), p.height.into());

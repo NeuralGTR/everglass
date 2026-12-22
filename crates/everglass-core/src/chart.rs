@@ -27,16 +27,20 @@ pub enum Plot {
 /// One set of numbers in a [`chart`], a number for each name along it. One that isn't finite is a gap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
+    /// What it is called in the legend and by screen readers.
     pub name: String,
+    /// Its numbers, one for each place on the axis.
     pub values: Vec<f64>,
     /// Unless it has one, it gets the next of [`series_color`].
     pub color: Option<Color>,
 }
 
 impl Series {
+    /// Numbers with a name.
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Self {
         Self { name: name.into(), values: values.into_iter().collect(), color: None }
     }
+    /// Its colour, instead of one from the chart's own.
     pub fn color(mut self, c: Color) -> Self {
         self.color = Some(c);
         self

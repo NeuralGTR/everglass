@@ -3,16 +3,27 @@ use peniko::Color;
 /// The colours a view reads from [`Env`](crate::Env), so one view serves light and dark.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
+    /// Whether it is for the dark.
     pub dark: bool,
+    /// Behind everything.
     pub background: Color,
+    /// Panels, a little apart from the background.
     pub surface: Color,
+    /// What lies on top: fields, cards, menus.
     pub raised: Color,
+    /// Lines around things.
     pub border: Color,
+    /// Text.
     pub text: Color,
+    /// Text that matters less.
     pub muted: Color,
+    /// What stands out: the main button, links, what is chosen.
     pub accent: Color,
+    /// Text on the accent.
     pub on_accent: Color,
+    /// What can't be undone, and errors.
     pub danger: Color,
+    /// Behind selected text.
     pub selection: Color,
 }
 
@@ -21,6 +32,7 @@ const fn rgb(hex: u32) -> Color {
 }
 
 impl Theme {
+    /// The colours for the light.
     pub const fn light() -> Self {
         Self {
             dark: false,
@@ -37,6 +49,7 @@ impl Theme {
         }
     }
 
+    /// The colours for the dark.
     pub const fn dark() -> Self {
         Self {
             dark: true,

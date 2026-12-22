@@ -137,16 +137,23 @@ struct Ghost {
 pub struct NodeInfo {
     /// The same for as long as the element is on screen, whatever happens around it.
     pub id: u64,
+    /// The element it is in.
     pub parent: Option<u64>,
+    /// The key the app gave it.
     pub key: Option<String>,
+    /// What it is, for screen readers.
     pub role: Role,
+    /// What it is called: its label, or the text in it.
     pub name: String,
     /// The text of a field. `[secret]` when it is one.
     pub value: Option<String>,
+    /// Where it is in the window.
     pub rect: Rect,
     /// The part that can be seen; empty when it is scrolled away.
     pub visible: Rect,
+    /// The line of code that made it.
     pub source: Source,
+    /// Whether it can be pressed.
     pub pressable: bool,
     /// Something was typed that the app is told when Enter is pressed or the keyboard leaves.
     pub unfinished: bool,
@@ -160,8 +167,11 @@ pub struct NodeInfo {
     pub takes: bool,
     /// It is picked up.
     pub carried: bool,
+    /// Whether the keyboard is on it.
     pub focused: bool,
+    /// Whether it can't be used now.
     pub disabled: bool,
+    /// Whether it is ticked, on or chosen. None for what can't be.
     pub checked: Option<bool>,
     /// How far it is scrolled, and how far it can be.
     pub scroll: Option<(f64, f64)>,
@@ -200,11 +210,15 @@ pub(crate) fn reference(id: u64) -> String {
 
 /// A running app, seen from outside: what a window, a test and an agent have in common.
 pub trait Drive {
+    /// Everything about the screen that the app was told.
     fn env(&self) -> &Env;
+    /// Changes the screen: its size, scale, colours or text size.
     fn set_env(&mut self, env: Env);
+    /// Gives the app something the user did.
     fn handle(&mut self, input: Input);
     /// Moves the clock to `now` seconds: springs move and timers go off.
     fn tick(&mut self, now: f64);
+    /// The app's clock, in seconds.
     fn now(&self) -> f64;
     /// Takes messages from other threads. True when there were any.
     fn poll(&mut self) -> bool;
@@ -218,10 +232,15 @@ pub trait Drive {
     fn take_redraw(&mut self) -> bool;
     /// What the screen looks like. Equal to the last one when nothing has to be drawn.
     fn paint(&mut self, mode: PaintMode) -> Drawing;
+    /// Everything on screen, from back to front.
     fn nodes(&mut self) -> Vec<NodeInfo>;
+    /// What is wrong with the screen.
     fn audit(&mut self) -> Vec<crate::Finding>;
+    /// The screen as screen readers get it.
     fn access_tree(&mut self) -> accesskit::TreeUpdate;
+    /// Does what a screen reader asks.
     fn access(&mut self, request: accesskit::ActionRequest);
+    /// Puts the keyboard on this element.
     fn focus(&mut self, id: u64);
     /// What a press here would reach: the element in front and everything it is in.
     fn under(&mut self, at: Point) -> Vec<u64>;
@@ -229,19 +248,27 @@ pub trait Drive {
     fn reveal(&mut self, id: u64);
     /// Where text goes that is typed now, for an input method's window. None when it goes nowhere.
     fn caret(&mut self) -> Option<Rect>;
+    /// Called from other threads when there is something for [`poll`](Self::poll).
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>);
+    /// Text the app or the user copied, once.
     fn take_copied(&mut self) -> Option<String>;
+    /// A picture the app copied, once.
     fn take_copied_image(&mut self) -> Option<crate::Image>;
+    /// Whether something should be pasted, once.
     fn take_paste_request(&mut self) -> bool;
     /// Whether files or a picture could be pasted where the keyboard is.
     fn takes_things(&mut self) -> bool;
+    /// Links to open in the browser, once.
     fn take_opened(&mut self) -> Vec<String>;
+    /// Whether the app wants to end.
     fn quitting(&self) -> bool;
     /// What the mouse pointer should look like.
     fn pointer(&mut self) -> Pointer;
+    /// Notifications to show, once.
     fn take_notices(&mut self) -> Vec<Notice>;
     /// Files the app waits for. Answer with [`answer_files`](Self::answer_files).
     fn asked_files(&self) -> Option<FileAsk>;
+    /// Answers [`asked_files`](Self::asked_files); none cancels.
     fn answer_files(&mut self, files: Vec<PathBuf>);
     /// The menu bar, with a number for each choice.
     fn menus(&self) -> Vec<Menu<usize>>;
@@ -249,6 +276,7 @@ pub trait Drive {
     fn choose(&mut self, item: usize);
     /// The icon in the tray, with a number for each choice of its menu.
     fn tray(&self) -> Option<Tray<usize>>;
+    /// Chooses the item of the tray's menu with this number.
     fn choose_tray(&mut self, item: usize);
     /// The keys that work while another app is in front.
     fn global_keys(&self) -> Vec<String>;
@@ -288,6 +316,7 @@ pub trait Drive {
     fn close_window(&mut self, key: &str);
     /// Shows what is under the pointer: its box, its name and the code that made it.
     fn set_inspect(&mut self, on: bool);
+    /// Whether what is under the pointer is shown.
     fn inspecting(&self) -> bool;
 }
 
@@ -301,6 +330,7 @@ struct Kept {
     seen: u64,
 }
 
+/// An app that runs: its state, its screen, and what the user is doing with it. It knows no window and no clock; whoever drives it tells it what happens.
 pub struct Runtime<A: App> {
     pub(crate) shared: Rc<RefCell<Shared<A>>>,
     /// The version of the app this window shows.
@@ -359,6 +389,7 @@ struct Inherit {
 }
 
 impl<A: App> Runtime<A> {
+    /// Starts an app.
     pub fn new(app: A, env: Env, fonts: Fonts) -> Self {
         let (tx, rx) = channel();
         let mut text = TextEngine::new(fonts);

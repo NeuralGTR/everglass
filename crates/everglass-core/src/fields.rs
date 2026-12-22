@@ -113,6 +113,7 @@ pub fn combo<M: Clone + 'static>(
 /// A day of the calendar in use nearly everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
+    /// The year.
     pub year: i32,
     /// 1 to 12.
     pub month: u8,
@@ -151,6 +152,7 @@ impl Date {
     pub fn weekday(self) -> u8 {
         (self.days() + 3).rem_euclid(7) as u8
     }
+    /// So many days later, or earlier when negative.
     pub fn plus_days(self, days: i64) -> Self {
         Self::from_days(self.days() + days)
     }
@@ -187,10 +189,13 @@ fn days_in(year: i32, month: u8) -> u8 {
 /// What a [`DateField`] says, for another language.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DateWords {
+    /// The names of the months, January first.
     pub months: [String; 12],
     /// From Monday, as short as they are above a calendar.
     pub days: [String; 7],
+    /// What the button for the month before is called.
     pub before: String,
+    /// What the button for the month after is called.
     pub after: String,
     /// Weeks begin on this day; 0 is Monday.
     pub first: u8,
@@ -224,6 +229,7 @@ fn words_of(_: &Env) -> Rc<DateWords> {
 /// In the calendar the arrow keys go to other days, Page Up and Page Down to other months, and Enter takes the day.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DateField {
+    /// The day that is chosen.
     pub value: Date,
     /// The day the keyboard is on in the calendar, which shows its month.
     at: Date,
@@ -236,14 +242,17 @@ pub struct DateField {
 pub enum DateMsg {
     /// The calendar goes to another day.
     To(Date),
+    /// This day was chosen.
     Take(Date),
 }
 
 impl DateField {
+    /// A field that shows this day.
     pub fn new(value: Date) -> Self {
         Self { value, at: value, words: None }
     }
 
+    /// Takes what happened in the field.
     pub fn update(&mut self, m: DateMsg) {
         match m {
             DateMsg::To(d) => self.at = d,
@@ -251,6 +260,7 @@ impl DateField {
         }
     }
 
+    /// The field, with a calendar that opens below it.
     #[track_caller]
     pub fn view<M: Clone + 'static>(&self, env: &Env, label: impl Into<String>, map: impl Fn(DateMsg) -> M + Clone + 'static) -> El<M> {
         let label = label.into();

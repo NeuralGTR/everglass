@@ -4,6 +4,7 @@
 //! [`Runtime`] turns that into laid-out nodes, routes input to them, animates them on a clock it is given, turns them
 //! into a [`Drawing`] and describes them for assistive technology and for AI agents. It never opens a window and never
 //! reads the time itself, so the same app behaves the same in a window, in a test and in an agent's hands.
+#![warn(missing_docs)]
 
 mod a11y;
 mod app;

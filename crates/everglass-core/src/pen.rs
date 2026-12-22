@@ -16,6 +16,7 @@ pub struct Pen<'a> {
     pub(crate) text: &'a mut TextEngine,
     /// How large the canvas is, without its padding and border.
     pub size: Size,
+    /// The colours of the app.
     pub theme: Theme,
     /// The user's text size. [`words`](Self::words) follows it by itself.
     pub text_scale: f32,
@@ -42,6 +43,7 @@ impl Pen<'_> {
     pub fn fill_box(&mut self, rect: Rect, radius: impl Into<RoundedRectRadii>, paint: Paint) {
         self.out.push(Op::Fill { rect: rect + self.at, radius: radius.into(), paint });
     }
+    /// Draws a picture into this box, stretched to fit.
     pub fn image(&mut self, image: &Image, rect: Rect) {
         self.out.push(Op::Image { image: image.clone(), rect: rect + self.at, radius: 0.0.into() });
     }

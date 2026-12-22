@@ -15,9 +15,12 @@ use crate::theme::Theme;
 
 /// An app: its state, the messages that change it and what it looks like.
 pub trait App: Sized + 'static {
+    /// Everything that can happen to the app.
     type Msg: Clone + Send + 'static;
 
+    /// Changes the app's state after something happened. [`Cx`] asks for what is outside of it: files, timers, other threads.
     fn update(&mut self, msg: Self::Msg, cx: &mut Cx<Self::Msg>);
+    /// What the app looks like now. It is asked again after every message.
     fn view(&self, env: &Env) -> El<Self::Msg>;
 
     /// Runs once, before the first view.
@@ -102,6 +105,7 @@ pub enum SizeClass {
     Compact,
     /// A tablet, or a small window (under 1024).
     Medium,
+    /// A computer's window.
     Wide,
 }
 
@@ -123,14 +127,17 @@ pub struct Env {
     pub size: Size,
     /// Physical pixels in a logical one.
     pub scale: f64,
+    /// The colours, light or dark as the system is.
     pub theme: Theme,
     /// The user's text size, 1 being normal.
     pub text_scale: f32,
     /// Fingers rather than a mouse.
     pub touch: bool,
+    /// Reading starts at the right, as in Arabic.
     pub right_to_left: bool,
     /// What the app speaks, such as `en` or `pt-BR`: one of [`App::languages`].
     pub language: String,
+    /// The user asked their system for less motion.
     pub reduced_motion: bool,
     /// Stands longer, accented text in for the app's own, to find what breaks when it is translated.
     pub pseudo: bool,
@@ -161,6 +168,7 @@ impl Default for Env {
 }
 
 impl Env {
+    /// Whether there is as much room as on a phone, a tablet or a computer.
     pub fn class(&self) -> SizeClass {
         match self.size.width {
             w if w < 600.0 => SizeClass::Compact,
@@ -182,7 +190,9 @@ pub enum Fonts {
 /// A message for the system's notifications.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
+    /// The line in bold.
     pub title: String,
+    /// What is below it.
     pub body: String,
 }
 
@@ -240,6 +250,7 @@ impl<M> Work<M> {
     pub fn send(&self, m: M) -> bool {
         !self.stopped() && self.proxy.pass(Some(self.stop.clone()), m)
     }
+    /// Whether someone has stopped this work, so that it can end.
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
@@ -357,6 +368,7 @@ impl<M: Send + 'static> Cx<M> {
     pub fn stop(&mut self, key: impl Into<String>) {
         self.later.push(Later::Stop(key.into()));
     }
+    /// Sends messages to the app from another thread.
     pub fn proxy(&self) -> Proxy<M> {
         self.proxy.clone()
     }
@@ -377,9 +389,11 @@ impl<M: Send + 'static> Cx<M> {
             drop(done);
         });
     }
+    /// Copies text.
     pub fn copy(&mut self, text: impl Into<String>) {
         self.effects.push(Effect::Copy(text.into()));
     }
+    /// Copies a picture.
     pub fn copy_image(&mut self, image: &Image) {
         self.effects.push(Effect::CopyImage(image.clone()));
     }
@@ -403,6 +417,7 @@ impl<M: Send + 'static> Cx<M> {
     pub fn reveal_row(&mut self, key: impl Into<String>, row: usize) {
         self.rows.push((key.into(), row));
     }
+    /// Ends the app, without asking [`App::closing`].
     pub fn quit(&mut self) {
         self.effects.push(Effect::Quit);
     }

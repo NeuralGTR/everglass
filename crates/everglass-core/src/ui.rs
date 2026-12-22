@@ -27,20 +27,32 @@ pub(crate) const BAR: f32 = 32.0;
 /// The few icons the controls need. For others, make an [`Icon`] from SVG path data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
+    /// A tick.
     Check,
+    /// An arrow down.
     Down,
+    /// An arrow to the right.
     Next,
+    /// A cross.
     Close,
+    /// A plus.
     Plus,
+    /// A minus.
     Minus,
+    /// A magnifying glass.
     Search,
+    /// Three dots.
     More,
+    /// An arrow up.
     Up,
+    /// An arrow to the left.
     Back,
+    /// A page of a calendar.
     Calendar,
 }
 
 impl Glyph {
+    /// The shape, for [`icon`](crate::icon) and [`icon_button`].
     pub fn icon(self) -> &'static Icon {
         static ALL: OnceLock<Vec<Icon>> = OnceLock::new();
         const PATHS: [&str; 11] = [
@@ -159,11 +171,13 @@ fn choice<M>(role: Role, on: bool, label: impl Into<String>, press: M, mark: El<
         .child(text(label))
 }
 
+/// A box to tick, with its label.
 #[track_caller]
 pub fn checkbox<M>(t: &Theme, on: bool, label: impl Into<String>, press: M) -> El<M> {
     choice(Role::CheckBox, on, label, press, mark(t, on, 5.0, icon(Glyph::Check.icon(), 16.0)))
 }
 
+/// One of several choices, with its label.
 #[track_caller]
 pub fn radio<M>(t: &Theme, on: bool, label: impl Into<String>, press: M) -> El<M> {
     choice(Role::RadioButton, on, label, press, mark(t, on, 10.0, row().size(8.0, 8.0).radius(4.0).fill(t.on_accent)))
@@ -292,6 +306,7 @@ pub fn card<M>(t: &Theme) -> El<M> {
     col().align(Align::Stretch).gap(12.0).p(16.0).radius(14.0).fill(t.raised).border(1.0, t.border)
 }
 
+/// A thin line.
 #[track_caller]
 pub fn divider<M>(t: &Theme) -> El<M> {
     row().fixed().w_full().h(1.0).fill(t.border)

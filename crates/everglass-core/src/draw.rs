@@ -20,23 +20,30 @@ pub enum PaintMode {
 /// What an area is painted with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
+    /// One colour.
     Solid(Color),
     /// Colours along a line. The angle is in degrees: 0 runs to the right, 90 down.
     Linear {
+        /// Which way it goes, in degrees: 0 is to the right, 90 down.
         angle: f64,
+        /// The colours, and where each is, from 0 to 1.
         stops: Vec<(f32, Color)>,
     },
 }
 
 /// Letters of one font, ready to draw.
 pub struct GlyphRun<'a> {
+    /// The font.
     pub font: &'a FontData,
+    /// The size of the letters.
     pub size: f32,
+    /// Where the font stands on its axes, such as its weight.
     pub coords: &'a [i16],
     /// Slant a font without an italic, in degrees.
     pub skew: Option<f32>,
     /// Thicken a font without a bold.
     pub embolden: bool,
+    /// The colour of the letters.
     pub color: Color,
     /// Glyph id, x and y of its origin.
     pub glyphs: &'a [(u32, f32, f32)],
@@ -46,6 +53,7 @@ pub struct GlyphRun<'a> {
 #[derive(Clone)]
 pub struct Words {
     pub(crate) layout: Rc<TextLayout>,
+    /// Where the text begins.
     pub at: Point,
 }
 
@@ -65,53 +73,85 @@ impl std::fmt::Debug for Words {
 /// One thing to draw. Coordinates are logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    /// A filled box.
     Fill {
+        /// The box.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
+        /// What it is filled with.
         paint: Paint,
     },
+    /// A line around a box, inside its edge.
     Stroke {
+        /// The box.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
+        /// How wide the line is.
         width: f64,
+        /// The colour of the line.
         color: Color,
     },
+    /// A blurred shape behind a box.
     Shadow {
+        /// The box that throws it.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
+        /// How far it is blurred.
         blur: f64,
+        /// Its colour.
         color: Color,
     },
+    /// Text.
     Words(Words),
+    /// A picture.
     Image {
+        /// The picture.
         image: Image,
+        /// Where it goes; it is stretched to fit.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
     },
+    /// A shape, filled or as a line.
     Path {
+        /// The shape.
         path: Arc<BezPath>,
+        /// Moves and scales the shape to where it goes.
         to: Affine,
         /// Drawn as a line this wide, or filled.
         width: Option<f64>,
+        /// Its colour.
         color: Color,
     },
     /// Blurs everything drawn so far, inside this box: glass.
     Glass {
+        /// The box.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
+        /// How far it is blurred.
         blur: f64,
     },
+    /// Until the matching [`Op::Pop`], only what is in this box is drawn.
     PushClip {
+        /// The box.
         rect: Rect,
+        /// How round its corners are.
         radius: RoundedRectRadii,
     },
+    /// Until the matching [`Op::Pop`], everything is this opaque, from 0 to 1.
     PushOpacity(f32),
+    /// Until the matching [`Op::Pop`], everything is moved or scaled.
     PushMove(Affine),
     /// Ends the last clip, opacity or move.
     Pop,
 }
 
 impl Op {
+    /// Whether it lasts until an [`Op::Pop`].
     pub fn is_push(&self) -> bool {
         matches!(self, Op::PushClip { .. } | Op::PushOpacity(_) | Op::PushMove(_))
     }

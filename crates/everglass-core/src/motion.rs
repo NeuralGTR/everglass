@@ -14,12 +14,15 @@ impl Spring {
         let zeta = 1.0 - bounce.clamp(0.0, 0.95);
         Self { omega: std::f64::consts::TAU / seconds.max(0.01), zeta }
     }
+    /// Quick and without overshoot, for what answers a press.
     pub fn snappy() -> Self {
         Self::new(0.25, 0.0)
     }
+    /// Slower and without overshoot, for larger things.
     pub fn smooth() -> Self {
         Self::new(0.45, 0.0)
     }
+    /// Goes a little too far and comes back.
     pub fn bouncy() -> Self {
         Self::new(0.5, 0.35)
     }

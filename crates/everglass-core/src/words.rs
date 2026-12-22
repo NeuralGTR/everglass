@@ -36,6 +36,7 @@ struct Language {
 /// Something to put into a text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Put {
+    /// Words, put in as they are.
     Text(String),
     /// Written as the language writes numbers, and what plurals go by.
     Number(f64),
@@ -79,6 +80,7 @@ fn written(v: &FluentValue<'_>, memo: &IntlLangMemoizer) -> Option<String> {
 }
 
 impl Translations {
+    /// No languages yet.
     pub fn new() -> Self {
         Self::default()
     }

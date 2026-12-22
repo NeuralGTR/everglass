@@ -44,6 +44,7 @@ impl<M: 'static> Tabs<M> {
         self
     }
 
+    /// The tabs as an element.
     #[track_caller]
     pub fn view(self, env: &Env) -> El<M> {
         let (t, right_to_left) = (&env.theme, env.right_to_left);

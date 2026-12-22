@@ -20,7 +20,9 @@ use crate::pen::Pen;
 /// The place in the app's code that made an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Source {
+    /// The file, as the compiler names it.
     pub file: &'static str,
+    /// The line, counted from 1.
     pub line: u32,
 }
 
@@ -34,12 +36,19 @@ impl std::fmt::Display for Source {
 /// A run of text with its own look, for [`rich`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
+    /// The words.
     pub text: String,
+    /// In bold letters.
     pub bold: bool,
+    /// In italic letters.
     pub italic: bool,
+    /// In letters that are all as wide.
     pub mono: bool,
+    /// With a line under it.
     pub underline: bool,
+    /// With a line through it.
     pub strike: bool,
+    /// Its colour, instead of that of the text around it.
     pub color: Option<Color>,
     /// A small box behind it, as code in a sentence has.
     pub chip: Option<Chip>,
@@ -54,8 +63,11 @@ pub struct Span {
 /// A small box behind some words of a text. It is as tall as they are, not as their line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chip {
+    /// What the box is filled with.
     pub fill: Color,
+    /// A line around the box.
     pub edge: Option<Color>,
+    /// How round the corners of the box are.
     pub radius: f32,
     /// How far it reaches past the words, sideways and up and down.
     pub pad: (f32, f32),
@@ -64,6 +76,7 @@ pub struct Chip {
 }
 
 impl Chip {
+    /// A box of this colour, a little rounded, with room on both sides.
     pub fn new(fill: Color) -> Self {
         Self { fill, edge: None, radius: 5.0, pad: (5.0, 1.5), size: 1.0 }
     }
@@ -83,6 +96,7 @@ pub enum Cut {
 }
 
 impl Span {
+    /// Words that look like the text around them.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -98,26 +112,32 @@ impl Span {
             link: None,
         }
     }
+    /// In bold letters.
     pub fn bold(mut self) -> Self {
         self.bold = true;
         self
     }
+    /// In italic letters.
     pub fn italic(mut self) -> Self {
         self.italic = true;
         self
     }
+    /// In letters that are all as wide, for code.
     pub fn mono(mut self) -> Self {
         self.mono = true;
         self
     }
+    /// With a line under it.
     pub fn underline(mut self) -> Self {
         self.underline = true;
         self
     }
+    /// With a line through it.
     pub fn strike(mut self) -> Self {
         self.strike = true;
         self
     }
+    /// In this colour.
     pub fn color(mut self, c: Color) -> Self {
         self.color = Some(c);
         self
@@ -148,34 +168,51 @@ impl Span {
     }
 }
 
+/// What an element is.
 pub enum Kind<M> {
+    /// A box with children.
     Box,
+    /// Text, in one or more parts.
     Text(Vec<Span>),
+    /// A field to type in.
     Input {
+        /// What is in it.
         value: String,
+        /// What it shows while it is empty.
         placeholder: String,
+        /// Whether it has several lines.
         multiline: bool,
     },
     /// Text of many lines to edit, of which only those in sight are laid out.
     Code {
+        /// The text.
         value: Arc<str>,
+        /// What it looks like.
         look: Box<CodeLook>,
     },
     /// Rows made only while they can be seen.
     List {
+        /// How many rows there are.
         count: usize,
+        /// How tall a row is, or about how tall when they differ.
         row_height: f32,
+        /// Makes a row.
         row: Rc<dyn Fn(usize) -> El<M>>,
         /// Rows are as tall as what is in them, and `row_height` is only a first guess.
         fitted: bool,
     },
+    /// A picture.
     Image {
+        /// The picture.
         image: Image,
+        /// What happens when its box has another shape.
         fit: Fit,
     },
     /// Drawn by the app.
     Canvas(Draws),
+    /// A shape in one colour.
     Icon {
+        /// The shape.
         path: Arc<BezPath>,
         /// The square the path was drawn in.
         view: f64,
@@ -200,30 +237,44 @@ pub enum Fit {
 /// What the mouse pointer looks like over an element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pointer {
+    /// The usual one.
     #[default]
     Arrow,
+    /// For what can be pressed.
     Hand,
+    /// For text.
     Text,
+    /// For what can be picked up.
     Grab,
+    /// While something is carried.
     Grabbing,
+    /// For an edge that moves sideways.
     ResizeX,
+    /// For an edge that moves up and down.
     ResizeY,
+    /// For placing something exactly.
     Cross,
+    /// For what can't be done here.
     No,
 }
 
 /// Where a popup or tooltip goes, next to what it belongs to. It moves to the other side when there is no room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
+    /// Under it.
     Below,
+    /// Over it.
     Above,
+    /// After it in the direction of reading: on the right in English.
     After,
+    /// Before it in the direction of reading: on the left in English.
     Before,
 }
 
 /// A press that moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drag {
+    /// Whether it starts, goes on or ends.
     pub phase: Phase,
     /// Where the pointer is in the window.
     pub at: Point,
@@ -233,18 +284,25 @@ pub struct Drag {
     pub part: Vec2,
 }
 
+/// Where a drag is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// The pointer went down and began to move.
     Start,
+    /// The pointer moved on.
     Move,
+    /// The pointer was let go.
     End,
 }
 
 /// A number in a range, as a slider or a progress bar shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Range {
+    /// Where it is now.
     pub value: f64,
+    /// The least it can be.
     pub min: f64,
+    /// The most it can be.
     pub max: f64,
 }
 
@@ -287,12 +345,16 @@ pub(crate) enum Anchor {
 /// Where an element comes from the first time it appears, or goes to when it leaves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Enter {
+    /// How opaque it is at first, from 0 to 1.
     pub opacity: f64,
+    /// How far from its place it is at first.
     pub from: Vec2,
+    /// How large it is at first; 1 is its own size.
     pub scale: f64,
 }
 
 impl Enter {
+    /// Only fades.
     pub fn fade() -> Self {
         Self { opacity: 0.0, from: Vec2::ZERO, scale: 1.0 }
     }
@@ -306,19 +368,29 @@ impl Enter {
     }
 }
 
+/// Where children go across the direction they are laid out in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
+    /// At the start.
     Start,
+    /// In the middle.
     Center,
+    /// At the end.
     End,
+    /// As large as the box.
     Stretch,
 }
 
+/// Where children go along the direction they are laid out in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Justify {
+    /// At the start.
     Start,
+    /// In the middle.
     Center,
+    /// At the end.
     End,
+    /// As far apart as the box allows, the first and last at its edges.
     Between,
 }
 
@@ -613,6 +685,7 @@ pub fn grid<M>(columns: usize) -> El<M> {
 /// How wide a column of a [`grid_of`] is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Track {
+    /// This many pixels.
     Px(f32),
     /// This part of what is left: a column with 2 gets twice as much as one with 1.
     Share(f32),
@@ -691,6 +764,7 @@ pub fn spacer<M>() -> El<M> {
     make(Kind::Box, FlexDirection::Row).grow()
 }
 
+/// Words. They break into lines where there is no more room.
 #[track_caller]
 pub fn text<M>(s: impl Into<String>) -> El<M> {
     make(Kind::Text(vec![Span::new(s)]), FlexDirection::Row)
@@ -755,12 +829,14 @@ impl<M> El<M> {
         self.key = Some(key.into());
         self
     }
+    /// Puts one element in it, after those it has.
     #[track_caller]
     pub fn child(mut self, el: El<M>) -> Self {
         // In a stack every child shares the one cell.
         self.children.push(el);
         self
     }
+    /// Puts several elements in it, after those it has.
     pub fn children(mut self, els: impl IntoIterator<Item = El<M>>) -> Self {
         self.children.extend(els);
         self
@@ -774,37 +850,46 @@ impl<M> El<M> {
         if yes { f(self) } else { self }
     }
 
+    /// This wide.
     pub fn w(mut self, px: f32) -> Self {
         self.style.size.width = length(px);
         self
     }
+    /// This tall.
     pub fn h(mut self, px: f32) -> Self {
         self.style.size.height = length(px);
         self
     }
+    /// This wide and this tall.
     pub fn size(self, w: f32, h: f32) -> Self {
         self.w(w).h(h).fixed()
     }
+    /// As wide as what it is in.
     pub fn w_full(mut self) -> Self {
         self.style.size.width = percent(1.0_f32);
         self
     }
+    /// As tall as what it is in.
     pub fn h_full(mut self) -> Self {
         self.style.size.height = percent(1.0_f32);
         self
     }
+    /// Never narrower than this.
     pub fn min_w(mut self, px: f32) -> Self {
         self.style.min_size.width = length(px);
         self
     }
+    /// Never lower than this.
     pub fn min_h(mut self, px: f32) -> Self {
         self.style.min_size.height = length(px);
         self
     }
+    /// Never wider than this.
     pub fn max_w(mut self, px: f32) -> Self {
         self.style.max_size.width = length(px);
         self
     }
+    /// Never taller than this.
     pub fn max_h(mut self, px: f32) -> Self {
         self.style.max_size.height = length(px);
         self
@@ -828,27 +913,33 @@ impl<M> El<M> {
         self.style.flex_shrink = 0.0;
         self
     }
+    /// Children that don't fit go on in the next line.
     pub fn wrap(mut self) -> Self {
         self.style.flex_wrap = FlexWrap::Wrap;
         self
     }
+    /// Room inside, on every side.
     pub fn p(self, px: f32) -> Self {
         self.px(px).py(px)
     }
+    /// Room inside, on the left and the right.
     pub fn px(mut self, px: f32) -> Self {
         self.style.padding.left = length(px);
         self.style.padding.right = length(px);
         self
     }
+    /// Room inside, above and below.
     pub fn py(mut self, px: f32) -> Self {
         self.style.padding.top = length(px);
         self.style.padding.bottom = length(px);
         self
     }
+    /// Room inside, above.
     pub fn pt(mut self, px: f32) -> Self {
         self.style.padding.top = length(px);
         self
     }
+    /// Room inside, below.
     pub fn pb(mut self, px: f32) -> Self {
         self.style.padding.bottom = length(px);
         self
@@ -879,6 +970,7 @@ impl<M> El<M> {
         self.style.size.height = percent(part);
         self
     }
+    /// Room between its children.
     pub fn gap(mut self, px: f32) -> Self {
         self.style.gap = Size { width: length(px), height: length(px) };
         self
@@ -913,6 +1005,7 @@ impl<M> El<M> {
         };
         self
     }
+    /// Its children are in the middle, both ways.
     pub fn center(self) -> Self {
         self.align(Align::Center).justify(Justify::Center)
     }
@@ -924,23 +1017,28 @@ impl<M> El<M> {
         self
     }
 
+    /// Its colour behind everything in it.
     pub fn fill(mut self, c: Color) -> Self {
         self.look.fill = Some(c);
         self
     }
+    /// Its colour while the pointer is over it.
     pub fn hover_fill(mut self, c: Color) -> Self {
         self.look.hover_fill = Some(c);
         self
     }
+    /// Its colour while it is pressed.
     pub fn press_fill(mut self, c: Color) -> Self {
         self.look.press_fill = Some(c);
         self
     }
+    /// A line around it, inside its edge.
     pub fn border(mut self, width: f32, c: Color) -> Self {
         self.look.border = Some((width, c));
         self.style.border = Rect::length(width);
         self
     }
+    /// How round its corners are.
     pub fn radius(mut self, r: f64) -> Self {
         self.look.radius = r;
         self
@@ -960,10 +1058,12 @@ impl<M> El<M> {
         self.baseline = true;
         self.align(Align::Start)
     }
+    /// A shadow so far below it, blurred so far.
     pub fn shadow(mut self, down: f64, blur: f64, c: Color) -> Self {
         self.look.shadow = Some((down, blur, c));
         self
     }
+    /// How opaque it is with everything in it, from 0 to 1.
     pub fn opacity(mut self, o: f32) -> Self {
         self.look.opacity = o;
         self
@@ -973,17 +1073,21 @@ impl<M> El<M> {
         self.look.color = Some(c);
         self
     }
+    /// The size of its letters; 14 unless said otherwise. The user's own text size multiplies it.
     pub fn font_size(mut self, px: f32) -> Self {
         self.look.size = px;
         self
     }
+    /// How heavy its letters are: 400 is usual, 700 is bold.
     pub fn weight(mut self, w: f32) -> Self {
         self.look.weight = w;
         self
     }
+    /// In bold letters.
     pub fn bold(self) -> Self {
         self.weight(650.0)
     }
+    /// In letters that are all as wide, for code.
     pub fn mono(mut self) -> Self {
         self.look.mono = true;
         self
@@ -1000,10 +1104,12 @@ impl<M> El<M> {
         }
         self
     }
+    /// How far apart its lines are, as a part of the size of its letters.
     pub fn line_height(mut self, times: f32) -> Self {
         self.look.line_height = times;
         self
     }
+    /// Its lines are in the middle.
     pub fn text_center(mut self) -> Self {
         self.look.center_text = true;
         self
@@ -1036,6 +1142,7 @@ impl<M> El<M> {
         self.checked = Some(on);
         self
     }
+    /// It can't be used, nor can anything in it, and screen readers say so.
     pub fn disabled(mut self, yes: bool) -> Self {
         self.disabled = yes;
         self
@@ -1047,10 +1154,12 @@ impl<M> El<M> {
         self
     }
 
+    /// Pressing it sends this message, also with the keyboard and by screen readers.
     pub fn on_press(mut self, m: M) -> Self {
         self.press = Some(m);
         self
     }
+    /// What to send when its text changes. The app keeps the new text and shows it in the next view.
     pub fn on_input(mut self, f: impl Fn(String) -> M + 'static) -> Self {
         self.input = Some(Rc::new(f));
         self
@@ -1106,12 +1215,14 @@ impl<M> El<M> {
         self.dismiss = Some(m);
         self
     }
+    /// What a field shows while it is empty. It is not a label: give it one too.
     pub fn placeholder(mut self, s: impl Into<String>) -> Self {
         if let Kind::Input { placeholder, .. } = &mut self.kind {
             *placeholder = s.into();
         }
         self
     }
+    /// A field with several lines, where Enter starts a new one.
     pub fn multiline(mut self) -> Self {
         if let Kind::Input { multiline, .. } = &mut self.kind {
             *multiline = true;

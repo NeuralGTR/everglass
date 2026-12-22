@@ -2,6 +2,7 @@
 //!
 //! The processor and the graphics card are driven by the same drawing code, so a picture made without a screen shows
 //! what the window shows.
+#![warn(missing_docs)]
 
 use everglass_core::{Drawing, Image, Op, Paint, Rect};
 use kurbo::{Affine, Diagonal2, RoundedRect, RoundedRectRadii, Shape, Stroke};
@@ -253,8 +254,11 @@ pub use vello_gpu;
 #[cfg(feature = "cpu")]
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
+    /// How many pixels wide.
     pub width: u16,
+    /// How many pixels tall.
     pub height: u16,
+    /// Red, green, blue and alpha for each pixel, row after row.
     pub rgba: Vec<u8>,
 }
 
