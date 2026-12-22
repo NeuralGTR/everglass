@@ -257,7 +257,7 @@ pub(crate) struct Lines {
 
 /// The look of one of its lines: its letters, and nothing of its box.
 pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
-    let plain = make::<()>(Kind::Box, FlexDirection::Row).look;
+    let plain = make::<()>(Kind::Box, FlexDirection::Row).look.clone();
     Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, ..plain }
 }
 
@@ -380,7 +380,24 @@ pub struct Zoom {
 /// One element of a view: a box, some text, a text field or a list.
 ///
 /// Every element remembers the line of code that made it, so a tool can lead from a pixel back to the source.
-pub struct El<M> {
+pub struct El<M>(Box<Made<M>>);
+
+impl<M> std::ops::Deref for El<M> {
+    type Target = Made<M>;
+    fn deref(&self) -> &Made<M> {
+        &self.0
+    }
+}
+
+impl<M> std::ops::DerefMut for El<M> {
+    fn deref_mut(&mut self) -> &mut Made<M> {
+        &mut self.0
+    }
+}
+
+/// What an element is made of. It has a place of its own, so that handing an element on costs nothing.
+#[doc(hidden)]
+pub struct Made<M> {
     pub(crate) kind: Kind<M>,
     pub(crate) source: Source,
     pub(crate) key: Option<String>,
@@ -466,7 +483,7 @@ pub struct El<M> {
 #[track_caller]
 fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
     let at = Location::caller();
-    El {
+    El(Box::new(Made {
         kind,
         source: Source { file: at.file(), line: at.line() },
         key: None,
@@ -560,7 +577,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         enter: None,
         allow: Vec::new(),
         children: Vec::new(),
-    }
+    }))
 }
 
 /// Children side by side.
@@ -1411,7 +1428,8 @@ impl<M> El<M> {
     where
         M: 'static,
     {
-        let kind = match self.kind {
+        let made = *self.0;
+        let kind = match made.kind {
             Kind::Box => Kind::Box,
             Kind::Text(s) => Kind::Text(s),
             Kind::Code { value, look } => Kind::Code { value, look },
@@ -1424,79 +1442,79 @@ impl<M> El<M> {
             Kind::Canvas(draw) => Kind::Canvas(draw),
             Kind::Icon { path, view, line } => Kind::Icon { path, view, line },
         };
-        let on_input = self.input.map(|g| {
+        let on_input = made.input.map(|g| {
             let f = f.clone();
             Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
         });
-        let commit = self.commit.map(|g| {
+        let commit = made.commit.map(|g| {
             let f = f.clone();
             Rc::new(move |s| f(g(s))) as Rc<dyn Fn(String) -> N>
         });
-        let suggests = self.suggests.map(|g| {
+        let suggests = made.suggests.map(|g| {
             let f = f.clone();
             Rc::new(move || g().map(|el| el.map(f.clone()))) as Suggests<N>
         });
-        let on_zoom = self.on_zoom.map(|g| {
+        let on_zoom = made.on_zoom.map(|g| {
             let f = f.clone();
             Rc::new(move |z| f(g(z))) as Rc<dyn Fn(Zoom) -> N>
         });
-        let on_link = self.on_link.map(|g| {
+        let on_link = made.on_link.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
         });
-        let on_hover = self.on_hover.map(|g| {
+        let on_hover = made.on_hover.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
         });
-        let on_drag = self.on_drag.map(|g| {
+        let on_drag = made.on_drag.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Drag) -> N>
         });
-        let on_drop = self.on_drop.map(|g| {
+        let on_drop = made.on_drop.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
         });
-        let on_rows = self.on_rows.map(|g| {
+        let on_rows = made.on_rows.map(|g| {
             let f = f.clone();
             Rc::new(move |r| f(g(r))) as OnRows<N>
         });
-        let takes = self.takes.map(|g| {
+        let takes = made.takes.map(|g| {
             let f = f.clone();
             Rc::new(move |c: &Carried| g(c).map(&f)) as Takes<N>
         });
-        let on_carry = self.on_carry.map(|g| {
+        let on_carry = made.on_carry.map(|g| {
             let f = f.clone();
             Rc::new(move |c: Option<&Carried>| f(g(c))) as OnCarry<N>
         });
-        let on_files_over = self.on_files_over.map(|g| {
+        let on_files_over = made.on_files_over.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
         });
-        let on_paste = self.on_paste.map(|g| {
+        let on_paste = made.on_paste.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Pasted) -> N>
         });
-        let on_text = self.on_text.map(|g| {
+        let on_text = made.on_text.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
         });
-        let on_letters = self.on_letters.map(|g| {
+        let on_letters = made.on_letters.map(|g| {
             let f = f.clone();
             Rc::new(move |x, y| f(g(x, y))) as Rc<dyn Fn(usize, usize) -> N>
         });
-        let on_select = self.on_select.map(|g| {
+        let on_select = made.on_select.map(|g| {
             let f = f.clone();
             Rc::new(move |r| f(g(r))) as OnSelect<N>
         });
-        let on_set = self.on_set.map(|g| {
+        let on_set = made.on_set.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
         });
-        let on_key = self.on_key.map(|g| {
+        let on_key = made.on_key.map(|g| {
             let f = f.clone();
             Rc::new(move |k: &Key, m| g(k, m).map(&f)) as OnKey<N>
         });
-        let popup = self.popup.map(|p| {
+        let popup = made.popup.map(|p| {
             let f = f.clone();
             Popup {
                 side: p.side,
@@ -1505,21 +1523,21 @@ impl<M> El<M> {
                 make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,
             }
         });
-        El {
+        El(Box::new(Made {
             kind,
-            moves_window: self.moves_window,
+            moves_window: made.moves_window,
             popup,
             on_link,
             on_hover,
             on_drag,
             on_drop,
             on_rows,
-            follow: self.follow,
-            focus: self.focus,
-            sorted: self.sorted,
-            level: self.level,
-            expanded: self.expanded,
-            carries: self.carries,
+            follow: made.follow,
+            focus: made.focus,
+            sorted: made.sorted,
+            level: made.level,
+            expanded: made.expanded,
+            carries: made.carries,
             takes,
             on_carry,
             on_files_over,
@@ -1527,58 +1545,58 @@ impl<M> El<M> {
             on_text,
             on_letters,
             on_select,
-            whole: self.whole,
+            whole: made.whole,
             on_key,
             on_set,
-            tooltip: self.tooltip,
-            range: self.range,
-            pointer: self.pointer,
-            selectable: self.selectable,
-            stays_open: self.stays_open,
-            passive: self.passive,
-            target: self.target,
-            pulse: self.pulse,
-            anchor: self.anchor,
-            exit: self.exit,
-            lines: self.lines,
-            scroll_x: self.scroll_x,
-            clip: self.clip,
-            is_stack: self.is_stack,
-            source: self.source,
-            key: self.key,
-            style: self.style,
-            look: self.look,
-            role: self.role,
-            label: self.label,
-            press: self.press.map(&f),
+            tooltip: made.tooltip,
+            range: made.range,
+            pointer: made.pointer,
+            selectable: made.selectable,
+            stays_open: made.stays_open,
+            passive: made.passive,
+            target: made.target,
+            pulse: made.pulse,
+            anchor: made.anchor,
+            exit: made.exit,
+            lines: made.lines,
+            scroll_x: made.scroll_x,
+            clip: made.clip,
+            is_stack: made.is_stack,
+            source: made.source,
+            key: made.key,
+            style: made.style,
+            look: made.look,
+            role: made.role,
+            label: made.label,
+            press: made.press.map(&f),
             input: on_input,
-            submit: self.submit.map(&f),
+            submit: made.submit.map(&f),
             commit,
             suggests,
-            beside: self.beside,
-            active: self.active,
-            step: self.step,
-            shy: self.shy,
-            group: self.group,
-            parts: self.parts,
-            film: self.film,
-            paused: self.paused,
-            act: self.act,
+            beside: made.beside,
+            active: made.active,
+            step: made.step,
+            shy: made.shy,
+            group: made.group,
+            parts: made.parts,
+            film: made.film,
+            paused: made.paused,
+            act: made.act,
             on_zoom,
-            live: self.live,
-            baseline: self.baseline,
-            dismiss: self.dismiss.map(&f),
-            disabled: self.disabled,
-            checked: self.checked,
-            secret: self.secret,
-            scroll: self.scroll,
-            stick_to_end: self.stick_to_end,
-            layer: self.layer,
-            autofocus: self.autofocus,
-            motion: self.motion,
-            enter: self.enter,
-            allow: self.allow,
-            children: self.children.into_iter().map(|c| c.map(f.clone())).collect(),
-        }
+            live: made.live,
+            baseline: made.baseline,
+            dismiss: made.dismiss.map(&f),
+            disabled: made.disabled,
+            checked: made.checked,
+            secret: made.secret,
+            scroll: made.scroll,
+            stick_to_end: made.stick_to_end,
+            layer: made.layer,
+            autofocus: made.autofocus,
+            motion: made.motion,
+            enter: made.enter,
+            allow: made.allow,
+            children: made.children.into_iter().map(|c| c.map(f.clone())).collect(),
+        }))
     }
 }

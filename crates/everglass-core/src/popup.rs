@@ -93,11 +93,11 @@ impl<A: App> Runtime<A> {
         })
     }
 
-    pub(crate) fn adopt_popup(&mut self, owner: usize, kids: &[usize]) {
+    pub(crate) fn adopt_popup(&mut self, owner: usize) {
         let id = self.nodes[owner].id;
-        for k in kids {
-            if self.nodes[*k].el.anchor.is_some() && !self.nodes[*k].el.passive && !self.nodes[*k].el.beside {
-                self.nodes[*k].popup_of = Some(id);
+        for k in self.nodes[owner].children.clone() {
+            if self.nodes[k].el.anchor.is_some() && !self.nodes[k].el.passive && !self.nodes[k].el.beside {
+                self.nodes[k].popup_of = Some(id);
             }
         }
     }

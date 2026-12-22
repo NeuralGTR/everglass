@@ -1,7 +1,8 @@
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet, FxHasher};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::sync::mpsc::channel;
 use accesskit::Role;
 use kurbo::{Affine, Point, Rect, RoundedRectRadii, Size, Vec2};
 use peniko::Color;
+use taffy::TraversePartialTree;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
 use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Running, Shared};
@@ -59,6 +61,8 @@ pub(crate) struct Node<M> {
     pub links: Vec<Link>,
     /// What an input method is writing in it.
     composing: Option<(std::ops::Range<usize>, String)>,
+    /// The number of how its text looks, for text and fields.
+    words: u64,
     layout: NodeId,
 }
 
@@ -283,6 +287,16 @@ pub trait Drive {
     fn inspecting(&self) -> bool;
 }
 
+/// The layout of an element, kept for as long as the element is there.
+struct Kept {
+    node: NodeId,
+    leaf: bool,
+    /// What its size comes from besides its style.
+    content: u64,
+    /// The last time it was there.
+    seen: u64,
+}
+
 pub struct Runtime<A: App> {
     pub(crate) shared: Rc<RefCell<Shared<A>>>,
     /// The version of the app this window shows.
@@ -293,6 +307,11 @@ pub struct Runtime<A: App> {
     pub(crate) states: HashMap<u64, State>,
     ghosts: Vec<Ghost>,
     tree: TaffyTree<usize>,
+    /// By id, and whether it is placed beside everything else.
+    kept: HashMap<(u64, bool), Kept>,
+    /// Those of elements whose id another one has too.
+    twins: Vec<NodeId>,
+    laid: u64,
     pub(crate) dirty: bool,
     pub(crate) redraw: bool,
     /// Go straight to the new places: the window changed, not the app.
@@ -379,10 +398,13 @@ impl<A: App> Runtime<A> {
             version: 0,
             env,
             nodes: Vec::new(),
-            ids: HashMap::new(),
-            states: HashMap::new(),
+            ids: HashMap::default(),
+            states: HashMap::default(),
             ghosts: Vec::new(),
             tree: TaffyTree::new(),
+            kept: HashMap::default(),
+            twins: Vec::new(),
+            laid: 0,
             dirty: true,
             redraw: true,
             jump: true,
@@ -734,13 +756,18 @@ impl<A: App> Runtime<A> {
         self.dirty = false;
         self.nodes.clear();
         self.ids.clear();
-        self.tree.clear();
+        self.laid += 1;
+        for twin in std::mem::take(&mut self.twins) {
+            self.tree.remove(twin).expect("a node of this tree");
+        }
         let top = Inherit { color: self.env.theme.text, secret: false, disabled: false };
         self.loose.clear();
         let root = self.build(root, None, 0, &top, false);
-        for id in std::mem::take(&mut self.loose) {
-            self.tree.add_child(self.nodes[root].layout, id).expect("nodes of this tree");
-        }
+        let mut ids = self.inside(root);
+        ids.append(&mut self.loose);
+        self.set_inside(self.nodes[root].layout, &ids);
+        let (laid, tree) = (self.laid, &mut self.tree);
+        self.kept.retain(|_, k| k.seen == laid || tree.remove(k.node).is_err());
         self.measure(root);
         self.place(root, Point::ZERO, Rect::from_origin_size(Point::ZERO, self.env.size));
         self.lay_text();
@@ -783,7 +810,7 @@ impl<A: App> Runtime<A> {
     }
 
     fn build(&mut self, mut el: El<A::Msg>, parent: Option<usize>, nth: usize, from: &Inherit, in_stack: bool) -> usize {
-        let mut h = DefaultHasher::new();
+        let mut h = FxHasher::default();
         parent.map(|p| self.nodes[p].id).hash(&mut h);
         match &el.key {
             Some(k) => k.hash(&mut h),
@@ -816,11 +843,13 @@ impl<A: App> Runtime<A> {
         if self.env.right_to_left {
             el.style.direction = taffy::Direction::Rtl;
             // They are given from where reading starts.
-            std::mem::swap(&mut el.style.padding.left, &mut el.style.padding.right);
-            std::mem::swap(&mut el.style.margin.left, &mut el.style.margin.right);
+            let style = &mut el.style;
+            std::mem::swap(&mut style.padding.left, &mut style.padding.right);
+            std::mem::swap(&mut style.margin.left, &mut style.margin.right);
         }
         if el.target && self.env.touch {
-            for side in [&mut el.style.min_size.width, &mut el.style.min_size.height] {
+            let least = &mut el.style.min_size;
+            for side in [&mut least.width, &mut least.height] {
                 let least = if side.is_auto() { 0.0 } else { side.into_raw().value() };
                 *side = length(least.max(44.0));
             }
@@ -852,9 +881,12 @@ impl<A: App> Runtime<A> {
             (state.code.cell, state.code.line) = (cell, line.round().max(1.0));
             state.code.show(value);
         }
-        if let (Some(_), Kind::List { row_height, .. }) = (&el.lines, &mut el.kind) {
+        if el.lines.is_some() {
             // A line of its own font, and whole pixels, so that lines touch.
-            *row_height = self.shared.borrow_mut().text.letter(&el.look, self.env.text_scale).1.round().max(1.0) as f32;
+            let line = self.shared.borrow_mut().text.letter(&el.look, self.env.text_scale).1.round().max(1.0) as f32;
+            if let Kind::List { row_height, .. } = &mut el.kind {
+                *row_height = line;
+            }
         }
         let text_scale = self.env.text_scale;
         let (lines, line_look, source) = (el.lines.is_some(), el.look.clone(), el.source);
@@ -930,26 +962,90 @@ impl<A: App> Runtime<A> {
             popup_of: None,
             links: Vec::new(),
             composing,
+            words: 0,
             layout: NodeId::from(0u64),
         });
         let kids: Vec<usize> =
             children.into_iter().chain(rows).enumerate().map(|(i, c)| self.build(c, Some(index), i, &here, stack)).collect();
-        let style = self.nodes[index].el.style.clone();
-        let (loose, ids): (Vec<usize>, Vec<usize>) = kids.iter().copied().partition(|k| self.nodes[*k].el.anchor.is_some());
-        self.loose.extend(loose.into_iter().map(|k| self.nodes[k].layout));
-        let ids: Vec<NodeId> = ids.into_iter().map(|k| self.nodes[k].layout).collect();
-        let leaf = matches!(self.nodes[index].el.kind, Kind::Text(_) | Kind::Input { .. } | Kind::Code { .. } | Kind::Image { .. })
-            && ids.is_empty();
-        // Taffy only fails for nodes that aren't in the tree, and these were just made in it.
-        self.nodes[index].layout = if leaf {
-            self.tree.new_leaf_with_context(style, index).expect("a new node")
-        } else {
-            self.tree.new_with_children(style, &ids).expect("nodes of this tree")
-        };
-        self.adopt_popup(index, &kids);
+        self.loose.extend(kids.iter().filter(|k| self.nodes[**k].el.anchor.is_some()).map(|k| self.nodes[*k].layout));
         self.nodes[index].children = kids;
+        self.keep_layout(index);
+        self.adopt_popup(index);
         self.ids.insert(id, index);
         index
+    }
+
+    /// The layouts of what is in an element, without what is placed beside everything else.
+    fn inside(&self, i: usize) -> Vec<NodeId> {
+        self.nodes[i].children.iter().map(|k| &self.nodes[*k]).filter(|n| n.el.anchor.is_none()).map(|n| n.layout).collect()
+    }
+
+    fn set_inside(&mut self, node: NodeId, ids: &[NodeId]) {
+        let same = self.tree.child_count(node) == ids.len() && self.tree.child_ids(node).eq(ids.iter().copied());
+        if !same {
+            self.tree.set_children(node, ids).expect("nodes of this tree");
+        }
+    }
+
+    /// Finds the layout an element had before, and marks it only when something about it changed: what is left alone
+    /// doesn't have to be laid out again.
+    fn keep_layout(&mut self, index: usize) {
+        let ids = self.inside(index);
+        let n = &self.nodes[index];
+        let leaf = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. } | Kind::Code { .. } | Kind::Image { .. }) && ids.is_empty();
+        let mut words = 0;
+        let content = match &n.el.kind {
+            _ if !leaf => 0,
+            Kind::Image { image, .. } => u64::from(image.width()) << 32 | u64::from(image.height()),
+            Kind::Code { look, .. } => self.states.get(&n.id).map_or(0, |s| s.code.size(look).1.to_bits()),
+            kind => {
+                words = ask(n, &self.env).key();
+                let one_line = n.el.look.cut.is_some() || n.el.look.cells || matches!(kind, Kind::Input { multiline: false, .. });
+                let mut h = FxHasher::default();
+                (words, one_line, matches!(kind, Kind::Input { .. })).hash(&mut h);
+                h.finish()
+            }
+        };
+        let key = (n.id, n.el.anchor.is_some());
+        let node = match self.kept.get_mut(&key).filter(|k| k.leaf == leaf && k.seen != self.laid) {
+            Some(k) => {
+                k.seen = self.laid;
+                // Taffy only fails for nodes that aren't in the tree, and what is kept is.
+                if self.tree.style(k.node).expect("a node of this tree") != &n.el.style {
+                    self.tree.set_style(k.node, n.el.style.clone()).expect("a node of this tree");
+                }
+                if std::mem::replace(&mut k.content, content) != content {
+                    self.tree.mark_dirty(k.node).expect("a node of this tree");
+                }
+                if let Some(at) = self.tree.get_node_context_mut(k.node) {
+                    *at = index;
+                }
+                k.node
+            }
+            None => {
+                let style = n.el.style.clone();
+                let node =
+                    if leaf { self.tree.new_leaf_with_context(style, index) } else { self.tree.new_leaf(style) }.expect("a new node");
+                let new = Kept { node, leaf, content, seen: self.laid };
+                match self.kept.insert(key, new) {
+                    // Another one has this id already. It is only there this time.
+                    Some(other) if other.seen == self.laid => {
+                        self.kept.insert(key, other);
+                        self.twins.push(node);
+                    }
+                    Some(old) => {
+                        self.tree.remove(old.node).expect("a node of this tree");
+                    }
+                    None => {}
+                }
+                node
+            }
+        };
+        if n.parent.is_some() {
+            self.set_inside(node, &ids);
+        }
+        let n = &mut self.nodes[index];
+        (n.layout, n.words) = (node, words);
     }
 
     fn measure(&mut self, root: usize) {
@@ -981,7 +1077,7 @@ impl<A: App> Runtime<A> {
                             height: known.height.unwrap_or(s.code.size(look).1 as f32),
                         };
                     }
-                    let ask = ask(node, env);
+                    let words = || Cow::Owned(ask(node, env));
                     let one_line =
                         node.el.look.cut.is_some() || node.el.look.cells || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
@@ -993,11 +1089,11 @@ impl<A: App> Runtime<A> {
                     };
                     let layout = if wrap == Some(0.0) {
                         // As narrow as its longest word.
-                        let whole = text.layout(&ask, None);
+                        let whole = text.layout_known(node.words, words, None);
                         let widest = whole.calculate_content_widths().min.ceil();
-                        text.layout(&ask, Some(widest))
+                        text.layout_known(node.words, words, Some(widest))
                     } else {
-                        text.layout(&ask, wrap)
+                        text.layout_known(node.words, words, wrap)
                     };
                     let field = matches!(node.el.kind, Kind::Input { .. });
                     taffy::Size {
@@ -1148,9 +1244,9 @@ impl<A: App> Runtime<A> {
                     short = !Rc::ptr_eq(&shown, &text.layout(&ask, None));
                     shown
                 }
-                Kind::Text(_) => text.layout(&ask(node, env), (!node.el.look.cells).then_some(width)),
+                Kind::Text(_) => text.layout_known(node.words, || Cow::Owned(ask(node, env)), (!node.el.look.cells).then_some(width)),
                 Kind::Input { value, multiline, .. } => {
-                    let layout = text.layout(&ask(node, env), multiline.then_some(width));
+                    let layout = text.layout_known(node.words, || Cow::Owned(ask(node, env)), multiline.then_some(width));
                     if let Some(s) = states.get_mut(&node.id) {
                         s.edit.whole.clone_from(&node.el.whole);
                         s.edit.masked = node.el.secret;
@@ -2083,7 +2179,7 @@ impl<A: App> Runtime<A> {
         fill_with(c, rect, 0.0, mark.with_alpha(0.12));
         c.push(Op::Stroke { rect, radius: 0.0.into(), width: 1.0, color: mark });
         let words = vec![Span::new(format!("{info}\n{}", info.source))];
-        let look = crate::el::text::<()>("").font_size(12.0).look;
+        let look = crate::el::text::<()>("").font_size(12.0).look.clone();
         let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE, right: false };
         let layout = self.shared.borrow_mut().text.layout(&ask, Some((self.env.size.width as f32 - 40.0).clamp(80.0, 520.0)));
         let size = Size::new(f64::from(layout.width()) + 16.0, f64::from(layout.height()) + 12.0);
@@ -2540,7 +2636,7 @@ impl<A: App> Drive for Runtime<A> {
     fn reveal(&mut self, id: u64) {
         self.refresh();
         // From the inside out, as each box that scrolls moves the ones in it.
-        let mut boxes = HashSet::new();
+        let mut boxes = HashSet::default();
         while let Some((i, link)) = self.index(id).map(|i| (i, None)).or_else(|| self.link(id).map(|(i, l)| (i, l.boxes.first().copied())))
         {
             let mut at = if link.is_some() { Some(i) } else { self.nodes[i].parent };

@@ -1,6 +1,6 @@
+use rustc_hash::{FxHashMap as HashMap, FxHasher};
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -46,6 +46,7 @@ pub(crate) fn ink(c: Color) -> Ink {
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
+#[derive(Clone)]
 pub(crate) struct Ask<'a> {
     pub spans: Cow<'a, [Span]>,
     pub look: &'a Look,
@@ -57,55 +58,20 @@ pub(crate) struct Ask<'a> {
     pub right: bool,
 }
 
-/// Shapes text, and keeps what it shaped for the next frame.
-pub(crate) struct TextEngine {
-    fonts: FontContext,
-    layouts: LayoutContext<Ink>,
-    cache: HashMap<u64, (Rc<TextLayout>, u64)>,
-    frame: u64,
-    sans: String,
-    mono: String,
+/// Text with more letters than this is long.
+const LONG: usize = 2000;
+
+fn mix(a: u64, b: u64) -> u64 {
+    let mut h = FxHasher::default();
+    (a, b).hash(&mut h);
+    h.finish()
 }
 
-impl TextEngine {
-    pub fn new(which: Fonts) -> Self {
-        let mut fonts = FontContext::new();
-        let (sans, mono) = match which {
-            Fonts::System => ("system-ui, sans-serif", "ui-monospace, SF Mono, Menlo, Cascadia Mono, Consolas, monospace"),
-            Fonts::Bundled => {
-                fonts.collection =
-                    parley::fontique::Collection::new(parley::fontique::CollectionOptions { system_fonts: false, ..Default::default() });
-                for data in [epaint_default_fonts::UBUNTU_LIGHT, epaint_default_fonts::HACK_REGULAR] {
-                    fonts.collection.register_fonts(peniko::Blob::from(data.to_vec()), None);
-                }
-                ("Ubuntu, Hack", "Hack")
-            }
-        };
-        Self { fonts, layouts: LayoutContext::new(), cache: HashMap::new(), frame: 0, sans: sans.into(), mono: mono.into() }
-    }
-
-    /// Adds a font of the app's own, before the others.
-    pub fn add_font(&mut self, what: FontUse, data: Vec<u8>) {
-        self.fonts.collection.register_fonts(peniko::Blob::from(data), None);
-        match what {
-            FontUse::Text(name) => self.sans = format!("{name}, {}", self.sans),
-            FontUse::Mono(name) => self.mono = format!("{name}, {}", self.mono),
-        }
-    }
-
-    /// Forgets text that wasn't used lately.
-    pub fn next_frame(&mut self) {
-        self.frame += 1;
-        if self.cache.len() > 2000 {
-            let old = self.frame.saturating_sub(120);
-            self.cache.retain(|_, (_, used)| *used > old);
-        }
-    }
-
-    pub fn layout(&mut self, ask: &Ask<'_>, width: Option<f32>) -> Rc<TextLayout> {
-        let width = width.map(|w| w.max(0.0));
-        let mut h = DefaultHasher::new();
-        for s in ask.spans.iter() {
+impl Ask<'_> {
+    /// A number for how it looks before its lines are broken: the same number, the same look.
+    pub fn key(&self) -> u64 {
+        let mut h = FxHasher::default();
+        for s in self.spans.iter() {
             s.text.hash(&mut h);
             (
                 s.bold,
@@ -120,17 +86,105 @@ impl TextEngine {
             )
                 .hash(&mut h);
         }
-        let l = ask.look;
-        (ask.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
-        (bytes(ask.color), bytes(ask.link), ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
-        let key = h.finish();
+        let l = self.look;
+        (self.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
+        (bytes(self.color), bytes(self.link), self.scale.to_bits()).hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Shapes text, and keeps what it shaped for the next frame.
+pub(crate) struct TextEngine {
+    fonts: FontContext,
+    layouts: LayoutContext<Ink>,
+    cache: HashMap<u64, (Rc<TextLayout>, u64)>,
+    /// The long ones in it.
+    long: Vec<u64>,
+    frame: u64,
+    sans: String,
+    mono: String,
+}
+
+impl TextEngine {
+    pub fn new(which: Fonts) -> Self {
+        // Looking for the system's fonts takes a while, so only when they are wanted.
+        let system_fonts = matches!(which, Fonts::System);
+        let options = parley::fontique::CollectionOptions { system_fonts, ..Default::default() };
+        let mut fonts = FontContext { collection: parley::fontique::Collection::new(options), source_cache: Default::default() };
+        let (sans, mono) = match which {
+            Fonts::System => ("system-ui, sans-serif", "ui-monospace, SF Mono, Menlo, Cascadia Mono, Consolas, monospace"),
+            Fonts::Bundled => {
+                for data in [epaint_default_fonts::UBUNTU_LIGHT, epaint_default_fonts::HACK_REGULAR] {
+                    fonts.collection.register_fonts(peniko::Blob::from(data.to_vec()), None);
+                }
+                ("Ubuntu, Hack", "Hack")
+            }
+        };
+        Self {
+            fonts,
+            layouts: LayoutContext::new(),
+            cache: HashMap::default(),
+            long: Vec::new(),
+            frame: 0,
+            sans: sans.into(),
+            mono: mono.into(),
+        }
+    }
+
+    /// Adds a font of the app's own, before the others.
+    pub fn add_font(&mut self, what: FontUse, data: Vec<u8>) {
+        self.fonts.collection.register_fonts(peniko::Blob::from(data), None);
+        match what {
+            FontUse::Text(name) => self.sans = format!("{name}, {}", self.sans),
+            FontUse::Mono(name) => self.mono = format!("{name}, {}", self.mono),
+        }
+    }
+
+    /// Forgets text that wasn't used lately.
+    pub fn next_frame(&mut self) {
+        self.frame += 1;
+        // Every letter typed into a long text makes another long text: only the last ones are worth keeping.
+        let (frame, cache) = (self.frame, &mut self.cache);
+        self.long.retain(|k| match cache.get(k) {
+            Some((_, used)) if *used + 4 < frame => cache.remove(k).is_none(),
+            found => found.is_some(),
+        });
+        if self.cache.len() > 2000 {
+            let old = self.frame.saturating_sub(120);
+            self.cache.retain(|_, (_, used)| *used > old);
+        }
+    }
+
+    pub fn layout(&mut self, ask: &Ask<'_>, width: Option<f32>) -> Rc<TextLayout> {
+        self.layout_known(ask.key(), || Cow::Borrowed(ask), width)
+    }
+
+    /// Like `layout`, for text whose [`Ask::key`] is known. It is only asked for when it has to be shaped.
+    pub fn layout_known<'a>(&mut self, key: u64, ask: impl FnOnce() -> Cow<'a, Ask<'a>>, width: Option<f32>) -> Rc<TextLayout> {
+        let width = width.map(|w| w.max(0.0));
+        let key = mix(key, width.map_or(u64::MAX, |w| u64::from(w.to_bits())));
         if let Some((layout, used)) = self.cache.get_mut(&key) {
             *used = self.frame;
             return layout.clone();
         }
-        let layout = Rc::new(self.shape(ask, width));
-        self.cache.insert(key, (layout.clone(), self.frame));
+        let ask = ask();
+        let layout = if width.is_some() && !ask.look.cells {
+            // Its letters stay what they are: only its lines break elsewhere.
+            let mut layout = (*self.layout(&ask, None)).clone();
+            layout.break_all_lines(width);
+            Rc::new(layout)
+        } else {
+            Rc::new(self.shape(&ask, width))
+        };
+        self.keep(key, &ask, &layout);
         layout
+    }
+
+    fn keep(&mut self, key: u64, ask: &Ask<'_>, layout: &Rc<TextLayout>) {
+        if ask.spans.iter().map(|s| s.text.len()).sum::<usize>() > LONG {
+            self.long.push(key);
+        }
+        self.cache.insert(key, (layout.clone(), self.frame));
     }
 
     fn shape(&mut self, ask: &Ask<'_>, width: Option<f32>) -> TextLayout {
@@ -230,6 +284,11 @@ impl TextEngine {
         if whole.full_width() <= width + 0.5 {
             return whole;
         }
+        let key = mix(mix(ask.key(), u64::from(width.to_bits())), 1);
+        if let Some((layout, used)) = self.cache.get_mut(&key) {
+            *used = self.frame;
+            return layout.clone();
+        }
         let total: usize = ask.spans.iter().map(|s| s.text.chars().count()).sum();
         let (mut lo, mut hi) = (0, total);
         while lo < hi {
@@ -240,7 +299,9 @@ impl TextEngine {
                 hi = mid - 1;
             }
         }
-        self.layout(&cut(ask, lo, total), None)
+        let layout = self.layout(&cut(ask, lo, total), None);
+        self.keep(key, ask, &layout);
+        layout
     }
 }
 
@@ -314,7 +375,7 @@ mod tests {
     /// Where each `|` of a text starts.
     fn bars(text: &str, cells: bool) -> Vec<f32> {
         let mut engine = TextEngine::new(Fonts::Bundled);
-        let look = crate::el::text::<()>("").mono().when(cells, |t| t.cells()).look;
+        let look = crate::el::text::<()>("").mono().when(cells, |t| t.cells()).look.clone();
         let spans = vec![Span::new(text)];
         let l = engine
             .layout(&Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false }, None);
@@ -329,5 +390,18 @@ mod tests {
         let off = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(off(&bars(wide, false), &bars(plain, false)) > 1.0, "the fonts would do it by themselves");
         assert!(off(&bars(wide, true), &bars(plain, true)) < 0.1, "{:?} {:?}", bars(wide, true), bars(plain, true));
+    }
+
+    #[test]
+    fn typing_into_a_long_text_does_not_fill_the_memory() {
+        let mut engine = TextEngine::new(Fonts::Bundled);
+        let look = crate::el::text::<()>("").look.clone();
+        for n in 0..50 {
+            engine.next_frame();
+            let spans = vec![Span::new("a long text ".repeat(300) + &"a".repeat(n))];
+            let ask = Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false };
+            engine.layout(&ask, Some(500.0));
+        }
+        assert!(engine.cache.len() < 15, "{} are kept", engine.cache.len());
     }
 }

@@ -31,6 +31,7 @@ kurbo.workspace = true
 fontique.workspace = true
 parley.workspace = true
 peniko.workspace = true
+rustc-hash.workspace = true
 fluent-bundle = { workspace = true, optional = true }
 fluent-syntax = { workspace = true, optional = true }
 icu_calendar = { workspace = true, optional = true }

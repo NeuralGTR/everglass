@@ -47,7 +47,7 @@ impl Pen<'_> {
     }
     /// Writes one line. `at` is half way up it, and at its start, middle or end as `align` says. Gives how large it is.
     pub fn words(&mut self, at: Point, align: Align, size: f32, color: Color, words: &str) -> Size {
-        let look = crate::el::text::<()>("").font_size(size).look;
+        let look = crate::el::text::<()>("").font_size(size).look.clone();
         let ask = Ask { spans: Cow::Owned(vec![Span::new(words)]), look: &look, color, scale: self.text_scale, link: color, right: false };
         let layout = self.text.layout(&ask, None);
         let size = Size::new(f64::from(layout.width()), f64::from(layout.height()));
