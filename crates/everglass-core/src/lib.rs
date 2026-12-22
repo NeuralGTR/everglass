@@ -8,6 +8,7 @@
 mod a11y;
 mod app;
 mod audit;
+mod code;
 mod draw;
 mod edit;
 mod el;
@@ -28,7 +29,7 @@ pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass};
 pub use audit::{Finding, Rule};
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
-    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, col, feed, grid, icon, image, input,
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, code, col, feed, grid, icon, image, input,
     lines, list, rich, row, spacer, stack, text,
 };
 pub use image::Image;

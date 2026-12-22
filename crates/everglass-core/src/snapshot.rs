@@ -18,6 +18,9 @@ pub enum Change {
 
 pub(crate) const HIDDEN: &str = "[secret]";
 
+/// A text longer than this is not told as a whole.
+const LONG: usize = 1000;
+
 impl Change {
     /// What changed from `old` to `new`, in the order it is on screen.
     pub fn between(old: &[NodeInfo], new: &[NodeInfo]) -> Vec<Change> {
@@ -100,7 +103,13 @@ impl std::fmt::Display for Change {
             Change::Removed(n) => write!(f, "- {}", who(n)),
             Change::Moved { node, from } => write!(f, "~ {} moved from {}", who(node), r(from)),
             Change::Renamed { node, from } => write!(f, "~ {} was {from:?}", who(node)),
-            Change::Value { node, from } => write!(f, "~ {} had {:?}", who(node), from.as_deref().unwrap_or("")),
+            Change::Value { node, from } => {
+                let from = from.as_deref().unwrap_or("");
+                match from.chars().count() {
+                    n if n > LONG => write!(f, "~ {} had {n} letters", who(node)),
+                    _ => write!(f, "~ {} had {from:?}", who(node)),
+                }
+            }
             Change::State { node, what } => write!(f, "~ {} is now {what}", who(node)),
         }
     }
@@ -113,8 +122,14 @@ impl std::fmt::Display for NodeInfo {
         if !self.name.is_empty() {
             write!(f, " {:?}", self.name)?;
         }
-        if let Some(v) = &self.value {
-            write!(f, " = {v:?}")?;
+        match (&self.value, self.lines) {
+            // Of a long text, what a person would see.
+            (Some(v), Some((first, last, of))) if v.len() > LONG => {
+                let seen: Vec<&str> = v.split('\n').skip(first - 1).take(last + 1 - first).collect();
+                write!(f, " = lines {first} to {last} of {of}: {:?}", seen.join("\n"))?;
+            }
+            (Some(v), _) => write!(f, " = {v:?}")?,
+            (None, _) => {}
         }
         if let Some(r) = self.range {
             write!(f, " = {} of {} to {}", r.value, r.min, r.max)?;
@@ -177,6 +192,7 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
         Kind::Input { .. } if n.el.secret => Role::PasswordInput,
         Kind::Input { multiline: true, .. } => Role::MultilineTextInput,
         Kind::Input { .. } => Role::TextInput,
+        Kind::Code { .. } => Role::MultilineTextInput,
         Kind::List { .. } => Role::List,
         Kind::Image { .. } | Kind::Icon { .. } => Role::Image,
         Kind::Box if n.el.scroll => Role::ScrollView,
@@ -217,6 +233,8 @@ impl<A: App> Runtime<A> {
         let value = match &n.el.kind {
             Kind::Input { value, .. } if n.secret && !value.is_empty() => Some(HIDDEN.to_owned()),
             Kind::Input { value, .. } => Some(value.clone()),
+            Kind::Code { .. } if n.secret => Some(HIDDEN.to_owned()),
+            Kind::Code { value, .. } => Some(value.to_string()),
             // Nothing of what goes into it may be told.
             _ if n.secret && n.el.on_text.is_some() => Some(HIDDEN.to_owned()),
             _ => None,
@@ -239,6 +257,7 @@ impl<A: App> Runtime<A> {
             checked: n.el.checked,
             scroll: self.scroll_of(i),
             range: n.el.range,
+            lines: self.lines_in_sight(i).zip(self.code(i)).map(|((a, b), c)| (a + 1, b + 1, c.count())),
             hint: n.el.tooltip.clone(),
             link: None,
         }

@@ -1,10 +1,13 @@
 //! Every ready-made control, and what else an app can use: popups, menus, pictures, glass, selecting, dragging, files,
 //! typing without a field, a second window, a menu bar and the tray.
 
+use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use everglass::prelude::*;
 
+pub mod editor;
 pub mod screen;
 
 pub struct Gallery {
@@ -29,6 +32,10 @@ pub struct Gallery {
     /// What was typed on the screen, and how many letters fit there.
     typed: String,
     room: (usize, usize),
+    source: Arc<str>,
+    find: String,
+    /// What is selected in the source.
+    caret: Range<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +59,10 @@ pub enum Msg {
     Typed(String),
     Back,
     Room(usize, usize),
+    Source(String),
+    Find(String),
+    FindNext,
+    Caret(Range<usize>),
     Side(f64),
     Settings(bool),
     Follow(String),
@@ -101,6 +112,9 @@ impl Default for Gallery {
             note: String::new(),
             typed: String::new(),
             room: (0, 0),
+            source: editor::sample().into(),
+            find: String::new(),
+            caret: 0..0,
         }
     }
 }
@@ -151,6 +165,14 @@ impl App for Gallery {
             Msg::Typed(s) => self.typed.push_str(&s),
             Msg::Back => drop(self.typed.pop()),
             Msg::Room(wide, tall) => self.room = (wide, tall),
+            Msg::Source(s) => self.source = s.into(),
+            Msg::Find(s) => self.find = s,
+            Msg::FindNext => {
+                if let Some(at) = editor::next(&self.source, &self.find, self.caret.end) {
+                    cx.select("code", at..at + self.find.len());
+                }
+            }
+            Msg::Caret(r) => self.caret = r,
             Msg::Side(by) => self.side = (self.side + by).clamp(180.0, 420.0),
             Msg::Settings(yes) => self.settings = yes,
             Msg::Follow(to) => self.followed = to,
@@ -198,13 +220,14 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Log"], self.tab, Msg::Tab));
+            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Log"], self.tab, Msg::Tab));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),
             2 => self.words(env),
             3 => self.keys(env),
             4 => self.screen(env),
+            5 => editor::editor(env, &self.source, &self.find, &self.caret),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);

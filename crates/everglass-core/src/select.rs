@@ -279,6 +279,18 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn scroll_while_selecting(&mut self, dt: f64) {
+        if let Some((i, by)) = self.code_past_edge() {
+            let (x, y) = (self.scroll_x_of(i).map_or(0.0, |s| s.0), self.scroll_of(i).map_or(0.0, |s| s.0));
+            self.scroll_to(i, y + by.y * dt);
+            if by.x != 0.0 {
+                self.scroll_x_to(i, x + by.x * dt);
+            }
+            self.refresh();
+            if let Some(p) = self.pointer {
+                self.drag_code(i, p);
+            }
+            return;
+        }
         if let Some((b, speed)) = self.past_edge()
             && let Some((y, _)) = self.scroll_of(b)
         {
@@ -369,6 +381,7 @@ impl<A: App> Runtime<A> {
                 checked: None,
                 scroll: None,
                 range: None,
+                lines: None,
                 hint: None,
                 link: Some(l.url.clone()),
             }

@@ -191,6 +191,7 @@ pub struct Cx<M> {
     pub(crate) focus: Option<String>,
     pub(crate) reveal: Option<String>,
     pub(crate) inserts: Vec<Insert>,
+    pub(crate) selects: Vec<(String, std::ops::Range<usize>)>,
 }
 
 /// A field's key, and what to write at its caret, given the text before and after it.
@@ -268,6 +269,11 @@ impl<M: Send + 'static> Cx<M> {
     /// gets the text before and after it, to know whether a space is needed.
     pub fn insert(&mut self, key: impl Into<String>, words: impl FnOnce(&str, &str) -> String + 'static) {
         self.inserts.push((key.into(), Box::new(words)));
+    }
+    /// Selects these bytes of the text in the field or editor with this key, and scrolls to them. An empty range puts the
+    /// caret there.
+    pub fn select(&mut self, key: impl Into<String>, range: std::ops::Range<usize>) {
+        self.selects.push((key.into(), range));
     }
     /// Moves the keyboard to the element with this key.
     pub fn focus(&mut self, key: impl Into<String>) {

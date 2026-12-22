@@ -8,6 +8,7 @@ use kurbo::{BezPath, Point, Vec2};
 use peniko::Color;
 use taffy::prelude::*;
 
+use crate::code::CodeLook;
 use crate::draw::Paint;
 use crate::image::Image;
 use crate::input::{Key, Mods, Pasted};
@@ -41,6 +42,8 @@ pub struct Span {
     pub chip: Option<(Color, Color)>,
     /// What is painted behind it, as tall as the line.
     pub behind: Option<Color>,
+    /// A wavy line under it: a mistake.
+    pub wavy: Option<Color>,
     /// Where pressing it leads.
     pub link: Option<String>,
 }
@@ -57,6 +60,7 @@ impl Span {
             color: None,
             chip: None,
             behind: None,
+            wavy: None,
             link: None,
         }
     }
@@ -94,6 +98,11 @@ impl Span {
         self.behind = Some(c);
         self
     }
+    /// Draws a wavy line of this colour under it: a mistake, a word to look at.
+    pub fn wavy(mut self, c: Color) -> Self {
+        self.wavy = Some(c);
+        self
+    }
     /// Opens this web address in the browser, unless the text has an [`El::on_link`].
     pub fn link(mut self, url: impl Into<String>) -> Self {
         self.link = Some(url.into());
@@ -108,6 +117,11 @@ pub enum Kind<M> {
         value: String,
         placeholder: String,
         multiline: bool,
+    },
+    /// Text of many lines to edit, of which only those in sight are laid out.
+    Code {
+        value: Arc<str>,
+        look: Box<CodeLook>,
     },
     /// Rows made only while they can be seen.
     List {
@@ -203,6 +217,7 @@ pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
     Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, ..plain }
 }
 
+type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
 type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
 
 pub(crate) struct Popup<M> {
@@ -306,6 +321,7 @@ pub struct El<M> {
     pub(crate) on_paste: Option<Rc<dyn Fn(Pasted) -> M>>,
     pub(crate) on_text: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) on_letters: Option<Rc<dyn Fn(usize, usize) -> M>>,
+    pub(crate) on_select: Option<OnSelect<M>>,
     /// Words of a field that Backspace takes as one.
     pub(crate) whole: Vec<String>,
     pub(crate) on_key: Option<OnKey<M>>,
@@ -382,6 +398,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         on_paste: None,
         on_text: None,
         on_letters: None,
+        on_select: None,
         whole: Vec::new(),
         on_key: None,
         range: None,
@@ -495,6 +512,19 @@ pub fn rich<M>(spans: Vec<Span>) -> El<M> {
 #[track_caller]
 pub fn input<M>(value: impl Into<String>) -> El<M> {
     make(Kind::Input { value: value.into(), placeholder: String::new(), multiline: false }, FlexDirection::Row)
+}
+
+/// An editor for code: text of any number of lines, not wrapped, in a box that scrolls both ways. The app owns the text:
+/// take the new one with [`El::on_input`]. Without that it can only be read, selected and copied.
+///
+/// Tab indents. Escape and then Tab goes on to the next element. Enter goes under the line before it, Alt with Up or Down
+/// moves lines, and Command or Control with Enter is [`El::on_submit`].
+#[track_caller]
+pub fn code<M>(value: impl Into<Arc<str>>) -> El<M> {
+    let mut el = make(Kind::Code { value: value.into(), look: Box::default() }, FlexDirection::Row).scroll().scroll_x().cells();
+    el.look.line_height = 1.5;
+    el.look.size = 13.0;
+    el
 }
 
 /// `count` rows of one height, in a box that scrolls. Only the rows in sight are built, so it can hold a million.
@@ -791,6 +821,34 @@ impl<M> El<M> {
         }
         self
     }
+    fn code_look(mut self, change: impl FnOnce(&mut CodeLook)) -> Self {
+        if let Kind::Code { look, .. } = &mut self.kind {
+            change(look);
+        }
+        self
+    }
+    /// Numbers the lines of [`code`].
+    pub fn numbers(self) -> Self {
+        self.code_look(|l| l.numbers = true)
+    }
+    /// What Tab writes in [`code`]: four spaces, unless this says otherwise.
+    pub fn indent(self, with: &str) -> Self {
+        self.code_look(|l| l.indent = with.into())
+    }
+    /// The colours of a line of [`code`], from its number, starting at 0, and its text. It is asked for lines in sight only.
+    /// The parts together have to be the text of the line; when they aren't, it is shown plain.
+    pub fn highlight(self, f: impl Fn(usize, &str) -> Vec<Span> + 'static) -> Self {
+        self.code_look(|l| l.highlight = Some(Rc::new(f)))
+    }
+    /// What is painted behind whole lines of [`code`]: those that were added, one with a mistake.
+    pub fn line_fill(self, f: impl Fn(usize) -> Option<Color> + 'static) -> Self {
+        self.code_look(|l| l.line_fill = Some(Rc::new(f)))
+    }
+    /// What is selected in a field or in [`code`], in bytes of its text, whenever that changes. An empty range is the caret.
+    pub fn on_select(mut self, f: impl Fn(std::ops::Range<usize>) -> M + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
     /// Focused when it first appears.
     pub fn autofocus(mut self) -> Self {
         self.autofocus = true;
@@ -998,6 +1056,7 @@ impl<M> El<M> {
         let kind = match self.kind {
             Kind::Box => Kind::Box,
             Kind::Text(s) => Kind::Text(s),
+            Kind::Code { value, look } => Kind::Code { value, look },
             Kind::Input { value, placeholder, multiline } => Kind::Input { value, placeholder, multiline },
             Kind::List { count, row_height, row, fitted } => {
                 let f = f.clone();
@@ -1042,6 +1101,10 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move |x, y| f(g(x, y))) as Rc<dyn Fn(usize, usize) -> N>
         });
+        let on_select = self.on_select.map(|g| {
+            let f = f.clone();
+            Rc::new(move |r| f(g(r))) as OnSelect<N>
+        });
         let on_set = self.on_set.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
@@ -1066,6 +1129,7 @@ impl<M> El<M> {
             on_paste,
             on_text,
             on_letters,
+            on_select,
             whole: self.whole,
             on_key,
             on_set,

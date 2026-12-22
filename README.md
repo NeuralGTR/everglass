@@ -95,6 +95,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Layout, grids, text, gradients, shadows, clipping, opacity, blur behind elements | works |
 | Pictures (PNG, JPEG, WebP, GIF without motion) and drawn icons | works |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
+| An editor for code: colours, line numbers, indenting, undo, moving lines, long lines and many thousand of them | tested without a window; not yet tried by hand. Lines aren't wrapped |
 | Text you can select across elements with a mouse, and links | works; not yet by touch |
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |

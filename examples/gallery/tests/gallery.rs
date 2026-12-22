@@ -532,3 +532,15 @@ fn what_is_typed_into_something_secret_is_told_to_no_one() {
     assert!(written.contains("something secret") && !written.contains('8'), "{written}");
     assert!(!s.look().contains("482"), "{}", s.look());
 }
+
+#[test]
+fn a_program_is_searched_and_edited_with_its_colours() {
+    let mut s = tab("Code");
+    s.fill("#find", "Adds 1500").unwrap();
+    s.key("enter").unwrap();
+    assert!(s.find("#place").unwrap().name.starts_with("Line 15001, column 14, 9 selected"), "{}", s.find("#place").unwrap().name);
+    let plain = s.app().paint(PaintMode::Screen);
+    s.fill("#find", "most").unwrap();
+    assert!(s.app().paint(PaintMode::Screen) != plain, "what is searched for is marked");
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
+}

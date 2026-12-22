@@ -19,10 +19,15 @@ pub(crate) struct Ink {
     pub chip: Option<([u8; 4], [u8; 4])>,
     /// What is painted behind it, as tall as the line.
     pub behind: Option<[u8; 4]>,
+    /// The line under it.
+    pub wavy: Option<[u8; 4]>,
 }
 
 /// How far a chip's box reaches past its words.
 pub(crate) const CHIP: f32 = 5.0;
+
+/// How many columns a tab goes on to the next multiple of.
+pub(crate) const TAB: usize = 4;
 
 pub(crate) type TextLayout = Layout<Ink>;
 
@@ -32,7 +37,7 @@ fn bytes(c: Color) -> [u8; 4] {
 }
 
 pub(crate) fn ink(c: Color) -> Ink {
-    Ink { color: bytes(c), chip: None, behind: None }
+    Ink { color: bytes(c), chip: None, behind: None, wavy: None }
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
@@ -104,7 +109,7 @@ impl TextEngine {
                 s.color.map(bytes),
                 s.chip.map(|(f, e)| (bytes(f), bytes(e))),
                 s.link.is_some(),
-                s.behind.map(bytes),
+                (s.behind.map(bytes), s.wavy.map(bytes)),
             )
                 .hash(&mut h);
         }
@@ -173,7 +178,7 @@ impl TextEngine {
             let color = s.color.or(s.link.as_ref().map(|_| ask.link));
             if let Some(chip) = s.chip {
                 let chip = Some((bytes(chip.0), bytes(chip.1)));
-                b.push(StyleProperty::Brush(Ink { color: bytes(color.unwrap_or(ask.color)), chip, behind: None }), range.clone());
+                b.push(StyleProperty::Brush(Ink { chip, ..ink(color.unwrap_or(ask.color)) }), range.clone());
                 b.push(StyleProperty::FontSize(ask.look.size * ask.scale * 0.875), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
                 let last = range.end - s.text.chars().next_back().map_or(0, char::len_utf8);
@@ -181,9 +186,9 @@ impl TextEngine {
                 if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
                     b.push(StyleProperty::LetterSpacing(CHIP), range.start - before.len_utf8()..range.start);
                 }
-            } else if color.is_some() || s.behind.is_some() {
-                let behind = s.behind.map(bytes);
-                b.push(StyleProperty::Brush(Ink { behind, ..ink(color.unwrap_or(ask.color)) }), range);
+            } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
+                let (behind, wavy) = (s.behind.map(bytes), s.wavy.map(bytes));
+                b.push(StyleProperty::Brush(Ink { behind, wavy, ..ink(color.unwrap_or(ask.color)) }), range);
             }
         }
         for (range, by) in more {
@@ -230,10 +235,17 @@ impl TextEngine {
 /// The letters that aren't as wide as their columns, such as those another font had to help out with, and by how much.
 fn off_columns(layout: &TextLayout, text: &str, one: f32) -> Vec<(Range<usize>, f32)> {
     let mut out: Vec<(Range<usize>, f32)> = Vec::new();
+    let mut at = 0;
     for item in layout.lines().flat_map(|l| l.runs().collect::<Vec<_>>()) {
         for c in item.clusters() {
             let range = c.text_range();
-            let columns = text.get(range.clone()).map_or(1, |t| if t.chars().all(char::is_control) { 0 } else { t.width() });
+            let columns = match text.get(range.clone()) {
+                Some("\t") => TAB - at % TAB,
+                Some(t) if t.chars().all(char::is_control) => 0,
+                Some(t) => t.width(),
+                None => 1,
+            };
+            at += columns;
             let by = columns as f32 * one - c.advance();
             if by.abs() < 0.01 || columns == 0 {
                 continue;

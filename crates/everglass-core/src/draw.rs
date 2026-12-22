@@ -184,6 +184,38 @@ impl Words {
         out
     }
 
+    /// Draws it, with what is behind and under its parts.
+    pub(crate) fn paint(self, c: &mut Drawing) {
+        let fill = |rect, radius, color| Op::Fill { rect, radius, paint: Paint::Solid(color) };
+        c.extend(self.marks().into_iter().map(|(b, color)| fill(b, 0.0, color)));
+        for (b, inside, edge) in self.chips() {
+            c.push(fill(b, 5.0, inside));
+            c.push(Op::Stroke { rect: b, radius: 5.0, width: 1.0, color: edge });
+        }
+        let waves = self.waves();
+        c.push(Op::Words(self));
+        c.extend(waves);
+    }
+
+    /// The wavy lines under its parts.
+    fn waves(&self) -> Vec<Op> {
+        let mut out = Vec::new();
+        for item in self.layout.lines().flat_map(|l| l.items().collect::<Vec<_>>()) {
+            let PositionedLayoutItem::GlyphRun(g) = item else { continue };
+            let Some([r, gr, b, a]) = g.style().brush.wavy else { continue };
+            let from = self.at + (f64::from(g.offset()), f64::from(g.baseline()) + 3.0);
+            let mut path = BezPath::new();
+            path.move_to(from);
+            let steps = (f64::from(g.advance()) / 2.0).ceil().max(1.0) as usize;
+            for k in 1..=steps {
+                path.line_to(from + (k as f64 * 2.0, if k % 2 == 1 { 2.0 } else { 0.0 }));
+            }
+            let color = Color::from_rgba8(r, gr, b, a);
+            out.push(Op::Path { path: Arc::new(path), to: Affine::IDENTITY, width: Some(1.0), color });
+        }
+        out
+    }
+
     /// Hands over the letters, run by run, and the lines under and through them.
     pub fn each(&self, mut letters: impl FnMut(GlyphRun<'_>), mut line: impl FnMut(Rect, Color)) {
         let o = self.at;
