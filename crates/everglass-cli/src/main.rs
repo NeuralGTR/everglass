@@ -10,7 +10,10 @@ use std::process::Command;
 const HELP: &str = "everglass new NAME      start an app in a new folder, with a test
 everglass dev           run the app, and build and restart it when a file changes, back on the screen it was on
 everglass check         audit it on phone, tablet and computer sizes, dark, with large text, translated, right to left
-everglass bundle        a release build: an .app on macOS, a folder with a desktop entry on Linux, an .exe on Windows
+everglass bundle        a release build: an .app in a disk image on macOS, a folder with a desktop entry and
+                        an archive of it on Linux, an .exe on Windows. On macOS EVERGLASS_SIGN names who signs it
+                        (the name of a Developer ID certificate), and EVERGLASS_NOTARY the notarytool profile that sends
+                        it to Apple
 
 dev, check and bundle work on the package in this folder. -p NAME picks another of the workspace.
 What follows -- goes to the app.";
@@ -72,11 +75,17 @@ struct Package {
     folder: PathBuf,
     target: PathBuf,
     binary: String,
-    /// `[package.metadata.everglass]`: `name`, `id` and `icon`.
+    /// `[package.metadata.everglass]`: `name`, `id`, `icon` and `links`.
     ours: serde_json::Value,
 }
 
 impl Package {
+    /// The links that open the app: `links = ["notes"]` for `notes://...`.
+    fn links(&self) -> impl Iterator<Item = &str> {
+        let fits = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+        self.ours["links"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).filter(fits)
+    }
+
     fn find(name: Option<&str>) -> Result<Self, String> {
         let out = Command::new("cargo").args(["metadata", "--no-deps", "--format-version", "1"]).output();
         let out = out.map_err(|e| format!("cargo could not be started: {e}"))?;

@@ -250,6 +250,10 @@ pub trait Drive {
     /// The icon in the tray, with a number for each choice of its menu.
     fn tray(&self) -> Option<Tray<usize>>;
     fn choose_tray(&mut self, item: usize);
+    /// The keys that work while another app is in front.
+    fn global_keys(&self) -> Vec<String>;
+    /// The name under which only one copy of the app runs.
+    fn one_copy(&self) -> Option<String>;
     /// Something in sight pulses, which goes on for ever: worth a frame now and then, but nothing to wait for.
     fn pulsing(&mut self) -> bool;
     /// Sets the number of an element with a range, as assistive technology does.
@@ -2306,6 +2310,14 @@ impl<A: App> Drive for Runtime<A> {
     fn handle(&mut self, input: Input) {
         self.refresh();
         match input {
+            Input::Global(keys) => {
+                let m = self.shared.borrow().app.global_keys().into_iter().find(|(k, _)| *k == keys);
+                m.into_iter().for_each(|(_, m)| self.send(m));
+            }
+            Input::Opened(words) => {
+                let m = self.shared.borrow().app.opened(&words);
+                m.into_iter().for_each(|m| self.send(m));
+            }
             Input::Move(p) => self.moved(p),
             Input::Leave => {
                 self.pointer = None;
@@ -2765,6 +2777,14 @@ impl<A: App> Drive for Runtime<A> {
         if let Some((m, true, _)) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item) {
             self.send(m);
         }
+    }
+
+    fn global_keys(&self) -> Vec<String> {
+        self.shared.borrow().app.global_keys().into_iter().map(|(k, _)| k).collect()
+    }
+
+    fn one_copy(&self) -> Option<String> {
+        self.shared.borrow().app.one_copy()
     }
 
     fn pulsing(&mut self) -> bool {

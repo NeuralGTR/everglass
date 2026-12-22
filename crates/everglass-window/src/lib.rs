@@ -2,6 +2,7 @@
 
 mod desktop;
 mod gpu;
+mod one;
 mod system;
 mod title_bar;
 mod touch;
@@ -39,6 +40,10 @@ enum Event {
     Quit,
     /// A choice from the tray's menu.
     Tray(usize),
+    /// Keys that work everywhere.
+    Global(String),
+    /// Another copy was started with these words.
+    Opened(Vec<String>),
 }
 
 impl From<AccessEvent> for Event {
@@ -75,10 +80,26 @@ pub fn run<A: App>(name: &str, app: A) -> Result<(), Error> {
 
 /// [`run`], with someone who sees what the user does.
 pub fn run_watched<A: App>(name: &str, app: A, watch: Option<Watch>) -> Result<(), Error> {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let first = match app.one_copy().map(|id| one::begin(&id, &words)) {
+        Some(Ok(one::Copy::Second)) => return Ok(()),
+        Some(Ok(one::Copy::First(l))) => Some(l),
+        // Better two copies than none.
+        Some(Err(e)) => {
+            eprintln!("everglass: can't tell whether another copy runs: {e}");
+            None
+        }
+        None => None,
+    };
     // What takes long and doesn't need this thread is done beside it.
     std::thread::spawn(everglass_core::find_fonts);
     gpu::warm_up();
     let events = EventLoop::with_user_event().build();
+    if let (Some(first), Ok(events)) = (first, &events) {
+        let to = events.create_proxy();
+        // No one is left to tell when the app is closing.
+        first.listen(move |words| drop(to.send_event(Event::Opened(words))));
+    }
     start(name, Box::new(Runtime::new(app, environment(), Fonts::System)), watch, events)
 }
 
@@ -480,6 +501,13 @@ impl Shell {
         Mods { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key(), meta: m.super_key() }
     }
 
+    /// Hands the app something that isn't meant for one of its windows.
+    fn tell(&mut self, input: Input) {
+        if !self.open.is_empty() {
+            self.handle(0, input);
+        }
+    }
+
     /// Hands an input to a window's app.
     fn handle(&mut self, i: usize, input: Input) {
         let app = &mut *self.open[i].app;
@@ -541,6 +569,14 @@ impl ApplicationHandler<Event> for Shell {
             Event::Tray(n) => {
                 if let Some(o) = self.open.first_mut() {
                     o.app.choose_tray(n);
+                }
+            }
+            Event::Global(keys) => self.tell(Input::Global(keys)),
+            Event::Opened(words) => {
+                self.tell(Input::Opened(words));
+                if let Some(o) = self.open.first() {
+                    o.window.set_minimized(false);
+                    o.window.focus_window();
                 }
             }
             Event::Access(e) => {

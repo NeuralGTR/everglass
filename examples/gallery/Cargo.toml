@@ -10,3 +10,8 @@ everglass = { workspace = true, features = ["languages"] }
 
 [lints]
 workspace = true
+
+[package.metadata.everglass]
+name = "Everglass Gallery"
+id = "com.example.everglass-gallery"
+links = ["gallery"]

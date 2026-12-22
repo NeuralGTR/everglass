@@ -9,6 +9,7 @@ use crate::Event;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod real {
     use everglass_core::{FileKind, Item, Menu, Tray};
+    use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
     use tray_icon::menu::{
         CheckMenuItem, IsMenuItem, Menu as Bar, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator,
     };
@@ -21,6 +22,8 @@ mod real {
         #[cfg(target_os = "macos")]
         bar: Option<(Vec<Menu<usize>>, Bar)>,
         tray: Option<(Tray<usize>, TrayIcon)>,
+        /// The keys that work everywhere, and what the system knows them by. Made when the app first has some.
+        keys: Option<(Vec<String>, GlobalHotKeyManager, Vec<HotKey>)>,
         /// A file window is open.
         pub asking: bool,
     }
@@ -45,6 +48,7 @@ mod real {
                 #[cfg(target_os = "macos")]
                 bar: None,
                 tray: None,
+                keys: None,
                 asking: false,
             }
         }
@@ -58,6 +62,7 @@ mod real {
                     self.bar = mac_bar(name, &menus).map(|bar| (menus, bar));
                 }
             }
+            self.follow_keys(app.global_keys());
             let tray = app.tray();
             if self.tray.as_ref().map(|t| &t.0) != tray.as_ref() {
                 self.tray = tray.and_then(|t| {
@@ -92,6 +97,41 @@ mod real {
                     let _ = to.send_event(Event::Files(files));
                 });
             }
+        }
+    }
+
+    impl Desktop {
+        fn follow_keys(&mut self, wanted: Vec<String>) {
+            if wanted.is_empty() && self.keys.is_none() || self.keys.as_ref().is_some_and(|k| k.0 == wanted) {
+                return;
+            }
+            let manager = match self.keys.take() {
+                Some((_, manager, old)) => {
+                    let _ = manager.unregister_all(&old);
+                    manager
+                }
+                None => match GlobalHotKeyManager::new() {
+                    Ok(m) => m,
+                    Err(e) => return eprintln!("everglass: keys that work everywhere aren't there: {e}"),
+                },
+            };
+            let mut known = Vec::new();
+            for keys in &wanted {
+                let made = keys.replace("primary", "CmdOrCtrl").parse::<HotKey>().map_err(|e| e.to_string());
+                match made.and_then(|k| manager.register(k).map(|()| k).map_err(|e| e.to_string())) {
+                    Ok(k) => known.push((k, keys.clone())),
+                    // Most likely another app has them.
+                    Err(e) => eprintln!("everglass: {keys} can't work everywhere: {e}"),
+                }
+            }
+            let hot = known.iter().map(|k| k.0).collect();
+            let to = self.proxy.clone();
+            GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+                if let Some((_, keys)) = known.iter().find(|k| k.0.id() == e.id).filter(|_| e.state == HotKeyState::Pressed) {
+                    let _ = to.send_event(Event::Global(keys.clone()));
+                }
+            }));
+            self.keys = Some((wanted, manager, hot));
         }
     }
 

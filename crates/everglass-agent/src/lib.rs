@@ -402,6 +402,23 @@ impl Session {
                     return Err(format!("{n} has no row {row}."));
                 }
             }
+            Step::Global(keys) => {
+                let all = self.app().global_keys();
+                if !all.contains(keys) {
+                    return Err(if all.is_empty() {
+                        "The app has no keys that work everywhere.".into()
+                    } else {
+                        format!("The keys that work everywhere are {}.", all.join(", "))
+                    });
+                }
+                self.app().handle(Input::Global(keys.clone()));
+            }
+            Step::Open(words) => {
+                if self.app().one_copy().is_none() {
+                    return Err("Another copy of this app would run beside it.".into());
+                }
+                self.app().handle(Input::Opened(words.clone()));
+            }
             Step::Wait(s) => self.wait(*s),
             Step::Zoom(s, by) => {
                 let (n, at) = self.reach(s)?;

@@ -42,7 +42,7 @@ cargo install everglass-cli
 everglass new my-app
 ```
 
-Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship.
+Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, an archive with a desktop entry on Linux, a plain program on Windows.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -96,6 +96,8 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Pictures (PNG, JPEG, WebP, GIF) and drawn icons | works |
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
+| One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. A link that macOS opens doesn't reach the app yet |
+| Keys that work while another app is in front | the system on macOS takes them, not yet pressed by hand; on Linux they need X11 |
 | Tabs that scroll, close and are carried, edges of panels that are dragged, buttons seen when the pointer is near | tested without a window; not yet tried by hand |
 | Boxes behind words in a text or a field, and lines cut at their start or in the middle | tested without a window |
 | Lines of Thai, Lao, Khmer and Burmese broken between words | tested for Thai |

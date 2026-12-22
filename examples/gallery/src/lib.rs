@@ -129,6 +129,7 @@ pub enum Msg {
     Quit,
 }
 
+const TABS: [&str; 12] = ["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Rows", "Log"];
 const FRUIT: [&str; 4] = ["Apple", "Banana", "Cherry", "Damson"];
 const PEOPLE: [&str; 2] = ["@Ada", "@Grace Hopper"];
 
@@ -284,6 +285,19 @@ impl App for Gallery {
         Some(Tray { icon: self.picture.clone(), tooltip: "Gallery".into(), menu })
     }
 
+    fn global_keys(&self) -> Vec<(String, Msg)> {
+        vec![("primary+shift+alt+g".into(), Msg::Tab(0))]
+    }
+
+    fn one_copy(&self) -> Option<String> {
+        Some("everglass.gallery".into())
+    }
+
+    fn opened(&self, words: &[String]) -> Option<Msg> {
+        let tab = words.first()?.strip_prefix("gallery://")?;
+        TABS.iter().position(|t| t.eq_ignore_ascii_case(tab)).map(Msg::Tab)
+    }
+
     fn windows(&self) -> Vec<Window> {
         self.settings.then(|| Window::new("settings", "Settings", 460.0, 420.0)).into_iter().collect()
     }
@@ -305,12 +319,7 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(
-                env,
-                &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Rows", "Log"],
-                self.tab,
-                Msg::Tab,
-            ));
+            .child(ui::tabs(env, &TABS, self.tab, Msg::Tab));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),

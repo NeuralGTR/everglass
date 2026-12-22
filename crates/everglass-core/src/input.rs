@@ -40,6 +40,10 @@ pub enum Input {
         key: Key,
         mods: Mods,
     },
+    /// One of [`App::global_keys`](crate::App::global_keys), as the app writes it.
+    Global(String),
+    /// Another copy of the app was started with these words.
+    Opened(Vec<String>),
     /// Finished text: typed, dictated, or committed by an input method.
     Text(String),
     /// Text an input method is still composing, shown at the caret; empty when it stops.

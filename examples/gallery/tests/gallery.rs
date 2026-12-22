@@ -1007,3 +1007,17 @@ fn names_in_a_field_stand_in_boxes() {
     assert_eq!(s.find("#ask").unwrap().value.as_deref(), Some("Look at @evening.png and nothing else"));
     assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
 }
+
+#[test]
+fn it_is_reached_from_outside_its_window() {
+    let mut s = tab("Keys");
+    let on = |s: &mut Session, name: &str| s.nodes().iter().any(|n| n.role == Role::Tab && n.name == name && n.checked == Some(true));
+    s.step("global primary+shift+alt+g").unwrap();
+    assert!(on(&mut s, "Controls"));
+    s.step("open gallery://charts").unwrap();
+    assert!(on(&mut s, "Charts"));
+    s.step("open").unwrap();
+    assert!(on(&mut s, "Charts"), "started again with nothing to open");
+    let e = s.step("global primary+x").unwrap_err();
+    assert!(e.to_string().contains("primary+shift+alt+g"), "{e}");
+}

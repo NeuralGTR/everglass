@@ -84,6 +84,8 @@ impl Recorder {
                     self.open = Some(Step::Type(t.clone()));
                 }
             }
+            Input::Global(keys) => self.write(Step::Global(keys.clone()))?,
+            Input::Opened(words) => self.write(Step::Open(words.clone()))?,
             Input::Key { key, mods } => self.write(Step::Key(keys(key, *mods)))?,
             Input::Wheel { at, by, .. } => {
                 let nodes_under = app.under(*at);

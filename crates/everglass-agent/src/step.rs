@@ -43,6 +43,10 @@ pub enum Step {
     Files(Vec<String>),
     /// Chooses from the menu bar: `File > Save`.
     Choose(String),
+    /// Presses keys while another app is in front.
+    Global(String),
+    /// Starts the app again with these words, such as a link or a file.
+    Open(Vec<String>),
     /// Goes to another window of the app: its key, or `main`.
     Window(String),
     /// Closes the window in front.
@@ -75,6 +79,7 @@ impl Step {
         match verb {
             "close" => return Ok(Step::Close),
             "files" => return Ok(Step::Files(paths(rest))),
+            "open" => return Ok(Step::Open(paths(rest))),
             "over" => return Ok(Step::Over((!rest.is_empty()).then(|| rest.into()))),
             _ => {}
         }
@@ -132,10 +137,11 @@ impl Step {
             "paste-files" => Step::PasteFiles(paths(rest)),
             "paste-picture" => Step::PastePicture(rest.into()),
             "choose" => Step::Choose(rest.into()),
+            "global" => Step::Global(rest.into()),
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait, until and set",
+                    "the verbs are click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, global, open, window, close, wait, until and set",
                 );
             }
         })
@@ -186,6 +192,8 @@ impl std::fmt::Display for Step {
             Step::PastePicture(p) => write!(f, "paste-picture {p}"),
             Step::Files(p) => write!(f, "files {}", p.join(", ")),
             Step::Choose(p) => write!(f, "choose {p}"),
+            Step::Global(k) => write!(f, "global {k}"),
+            Step::Open(w) => write!(f, "open {}", w.join(", ")),
             Step::Window(k) => write!(f, "window {k}"),
             Step::Close => write!(f, "close"),
         }

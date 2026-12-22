@@ -8,8 +8,8 @@ An item is done when it has a test that can fail, an example in the gallery wher
 
 Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first what an app on a computer needs to be shipped and used every day.
 
-1. **Services of the system.** One running copy, links that open the app, keys that work everywhere, secrets kept by the system.
-2. **Shipping.** Signed and notarized packages, a new version fetched by the app.
+1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
+2. **Shipping.** An installer for Windows, packages for Linux systems, a new version fetched by the app.
 3. **Spell checking** in fields and in the editor.
 4. **Text.** Wrapped lines in the editor, long fields that shape only the paragraph that changed, several rows chosen in tables.
 5. **Controls.** A color field, a time field, an accordion, a difference between two texts.
@@ -42,3 +42,5 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Rows and tabs**: `ui::Tabs`, which close and are carried, `ui::panel_edge`, `on_approach` for buttons seen when the pointer is near, `popup_at_end`.
 - **Text**: `Chip` for boxes with their own shape, `parts` for marked words in a field, `cut` at the start or in the middle with all of it as a tip, and line breaks for Thai, Lao, Khmer and Burmese.
 - **Speed**: the layout and the shaped text of what didn't change are kept, fonts and the graphics card are made ready beside the window, and [all of it is measured](speed.md).
+- **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
+- **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.

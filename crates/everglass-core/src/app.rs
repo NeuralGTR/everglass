@@ -34,6 +34,21 @@ pub trait App: Sized + 'static {
     fn tray(&self) -> Option<Tray<Self::Msg>> {
         None
     }
+    /// Keys that work while another app is in front, such as `primary+shift+space`. Choose rare ones: the system gives
+    /// them to the first app that asks. On Linux they need X11.
+    fn global_keys(&self) -> Vec<(String, Self::Msg)> {
+        Vec::new()
+    }
+    /// With a name such as `com.example.notes`, only one copy of the app runs. Another one that is started hands what it
+    /// was started with to [`opened`](Self::opened) of the first, and ends.
+    fn one_copy(&self) -> Option<String> {
+        None
+    }
+    /// The app was started again while it runs: with a file, a link, or nothing. Its window comes to the front. What the
+    /// first copy was started with is in `std::env::args`.
+    fn opened(&self, _words: &[String]) -> Option<Self::Msg> {
+        None
+    }
     /// What the first window is like: its title, size, smallest size, and whether it fills the screen or stays in front.
     fn first_window(&self) -> Window {
         Window::new("", "", 1100.0, 720.0)
