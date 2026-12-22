@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Start
 
 ```bash
-cargo install --git https://github.com/NeuralGTR/everglass everglass-cli
+cargo install everglass-cli
 ```
 
 ```bash
@@ -43,6 +43,8 @@ everglass new my-app
 ```
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship.
+
+To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
 ## Why Everglass
 
