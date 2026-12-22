@@ -58,6 +58,16 @@ pub(crate) struct Ask<'a> {
     pub right: bool,
 }
 
+fn system_fonts() -> &'static FontContext {
+    static FOUND: std::sync::OnceLock<FontContext> = std::sync::OnceLock::new();
+    FOUND.get_or_init(FontContext::new)
+}
+
+/// Looks for the system's fonts, which takes a while the first time. On another thread it can be done while a window opens.
+pub fn find_fonts() {
+    system_fonts();
+}
+
 /// Text with more letters than this is long.
 const LONG: usize = 2000;
 
@@ -107,10 +117,13 @@ pub(crate) struct TextEngine {
 
 impl TextEngine {
     pub fn new(which: Fonts) -> Self {
-        // Looking for the system's fonts takes a while, so only when they are wanted.
-        let system_fonts = matches!(which, Fonts::System);
-        let options = parley::fontique::CollectionOptions { system_fonts, ..Default::default() };
-        let mut fonts = FontContext { collection: parley::fontique::Collection::new(options), source_cache: Default::default() };
+        let mut fonts = match which {
+            Fonts::System => system_fonts().clone(),
+            Fonts::Bundled => {
+                let options = parley::fontique::CollectionOptions { system_fonts: false, ..Default::default() };
+                FontContext { collection: parley::fontique::Collection::new(options), source_cache: Default::default() }
+            }
+        };
         let (sans, mono) = match which {
             Fonts::System => ("system-ui, sans-serif", "ui-monospace, SF Mono, Menlo, Cascadia Mono, Consolas, monospace"),
             Fonts::Bundled => {

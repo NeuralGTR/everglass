@@ -75,7 +75,11 @@ pub fn run<A: App>(name: &str, app: A) -> Result<(), Error> {
 
 /// [`run`], with someone who sees what the user does.
 pub fn run_watched<A: App>(name: &str, app: A, watch: Option<Watch>) -> Result<(), Error> {
-    run_begun(name, Box::new(Runtime::new(app, environment(), Fonts::System)), watch)
+    // What takes long and doesn't need this thread is done beside it.
+    std::thread::spawn(everglass_core::find_fonts);
+    gpu::warm_up();
+    let events = EventLoop::with_user_event().build();
+    start(name, Box::new(Runtime::new(app, environment(), Fonts::System)), watch, events)
 }
 
 /// Opens an app that has been running without a window, as it is.
@@ -130,8 +134,10 @@ fn start(
     shell.failed.map_or(Ok(()), Err)
 }
 
-/// How long to wait before a frame that could not be shown is tried again.
+/// How long to wait before a frame that could not be shown is tried again. It doubles each time, up to `REST`: with the
+/// screen locked no frame can be shown for hours.
 const RETRY: Duration = Duration::from_millis(100);
+const REST: Duration = Duration::from_secs(3);
 
 /// One window.
 struct Open {
@@ -150,6 +156,8 @@ struct Open {
     owed: bool,
     /// The last frame could not be shown, so the next waits a moment.
     missed: bool,
+    /// How long the next try waits.
+    retry: Duration,
     /// What the window shows now; empty when it has to be drawn whatever it is.
     shown: Drawing,
     pointer: Point,
@@ -222,6 +230,7 @@ impl Open {
             covered: false,
             owed: true,
             missed: false,
+            retry: RETRY,
             shown: Vec::new(),
             pointer: Point::ZERO,
             cursor: Pointer::Arrow,
@@ -283,6 +292,9 @@ impl Open {
             if drawing != self.shown {
                 self.missed = gpu.draw(&drawing, self.app.env().scale)? == Frame::Missed;
                 self.shown = if self.missed { Vec::new() } else { drawing };
+                if !self.missed {
+                    self.retry = RETRY;
+                }
             } else {
                 self.missed = false;
             }
@@ -318,7 +330,9 @@ impl Open {
         if self.gpu.is_none() || self.covered {
             // It is drawn when it comes back.
         } else if self.missed {
-            return Some(Instant::now() + RETRY);
+            let wait = self.retry;
+            self.retry = (wait * 2).min(REST);
+            return Some(Instant::now() + wait);
         } else if self.owed || moving {
             self.window.request_redraw();
         } else if self.app.pulsing() {

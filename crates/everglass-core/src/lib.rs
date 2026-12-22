@@ -59,6 +59,7 @@ pub use pen::Pen;
 pub use peniko::Color;
 pub use runtime::{Drive, NodeInfo, Runtime};
 pub use snapshot::Change;
+pub use text::find_fonts;
 pub use theme::{Theme, contrast, over};
 #[cfg(feature = "languages")]
 pub use words::{Put, Say, Translations};

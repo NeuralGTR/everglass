@@ -31,15 +31,23 @@ fn side(v: u32) -> u16 {
 
 impl Painter {
     fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, width: u32, height: u32) -> Result<Self, Error> {
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = Self::device(adapter)?;
+        Ok(Self::with(device, queue, format, width, height))
+    }
+
+    fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }))
-        .map_err(|e| Error::new("The graphics card could not be opened", e))?;
+        .map_err(|e| Error::new("The graphics card could not be opened", e))
+    }
+
+    fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let (width, height) = (side(width), side(height));
         let (renderer, resources) = Renderer::new(&device, &queue, &RenderTargetConfig { format, width, height });
         let depth = renderer.create_depth_texture_view(&RenderSize { width, height });
-        Ok(Self { device, queue, renderer, resources, depth, scene: Scene::new(width, height), pictures: HashMap::new() })
+        Self { device, queue, renderer, resources, depth, scene: Scene::new(width, height), pictures: HashMap::new() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -106,6 +114,32 @@ pub(crate) enum Frame {
     Missed,
 }
 
+/// A graphics card that was opened before there was a window.
+struct Warm {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    painter: Painter,
+}
+
+static WARM: std::sync::Mutex<Option<std::thread::JoinHandle<Option<Warm>>>> = std::sync::Mutex::new(None);
+
+/// Opens the graphics card on another thread, for the first window. On Linux it has to know the screen first.
+pub(crate) fn warm_up() {
+    if cfg!(not(any(target_os = "macos", target_os = "windows"))) {
+        return;
+    }
+    let work = std::thread::spawn(|| {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+        let (device, queue) = Painter::device(&adapter).ok()?;
+        let painter = Painter::with(device, queue, wgpu::TextureFormat::Bgra8Unorm, 1, 1);
+        Some(Warm { instance, adapter, painter })
+    });
+    if let Ok(mut warm) = WARM.lock() {
+        *warm = Some(work);
+    }
+}
+
 /// The graphics card's side of a window.
 pub(crate) struct Gpu {
     surface: wgpu::Surface<'static>,
@@ -116,11 +150,17 @@ pub(crate) struct Gpu {
 impl Gpu {
     pub fn new(window: Arc<Window>) -> Result<Self, Error> {
         let size = window.inner_size();
-        let instance = wgpu::Instance::default();
+        let warm = WARM.lock().ok().and_then(|mut w| w.take()).and_then(|w| w.join().ok().flatten());
+        let instance = warm.as_ref().map_or_else(wgpu::Instance::default, |w| w.instance.clone());
         let surface = instance.create_surface(window).map_err(|e| Error::new("The window has no surface to draw on", e))?;
         let options = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&options))
-            .map_err(|e| Error::new("No graphics card or driver that can draw this window was found", e))?;
+        // The one that was opened early may be another than the one the window's screen is on.
+        let warm = warm.filter(|w| w.adapter.is_surface_supported(&surface));
+        let adapter = match &warm {
+            Some(w) => w.adapter.clone(),
+            None => pollster::block_on(instance.request_adapter(&options))
+                .map_err(|e| Error::new("No graphics card or driver that can draw this window was found", e))?,
+        };
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or_else(|| Error::new("This graphics card can't draw on this window", "no format fits both"))?;
@@ -130,7 +170,13 @@ impl Gpu {
         if let Some(f) = plain.into_iter().find(|f| formats.contains(f)) {
             config.format = f;
         }
-        let painter = Painter::new(&adapter, config.format, config.width, config.height)?;
+        let painter = match warm.filter(|_| config.format == wgpu::TextureFormat::Bgra8Unorm) {
+            Some(mut w) => {
+                w.painter.resize(config.width, config.height);
+                w.painter
+            }
+            None => Painter::new(&adapter, config.format, config.width, config.height)?,
+        };
         surface.configure(&painter.device, &config);
         Ok(Self { surface, config, painter })
     }
