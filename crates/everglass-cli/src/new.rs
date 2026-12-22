@@ -65,6 +65,14 @@ It is made with Everglass. You can use it without a screen:
 - `cargo test` runs the tests, which use the app the same way.
 ";
 
+/// The new app uses the framework of this command's own version, so what it writes fits what is downloaded.
+fn manifest(name: &str) -> String {
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\neverglass = \"{}\"\n\n[package.metadata.everglass]\nname = \"{name}\"\nid = \"com.example.{name}\"\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 pub fn new(name: &str) -> Result<(), String> {
     let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
@@ -77,12 +85,8 @@ pub fn new(name: &str) -> Result<(), String> {
     }
     let lib = name.replace('-', "_");
     let fill = |s: &str| s.replace("NAME", name).replace("LIB", &lib);
-    let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\neverglass = {{ git = \"{}\" }}\n\n[package.metadata.everglass]\nname = \"{name}\"\nid = \"com.example.{name}\"\n",
-        env!("CARGO_PKG_REPOSITORY")
-    );
     let files = [
-        ("Cargo.toml", manifest),
+        ("Cargo.toml", manifest(name)),
         ("src/main.rs", fill(MAIN)),
         ("src/lib.rs", LIB.to_owned()),
         ("tests/app.rs", fill(TEST)),
@@ -96,4 +100,14 @@ pub fn new(name: &str) -> Result<(), String> {
     }
     println!("Made {name}. Go on with:\n  cd {name}\n  everglass dev");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_new_app_takes_the_published_version_that_fits_this_command() {
+        let m = super::manifest("my-app");
+        assert!(m.contains(&format!("\neverglass = \"{}\"\n", env!("CARGO_PKG_VERSION"))), "{m}");
+        assert!(!m.contains("git"), "{m}");
+    }
 }

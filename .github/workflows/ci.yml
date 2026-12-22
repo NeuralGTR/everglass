@@ -39,7 +39,12 @@ jobs:
           cd "$RUNNER_TEMP/new"
           "$root/target/debug/everglass" new my-app
           cd my-app
-          printf '\n[patch."https://github.com/NeuralGTR/everglass"]\neverglass = { path = "%s" }\n' "$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates/everglass" >> Cargo.toml
+          # The version it asks for may not be published yet, so it gets this one.
+          here="$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates"
+          printf '\n[patch.crates-io]\n' >> Cargo.toml
+          for c in everglass everglass-core everglass-paint everglass-window everglass-agent; do
+            printf '%s = { path = "%s/%s" }\n' "$c" "$here" "$c" >> Cargo.toml
+          done
           cp "$root/Cargo.lock" .
           cargo test
           "$root/target/debug/everglass" check
