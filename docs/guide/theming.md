@@ -28,6 +28,8 @@ assert!(found.is_empty(), "{found:#?}");
 
 The audit in the last lines measures the contrast of text in the light and in the dark, so a colour that can't be read is found.
 
+`theme` is asked again whenever something happened to the app, so one that lets its user choose a look keeps the choice and answers with it. `dark` is always what the system is.
+
 | colour | for |
 |---|---|
 | `background` | behind everything |

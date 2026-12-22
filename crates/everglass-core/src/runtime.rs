@@ -431,7 +431,7 @@ impl<A: App> Runtime<A> {
 
     fn window(shared: Rc<RefCell<Shared<A>>>, mut env: Env, now: f64) -> Self {
         Self::settle_language(&shared.borrow().app, &mut env);
-        env.theme = shared.borrow().app.theme(env.theme.dark);
+        env.theme = shared.borrow().app.theme(env.dark);
         Self {
             shared,
             version: 0,
@@ -547,7 +547,9 @@ impl<A: App> Runtime<A> {
                 continue;
             }
             if version != self.version {
-                Self::settle_language(&self.shared.borrow().app, &mut self.env);
+                let app = &self.shared.borrow().app;
+                Self::settle_language(app, &mut self.env);
+                self.env.theme = app.theme(self.env.dark);
             }
             self.rebuild(version);
             self.insert_wanted();
@@ -2352,7 +2354,7 @@ impl<A: App> Drive for Runtime<A> {
         &self.env
     }
     fn set_env(&mut self, mut env: Env) {
-        env.theme = self.shared.borrow().app.theme(env.theme.dark);
+        env.theme = self.shared.borrow().app.theme(env.dark);
         Self::settle_language(&self.shared.borrow().app, &mut env);
         if env != self.env {
             self.env = env;

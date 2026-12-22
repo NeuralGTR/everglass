@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
-    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Theme, Vec2, WheelUnit,
-    Window as WindowLike, choose_language, reads_right_to_left,
+    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Vec2, WheelUnit, Window as WindowLike,
+    choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -296,9 +296,8 @@ impl Open {
         let scale = self.window.scale_factor();
         let size = self.window.inner_size().to_logical::<f64>(scale);
         let dark = self.window.theme() == Some(winit::window::Theme::Dark);
-        let theme = if dark { Theme::dark() } else { Theme::light() };
         let title_room = if self.app.merged_title_bar() { title_bar::room(&self.window) } else { Size::ZERO };
-        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, theme, title_room, ..self.app.env().clone() };
+        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, dark, title_room, ..self.app.env().clone() };
         self.app.set_env(env);
         self.shown.clear();
     }

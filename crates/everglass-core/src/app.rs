@@ -82,7 +82,8 @@ pub trait App: Sized + 'static {
     fn closed(&self, _window: &str) -> Option<Self::Msg> {
         None
     }
-    /// The app's own colours. [`Env::theme`] has them, so the ready-made controls take them too.
+    /// The app's own colours. [`Env::theme`] has them, so the ready-made controls take them too. `dark` is what the system
+    /// is. It is asked again whenever something happened to the app, so a user can choose another look in it.
     fn theme(&self, dark: bool) -> Theme {
         if dark { Theme::dark() } else { Theme::light() }
     }
@@ -127,7 +128,9 @@ pub struct Env {
     pub size: Size,
     /// Physical pixels in a logical one.
     pub scale: f64,
-    /// The colours, light or dark as the system is.
+    /// Whether the system is dark. What the app looks like is its own choice: see [`Env::theme`].
+    pub dark: bool,
+    /// The colours, from [`App::theme`]. Setting them has no effect: set [`Env::dark`].
     pub theme: Theme,
     /// The user's text size, 1 being normal.
     pub text_scale: f32,
@@ -154,6 +157,7 @@ impl Default for Env {
             window: String::new(),
             size: Size::new(1100.0, 720.0),
             scale: 1.0,
+            dark: false,
             theme: Theme::light(),
             text_scale: 1.0,
             touch: false,

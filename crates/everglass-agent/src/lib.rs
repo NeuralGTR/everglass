@@ -13,7 +13,7 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Theme, Vec2,
+    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Vec2,
     WheelUnit,
 };
 pub use everglass_paint::Picture;
@@ -627,7 +627,7 @@ impl Session {
                 let plain = Env {
                     size: Size::new(size.0, size.1),
                     touch,
-                    theme: Theme::light(),
+                    dark: false,
                     text_scale: 1.0,
                     pseudo: false,
                     right_to_left: false,
@@ -762,7 +762,7 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
             }
             "scale" => env.scale = value.parse().ok().filter(|v| (0.25..=4.0).contains(v)).ok_or_else(bad)?,
             "text" => env.text_scale = value.parse().ok().filter(|v| (0.5..=4.0).contains(v)).ok_or_else(bad)?,
-            "dark" => env.theme = if on { Theme::dark() } else { Theme::light() },
+            "dark" => env.dark = on,
             "language" if !value.is_empty() => {
                 env.right_to_left = everglass_core::reads_right_to_left(value);
                 env.language = value.into();
