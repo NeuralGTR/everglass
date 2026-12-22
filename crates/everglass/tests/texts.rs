@@ -203,3 +203,33 @@ fn thai_breaks_between_its_words() {
     s.key("primary+c").unwrap();
     assert_eq!(s.copied(), "ภาษา");
 }
+
+#[test]
+fn a_word_of_a_quarter_of_a_million_letters_is_pasted_and_goes_on() {
+    #[derive(Default)]
+    struct Field(String);
+    impl App for Field {
+        type Msg = String;
+        fn update(&mut self, s: String, _: &mut Cx<String>) {
+            self.0 = s;
+        }
+        fn view(&self, _: &Env) -> El<String> {
+            col().p(10.0).align(Align::Stretch).child(input(&self.0).key("field").label("Field").multiline().fixed().on_input(|s| s))
+        }
+    }
+    let start = std::time::Instant::now();
+    let mut s = everglass::test(Field::default());
+    s.click("#field").unwrap();
+    s.app().handle(Input::Paste("x".repeat(262_144)));
+    let tall = s.find("#field").unwrap().rect.height();
+    s.type_text("yz").unwrap();
+    assert!(s.find("#field").unwrap().value.unwrap().ends_with("xyz"));
+    // It took more than five minutes when each line had the rest of the word shaped again.
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+    // Its lines are as full as those of a shorter word.
+    let mut short = everglass::test(Field("x".repeat(500)));
+    let mut line = everglass::test(Field("x".into()));
+    let (few, one) = (short.find("#field").unwrap().rect.height(), line.find("#field").unwrap().rect.height());
+    let (lines, sample) = (tall / one, (few / one).round());
+    assert!((lines / 262_144.0) < sample / 500.0 && lines / 262_144.0 > (sample - 1.0) / 500.0, "{lines} lines, {sample} for 500");
+}

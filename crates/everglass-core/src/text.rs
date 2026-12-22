@@ -71,6 +71,9 @@ pub fn find_fonts() {
 /// Text with more letters than this is long.
 const LONG: usize = 2000;
 
+/// A word longer than this is shaped in parts.
+const PIECE: usize = 512;
+
 fn mix(a: u64, b: u64) -> u64 {
     let mut h = FxHasher::default();
     (a, b).hash(&mut h);
@@ -211,6 +214,32 @@ impl TextEngine {
         if more.is_empty() { free } else { self.shape_with(ask, &all, width, &more) }
     }
 
+    /// Where an unbroken word is so long that its lines would take ages. A line that begins inside of a word has the rest
+    /// of its run shaped again, so a very long word is made of many runs. A feature that no font has does that.
+    fn pieces(all: &str) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut word = 0;
+        let ends = all.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, c)| (i, i + c.len_utf8()));
+        for (end, next) in ends.chain([(all.len(), all.len())]) {
+            let (mut at, mut odd) = (word, false);
+            while end - at > PIECE {
+                // Only before a letter that doesn't belong to the one before it.
+                let from = all.ceil_char_boundary(at + PIECE);
+                let alone = |c: char| c.is_ascii() || c.is_uppercase() || c.is_lowercase();
+                let to = all[from..end].char_indices().find(|(_, c)| alone(*c)).map_or(end, |(i, _)| from + i);
+                if odd {
+                    out.push(at..to);
+                }
+                (at, odd) = (to, !odd);
+            }
+            if odd && at < end {
+                out.push(at..end);
+            }
+            word = next;
+        }
+        out
+    }
+
     /// `more` is the room that parts of the text take besides their own.
     fn shape_with(&mut self, ask: &Ask<'_>, all: &str, width: Option<f32>, more: &[(Range<usize>, f32)]) -> TextLayout {
         let mut b = self.layouts.ranged_builder(&mut self.fonts, all, 1.0, false);
@@ -264,6 +293,17 @@ impl TextEngine {
             } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
                 let (behind, wavy) = (s.behind.map(bytes), s.wavy.map(bytes));
                 b.push(StyleProperty::Brush(Ink { behind, wavy, ..ink(color.unwrap_or(ask.color)) }), range);
+            }
+        }
+        for piece in Self::pieces(all) {
+            let mut at = 0;
+            for s in ask.spans.iter() {
+                let range = at.max(piece.start)..(at + s.text.len()).min(piece.end);
+                at += s.text.len();
+                if !range.is_empty() {
+                    let features = if ask.look.mono || s.mono { "\"liga\" 0, \"calt\" 0, \"zzzz\" 1" } else { "\"zzzz\" 1" };
+                    b.push(StyleProperty::FontFeatures(parley::FontFeatures::Source(features.into())), range);
+                }
             }
         }
         for (range, by) in more {
