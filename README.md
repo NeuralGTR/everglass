@@ -58,7 +58,7 @@ To use it in a project you already have, run `cargo add everglass`. While the AP
 - **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate. What leaves can animate too.
 - **Phones are not an afterthought.** Controls grow to 44 pixels under a finger, a long press opens what a right click does, and the audit holds you to it.
 
-Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them.
+Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them. [docs/speed.md](docs/speed.md) measures it beside two of them, also where it is slower.
 
 ![The controls that come with it](docs/images/gallery.png)
 
@@ -121,7 +121,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
-| SVG files, video, custom shaders, the web, changing code without a restart | not there |
+| Video, sound, spell checking, custom shaders, the web, changing code without a restart | not there |
 | Contrast of text over a picture | not measured by the audit |
 
 ## Crates

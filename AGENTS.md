@@ -54,5 +54,7 @@ crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
 examples/gallery, notes, chat   apps that are also the behaviour tests
 docs/agents.md           steps, options and tools
+docs/speed.md            how fast it is, beside others, and how that was measured
+examples/bench           the scenes behind it
 docs/compare.md          other frameworks, from their own pages, dated
 ```

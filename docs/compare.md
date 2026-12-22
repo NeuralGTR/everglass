@@ -5,7 +5,7 @@ What each project says about itself on its own pages, read on 2026-12-22, and wh
 | | What it says it is | Has, and Everglass doesn't | License |
 | --- | --- | --- | --- |
 | [GPUI](https://github.com/zed-industries/gpui) | Zed's framework: macOS, Windows, Linux, FreeBSD and the web; iOS experimental | proven in large apps, the web, custom shaders | Apache-2.0 |
-| [Rune](https://github.com/anomalyco/rune) | GPU-drawn, for macOS, Windows, Linux, iOS, Android and the web | the web, changing code while the app runs, SVG, video, clips of an app, signed packages | MIT |
+| [Rune](https://github.com/anomalyco/rune) | GPU-drawn, for macOS, Windows, Linux, iOS, Android and the web | the web, phones that run, changing code while the app runs, video and sound, clips of an app, signed packages, spell checking, a tray and services of the system, diagrams, and [many more controls](https://github.com/anomalyco/rune/blob/dev/crates/rune-kit/README.md) | MIT |
 | [Slint](https://github.com/slint-ui/slint) | its own design language with Rust, C++, JavaScript and Python; desktop, phones, web, embedded | other languages, embedded devices, the web, a live viewer | GPL-3.0, royalty-free or paid |
 | [egui](https://github.com/emilk/egui) | immediate mode, simple and portable, in apps and game engines | the web, game engines, a large ecosystem | MIT or Apache-2.0 |
 | [Iced](https://github.com/iced-rs/iced) | simple and type-safe, in the style of Elm; Windows, macOS, Linux, web | the web, years of use | MIT |
@@ -25,6 +25,16 @@ What Everglass puts together, with nothing to add to an app:
 - steps that go through the mouse's own hit test and say what is in the way;
 - steps, whether an agent's or recorded in the real window, that play again without one; an agent's can be written out as a Rust test;
 - a restart after a code change that goes back to the screen you were on.
+
+## Beside Rune
+
+Rune is the nearest to Everglass and does much more: see the table above and [its own overview](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md), read at commit `4762d04`. In three of five scenes [measured](speed.md) a frame takes it less time, in one the same, and its window opens sooner. What speaks for Everglass:
+
+- It is on crates.io. Rune [asks to pin a commit](https://github.com/anomalyco/rune/blob/dev/README.md#add-it) and calls itself pre-release.
+- It takes pull requests. Rune [doesn't](https://github.com/anomalyco/rune/blob/dev/README.md#contributing).
+- Its own code has no `unsafe` at all. Rune [allows it where a crate asks for it](https://github.com/anomalyco/rune/blob/dev/Cargo.toml).
+- In the window that was [measured](speed.md) it took about half the memory, and the program less than half the space.
+- A list of 50,000 rows, scrolled and changed, took half the time.
 
 ## When to pick something else
 
