@@ -384,6 +384,8 @@ struct Kept {
     leaf: bool,
     /// What its size comes from besides its style.
     content: u64,
+    /// The last build that asked for it.
+    turn: u64,
 }
 
 /// An app that runs: its state, its screen, and what the user is doing with it. It knows no window and no clock; whoever drives it tells it what happens.
@@ -447,6 +449,8 @@ pub struct Runtime<A: App> {
     pub(crate) special: Vec<usize>,
     /// What isn't there any more.
     gone: Vec<u64>,
+    /// How many builds there were.
+    turn: u64,
     /// Whether a menu may be open.
     pub(crate) any_open: bool,
     /// Those made by [`El::keep`].
@@ -543,6 +547,7 @@ impl<A: App> Runtime<A> {
             before: Vec::new(),
             special: Vec::new(),
             gone: Vec::new(),
+            turn: 0,
             any_open: false,
             keeps: Vec::new(),
             changed: false,
@@ -888,6 +893,7 @@ impl<A: App> Runtime<A> {
 
     fn lay_out(&mut self, root: El<A::Msg>) {
         self.dirty = false;
+        self.turn += 1;
         self.before = std::mem::take(&mut self.nodes).into_iter().map(Some).collect();
         self.nodes.reserve(self.before.len());
         self.keeps.clear();
@@ -909,8 +915,11 @@ impl<A: App> Runtime<A> {
         for n in before.iter().flatten() {
             let beside = n.el.anchor.is_some();
             let there = self.index(n.id);
+            // A popup and what is beside it can have the same key, and so the same id: only one of the two may have gone.
+            let key = (n.id, beside);
             if there.is_none_or(|i| self.nodes[i].el.anchor.is_some() != beside)
-                && let Some(old) = self.kept.remove(&(n.id, beside))
+                && self.kept.get(&key).is_some_and(|k| k.turn != self.turn)
+                && let Some(old) = self.kept.remove(&key)
             {
                 self.tree.remove(old.node).expect("a node of this tree");
             }
@@ -1297,12 +1306,15 @@ impl<A: App> Runtime<A> {
         };
         let key = (n.id, n.el.anchor.is_some());
         let twin = self.index(n.id).is_some_and(|i| i != index);
-        let node = match self.kept.get_mut(&key).filter(|k| k.leaf == leaf && !twin) {
+        // Taffy 0.17 goes on laying out what was placed freely in a box when the last of it is gone, so that box starts anew.
+        let empties = |k: &Kept| ids.is_empty() && !self.tree.hoisted_children(k.node).expect("a node of this tree").is_empty();
+        let node = match self.kept.get_mut(&key).filter(|k| k.leaf == leaf && !twin && !empties(k)) {
             Some(k) => {
                 // Taffy only fails for nodes that aren't in the tree, and what is kept is.
                 if self.tree.style(k.node).expect("a node of this tree") != &n.el.style {
                     self.tree.set_style(k.node, n.el.style.clone()).expect("a node of this tree");
                 }
+                k.turn = self.turn;
                 if std::mem::replace(&mut k.content, content) != content {
                     self.tree.mark_dirty(k.node).expect("a node of this tree");
                 }
@@ -1315,7 +1327,7 @@ impl<A: App> Runtime<A> {
                 let style = n.el.style.clone();
                 let node =
                     if leaf { self.tree.new_leaf_with_context(style, index) } else { self.tree.new_leaf(style) }.expect("a new node");
-                let new = Kept { node, leaf, content };
+                let new = Kept { node, leaf, content, turn: self.turn };
                 match self.kept.insert(key, new) {
                     // Another one has this id already. It is only there this time.
                     Some(other) if twin => {
