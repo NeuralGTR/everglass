@@ -12,9 +12,9 @@ everglass-core.workspace = true
 everglass-paint = { workspace = true, features = ["gpu"] }
 accesskit_winit.workspace = true
 kurbo.workspace = true
-pollster = "0.4"
+pollster = "1.0"
 winit.workspace = true
-wgpu = "30"
+wgpu = "31"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 arboard = { workspace = true, features = ["wayland-data-control"] }
