@@ -150,3 +150,37 @@ fn control_and_tab_are_the_apps_own_also_from_a_field() {
         }
     }
 }
+
+#[test]
+fn a_popup_opens_beside_a_box_that_its_button_is_in() {
+    let mut s = everglass::test(Shows(|| {
+        let card = || col().key("card").size(200.0, 120.0).child(text("What was read"));
+        let button = text("Context").key("open").popup(Side::Above, card).popup_at_end().popup_beside("field").popup_room(6.0, 8.0);
+        let field = col().key("field").size(500.0, 100.0).child(row().child(button));
+        col().p(300.0).child(field)
+    }));
+    for (way, set) in [("left to right", "no rtl"), ("right to left", "rtl")] {
+        s.set(set).unwrap();
+        s.click("#open").unwrap();
+        let (card, field) = (s.find("#card").unwrap().rect, s.find("#field").unwrap().rect);
+        let from_end = if set == "rtl" { card.x0 - field.x0 } else { field.x1 - card.x1 };
+        assert_eq!((field.y0 - card.y1, from_end), (6.0, 8.0), "{way}: {card} {field}");
+        s.key("escape").unwrap();
+        assert!(s.find("#card").is_err());
+    }
+    let mut s = everglass::test(Shows(|| {
+        let own = |k: &str, side, room: Option<f64>| {
+            let el = text(k).key(k).popup(side, || col().key("card").size(50.0, 40.0).child(text("Here")));
+            row().child(if let Some(r) = room { el.popup_room(r, 0.0) } else { el })
+        };
+        let all = [own("side", Side::After, None), own("six", Side::After, Some(6.0)), own("under", Side::Below, None)];
+        col().p(100.0).gap(80.0).children(all)
+    }));
+    for (key, away) in [("#side", 3.0), ("#six", 6.0), ("#under", 6.0)] {
+        s.click(key).unwrap();
+        let (card, own) = (s.find("#card").unwrap().rect, s.find(key).unwrap().rect);
+        let by = if key == "#under" { card.y0 - own.y1 } else { card.x0 - own.x1 };
+        assert!((by - away).abs() < 1.0, "{key}: {by}");
+        s.key("escape").unwrap();
+    }
+}

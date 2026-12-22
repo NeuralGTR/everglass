@@ -95,4 +95,4 @@ For code or a table that scrolls sideways, put a `col().w_content()` in the box 
 
 ## Over everything
 
-`popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.
+`popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. With `popup_beside("key")` it opens beside a box around the element, and `popup_room` says how far away. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.

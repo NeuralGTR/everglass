@@ -327,6 +327,10 @@ type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
 
 pub(crate) struct Popup<M> {
     pub side: Side,
+    /// The key of the box around its owner that it opens beside, instead of the owner itself.
+    pub beside: Option<String>,
+    /// How far away it is, and how far in from the edge it is in line with.
+    pub room: Option<(f64, f64)>,
     /// Its end is where the end of its owner is.
     pub end: bool,
     /// Opened with the other mouse button, at the pointer.
@@ -1372,7 +1376,23 @@ impl<M> El<M> {
     /// Opens this next to it when it is pressed: a menu, a picker, a small form. It closes with Escape, with a press
     /// outside it, and when something in it sends a message. The app keeps no state for it.
     pub fn popup(mut self, side: Side, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side, end: false, context: false, make: Rc::new(make) });
+        self.popup = Some(Popup { side, beside: None, room: None, end: false, context: false, make: Rc::new(make) });
+        self
+    }
+    /// Its [`popup`](Self::popup) opens beside the box with this key, which this element is in, such as a card beside a
+    /// whole field that a button inside of it opens. Without such a box it opens beside the element.
+    pub fn popup_beside(mut self, key: impl Into<String>) -> Self {
+        if let Some(p) = &mut self.popup {
+            p.beside = Some(key.into());
+        }
+        self
+    }
+    /// How far away its [`popup`](Self::popup) is, instead of 6 pixels above or below and 3 at the side, and how far in from
+    /// the edge it is in line with.
+    pub fn popup_room(mut self, away: f64, inwards: f64) -> Self {
+        if let Some(p) = &mut self.popup {
+            p.room = Some((away, inwards));
+        }
         self
     }
     /// The end of its [`popup`](Self::popup) is where its own end is: for a menu under a button at the end of a row.
@@ -1402,7 +1422,7 @@ impl<M> El<M> {
     }
     /// Opens this at the pointer when it is pressed with the other mouse button.
     pub fn context_menu(mut self, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side: Side::Below, end: false, context: true, make: Rc::new(make) });
+        self.popup = Some(Popup { side: Side::Below, beside: None, room: None, end: false, context: true, make: Rc::new(make) });
         self
     }
     /// Messages from inside it don't close the popup it is in.
@@ -1666,6 +1686,8 @@ impl<M> El<M> {
             let f = f.clone();
             Popup {
                 side: p.side,
+                beside: p.beside,
+                room: p.room,
                 end: p.end,
                 context: p.context,
                 make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,

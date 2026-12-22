@@ -104,7 +104,14 @@ impl<A: App> Runtime<A> {
 
     /// Where a popup goes: next to its owner, on the side with room, and always inside the window.
     pub(crate) fn anchored(&self, i: usize, anchor: Anchor, size: Size) -> Point {
-        let owner = self.nodes[i].parent.map_or(Rect::ZERO, |p| self.nodes[p].rect.intersect(self.nodes[p].clip));
+        let owner = self.nodes[i].parent;
+        // What a popup says about its place is said by its owner. Tips and suggestions say nothing.
+        let popup = owner.and_then(|p| self.nodes[p].el.popup.as_ref()).filter(|_| self.nodes[i].popup_of.is_some());
+        let beside = popup.and_then(|p| p.beside.as_ref()).zip(owner);
+        let owner = beside.and_then(|(key, p)| self.up(p, |n| n.el.key.as_ref() == Some(key))).or(owner);
+        let owner = owner.map_or(Rect::ZERO, |p| self.nodes[p].rect.intersect(self.nodes[p].clip));
+        let own = popup.and_then(|p| p.room);
+        let (away, inwards) = own.unwrap_or((GAP, 0.0));
         let window = self.env.size;
         let rtl = self.env.right_to_left;
         let middle = self.nodes[i].el.passive;
@@ -115,7 +122,7 @@ impl<A: App> Runtime<A> {
                 (if left { p.x - size.width } else { p.x }, if up { p.y - size.height } else { p.y })
             }
             Anchor::Side(side @ (Side::Below | Side::Above), end) => {
-                let (below, above) = (owner.y1 + GAP, owner.y0 - GAP - size.height);
+                let (below, above) = (owner.y1 + away, owner.y0 - away - size.height);
                 let fits_below = below + size.height <= window.height - EDGE;
                 let y = match side {
                     Side::Above if above >= EDGE || !fits_below => above,
@@ -124,17 +131,19 @@ impl<A: App> Runtime<A> {
                 };
                 let x = match () {
                     () if middle => owner.center().x - size.width / 2.0,
-                    () if rtl != end => owner.x1 - size.width,
-                    () => owner.x0,
+                    () if rtl != end => owner.x1 - inwards - size.width,
+                    () => owner.x0 + inwards,
                 };
                 (x, y)
             }
             Anchor::Side(side, end) => {
-                let (right, left) = (owner.x1 + GAP / 2.0, owner.x0 - GAP / 2.0 - size.width);
+                // Menus in menus are closer.
+                let away = own.map_or(GAP / 2.0, |o| o.0);
+                let (right, left) = (owner.x1 + away, owner.x0 - away - size.width);
                 let wants_right = (side == Side::After) != rtl;
                 let fits_right = right + size.width <= window.width - EDGE;
                 let x = if wants_right && (fits_right || left < EDGE) || left < EDGE && fits_right { right } else { left };
-                (x, if end { owner.y1 - size.height } else { owner.y0 })
+                (x, if end { owner.y1 - inwards - size.height } else { owner.y0 + inwards })
             }
         };
         x = x.min(window.width - EDGE - size.width).max(EDGE.min(window.width - size.width).max(0.0));
