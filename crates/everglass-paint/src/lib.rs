@@ -76,7 +76,8 @@ macro_rules! painter {
                                     let mut b =
                                         scene.glyph_run(resources, run.font).font_size(run.size).hint(false).normalized_coords(run.coords);
                                     if let Some(degrees) = run.skew {
-                                        b = b.glyph_transform(Affine::skew(f64::from(degrees).to_radians().tan(), 0.0));
+                                        // Down is positive here, so leaning right is a negative skew.
+                                        b = b.glyph_transform(Affine::skew(-f64::from(degrees).to_radians().tan(), 0.0));
                                     }
                                     if run.embolden {
                                         let by = f64::from(run.size) / 48.0;
@@ -293,5 +294,43 @@ mod tests {
                 assert_eq!(a, b, "at {x},{y}");
             }
         }
+    }
+
+    /// Nothing but `0` drawn in black on white, in a window of 200 by 60.
+    struct Only(fn() -> everglass_core::El<()>);
+    impl everglass_core::App for Only {
+        type Msg = ();
+        fn update(&mut self, (): (), _: &mut everglass_core::Cx<()>) {}
+        fn view(&self, _: &everglass_core::Env) -> everglass_core::El<()> {
+            everglass_core::row().w_full().h_full().fill(Color::WHITE).color(Color::BLACK).child((self.0)())
+        }
+    }
+
+    /// Where the ink is: how dark each pixel is, by its place.
+    fn ink(el: fn() -> everglass_core::El<()>) -> Vec<(f64, f64, f64)> {
+        let env = everglass_core::Env { size: Size::new(200.0, 60.0), ..Default::default() };
+        let mut app = everglass_core::Runtime::new(Only(el), env, everglass_core::Fonts::Bundled);
+        let p = picture(&mut app, everglass_core::PaintMode::Screen);
+        let dark = |(i, px): (usize, &[u8; 4])| ((i % 200) as f64, (i / 200) as f64, f64::from(255 - px[0]));
+        p.rgba.as_chunks::<4>().0.iter().enumerate().map(dark).filter(|d| d.2 > 40.0).collect()
+    }
+
+    fn middle(ink: &[(f64, f64, f64)], of: fn(&(f64, f64, f64)) -> f64) -> f64 {
+        ink.iter().map(|d| of(d) * d.2).sum::<f64>() / ink.iter().map(|d| d.2).sum::<f64>()
+    }
+
+    #[test]
+    fn italics_lean_right() {
+        let all = ink(|| everglass_core::rich(vec![everglass_core::Span::new("l").italic()]).font_size(40.0));
+        let y = middle(&all, |d| d.1);
+        let (top, bottom): (Vec<_>, Vec<_>) = all.iter().partition(|d| d.1 < y);
+        let (top, bottom) = (middle(&top, |d| d.0), middle(&bottom, |d| d.0));
+        assert!(top > bottom + 1.0, "{top} {bottom}");
+    }
+
+    #[test]
+    fn the_words_of_a_field_are_in_its_middle() {
+        let y = middle(&ink(|| everglass_core::input("xxxx").w(200.0).h(60.0)), |d| d.1);
+        assert!((27.0..36.0).contains(&y), "{y}");
     }
 }

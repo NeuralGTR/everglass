@@ -1276,14 +1276,14 @@ impl<A: App> Runtime<A> {
         self.send(m);
     }
 
-    /// Where a node's text starts. A one-line field slides so that its caret can be seen.
+    /// Where a node's text starts. A one-line field has it in its middle, and slides so that its caret can be seen.
     pub(crate) fn text_origin(&self, i: usize) -> Point {
         let n = &self.nodes[i];
         let r = inner(n);
         let mut o = r.origin();
-        if let (Kind::Input { multiline: false, .. }, Some(l), Some(s)) = (&n.el.kind, &n.shown, self.states.get(&n.id))
-            && self.focused == Some(n.id)
-        {
+        let (Kind::Input { multiline: false, .. }, Some(l)) = (&n.el.kind, &n.shown) else { return o };
+        o.y += ((r.height() - f64::from(l.height())) / 2.0).max(0.0);
+        if let Some(s) = self.states.get(&n.id).filter(|_| self.focused == Some(n.id)) {
             let x = s.edit.selection.focus().geometry(l, 1.0).x1;
             o.x -= (x - r.width() + 1.0).max(0.0);
         }

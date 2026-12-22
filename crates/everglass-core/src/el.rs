@@ -22,7 +22,8 @@ pub struct Source {
 
 impl std::fmt::Display for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}", self.file, self.line)
+        // The same on every system: Windows' compiler writes the path its own way.
+        write!(f, "{}:{}", self.file.replace('\\', "/"), self.line)
     }
 }
 
