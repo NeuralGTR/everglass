@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 
 use accesskit::Role;
-use kurbo::{Affine, Point, Rect, Size, Vec2};
+use kurbo::{Affine, Point, Rect, RoundedRectRadii, Size, Vec2};
 use peniko::Color;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
@@ -18,7 +18,7 @@ use crate::carry::Carry;
 use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
 use crate::edit::{DOT, Edit, Outcome};
-use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Source, Span};
+use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Side, Source, Span, Zoom};
 use crate::input::{Input, Key, Mods, WheelUnit};
 use crate::menu::{FileAsk, Menu, Tray, Window};
 use crate::motion::{Offset, Spring};
@@ -72,7 +72,7 @@ pub(crate) struct State {
     pub hovered: bool,
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
-    edit: Edit,
+    pub edit: Edit,
     /// What is typed in a field that tells the app later, and what the app had there.
     draft: Option<(String, String)>,
     /// What it suggests was sent away.
@@ -217,6 +217,7 @@ pub trait Drive {
     fn caret(&mut self) -> Option<Rect>;
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>);
     fn take_copied(&mut self) -> Option<String>;
+    fn take_copied_image(&mut self) -> Option<crate::Image>;
     fn take_paste_request(&mut self) -> bool;
     /// Whether files or a picture could be pasted where the keyboard is.
     fn takes_things(&mut self) -> bool;
@@ -253,6 +254,14 @@ pub trait Drive {
     fn merged_title_bar(&self) -> bool;
     /// The windows that should be open besides the first.
     fn windows(&self) -> Vec<Window>;
+    /// What the first window is like.
+    fn first_window(&self) -> Window;
+    /// The user wants to close the first window. False when the app has something to ask first.
+    fn ask_close(&mut self) -> bool;
+    /// Whether a finger resting here selects text.
+    fn selects(&mut self, at: Point) -> bool;
+    /// Whether something here takes [`Input::Zoom`].
+    fn zooms(&mut self, at: Point) -> bool;
     /// Another window of the same app.
     fn open_window(&self, key: &str, env: Env) -> Box<dyn Drive>;
     /// The user closed the window with this key.
@@ -692,7 +701,7 @@ impl<A: App> Runtime<A> {
             // What is in something that leaves goes with it.
             let (Some(to), Some(spring), None) = (n.el.exit.filter(|_| leaves(n)), n.el.motion, above) else { continue };
             let draw = |mode| {
-                let mut ops = vec![Op::PushClip { rect: n.clip, radius: 0.0 }];
+                let mut ops = vec![Op::PushClip { rect: n.clip, radius: 0.0.into() }];
                 let mut front = vec![(i, Vec2::ZERO)];
                 let mut at = 0;
                 while let Some((i, moved)) = front.get(at).copied() {
@@ -996,14 +1005,29 @@ impl<A: App> Runtime<A> {
             }
             inner_clip = inner_clip.intersect(rect);
         }
+        let lines = if self.nodes[i].el.baseline { children.iter().map(|c| self.first_line(*c)).collect() } else { Vec::new() };
+        let lowest = lines.iter().flatten().fold(0.0, |a: f64, b| a.max(*b));
         let n = &mut self.nodes[i];
         (n.rect, n.clip, n.local) = (rect, clip, local);
         if let Some(s) = self.states.get_mut(&n.id) {
             s.place = rect;
         }
-        for c in children {
-            self.place(c, inner, inner_clip);
+        for (k, c) in children.into_iter().enumerate() {
+            let down = lines.get(k).copied().flatten().map_or(0.0, |l| lowest - l);
+            self.place(c, inner + Vec2::new(0.0, down), inner_clip);
         }
+    }
+
+    /// How far below the top of its parent the first line of text in an element stands.
+    fn first_line(&self, i: usize) -> Option<f64> {
+        let l = self.tree.layout(self.nodes[i].layout).ok()?;
+        let n = &self.nodes[i];
+        let y = f64::from(l.location.y);
+        if matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. }) {
+            let layout = self.shared.borrow_mut().text.layout(&ask(n, &self.env), None);
+            return Some(y + f64::from(l.padding.top + l.border.top) + f64::from(layout.lines().next()?.metrics().baseline));
+        }
+        n.children.iter().filter(|c| !self.nodes[**c].el.layer).find_map(|c| self.first_line(*c)).map(|b| y + b)
     }
 
     /// How large the text of an editor is.
@@ -1220,6 +1244,7 @@ impl<A: App> Runtime<A> {
                 || e.scroll
                 || e.scroll_x
                 || e.on_drag.is_some()
+                || e.on_zoom.is_some()
                 || e.on_hover.is_some()
                 || e.on_drop.is_some()
                 || e.on_files_over.is_some()
@@ -1323,6 +1348,9 @@ impl<A: App> Runtime<A> {
             self.hush(owner, true);
             return self.nodes[i].el.press.clone().into_iter().for_each(|m| self.send(m));
         }
+        if let Some(act) = self.nodes[i].el.act {
+            return self.act(act);
+        }
         let id = self.nodes[i].id;
         if self.nodes[i].el.popup.as_ref().is_some_and(|p| !p.context) {
             self.toggle_popup(id, None);
@@ -1383,8 +1411,14 @@ impl<A: App> Runtime<A> {
 
     /// The same for those the keyboard has left.
     fn leave_fields(&mut self) {
-        let left: Vec<u64> =
-            self.states.iter().filter(|(id, s)| s.draft.is_some() && self.focused != Some(**id)).map(|(id, _)| *id).collect();
+        let left: Vec<u64> = self
+            .states
+            .iter()
+            .filter(|(id, s)| s.draft.is_some() && self.focused != Some(**id))
+            // A menu on it only borrows the keyboard.
+            .filter(|(id, _)| self.fronts.iter().all(|(_, before)| *before != Some(**id)))
+            .map(|(id, _)| *id)
+            .collect();
         left.into_iter().for_each(|id| self.enter(id));
     }
 
@@ -1610,7 +1644,10 @@ impl<A: App> Runtime<A> {
         self.focus_shown = false;
         self.redraw = true;
         self.tip = None;
-        self.selected = None;
+        // A menu may be for what is selected.
+        if self.hit(at).is_none_or(|i| self.up(i, |n| n.popup_of.is_some()).is_none()) {
+            self.selected = None;
+        }
         self.link_down = None;
         self.put_back();
         if self.inspect {
@@ -1696,11 +1733,17 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// Where a point is in an element, from 0 to 1, from where reading starts.
+    fn part(&self, i: usize, at: Point) -> Vec2 {
+        let r = self.nodes[i].rect;
+        let across = (at.x - r.x0) / r.width().max(1.0);
+        Vec2::new(if self.env.right_to_left { 1.0 - across } else { across }, (at.y - r.y0) / r.height().max(1.0))
+    }
+
     /// Tells the element that is pressed how the pointer moves.
     fn drag(&mut self, at: Point, phase: Phase) {
         let Some(i) = self.pressed.and_then(|id| self.index(id)) else { return };
         let Some(f) = self.nodes[i].el.on_drag.clone() else { return };
-        let r = self.nodes[i].rect;
         let was = self.dragged.replace(at).unwrap_or(at);
         let by = if phase == Phase::Start { Vec2::ZERO } else { at - was };
         if phase == Phase::End {
@@ -1708,8 +1751,7 @@ impl<A: App> Runtime<A> {
         } else if phase == Phase::Move && by == Vec2::ZERO {
             return;
         }
-        let across = (at.x - r.x0) / r.width().max(1.0);
-        let part = Vec2::new(if self.env.right_to_left { 1.0 - across } else { across }, (at.y - r.y0) / r.height().max(1.0));
+        let part = self.part(i, at);
         let m = f(Drag { phase, at, by, part });
         self.send(m);
     }
@@ -1743,6 +1785,7 @@ impl<A: App> Runtime<A> {
         let rect = n.rect + moved;
         let seen = (n.clip + moved).intersect(rect);
         let look = &n.el.look;
+        let radii = look.radii(self.env.right_to_left);
         let cuts = n.el.scroll || n.el.scroll_x || n.el.clip;
         // Children may stick out of a box, so it is only skipped when it cuts them off.
         if cuts && seen.area() <= 0.0 {
@@ -1767,7 +1810,7 @@ impl<A: App> Runtime<A> {
         }
         // Glass has to see what is behind it, so it is drawn before its element fades.
         if let Some(blur) = look.glass {
-            c.push(Op::Glass { rect, radius: look.radius, blur });
+            c.push(Op::Glass { rect, radius: radii, blur });
         }
         if opacity < 1.0 {
             c.push(Op::PushOpacity(opacity));
@@ -1775,7 +1818,7 @@ impl<A: App> Runtime<A> {
         }
         let empty = c.len();
         if let Some((down, blur, color)) = look.shadow {
-            c.push(Op::Shadow { rect: rect + Vec2::new(0.0, down), radius: look.radius, blur, color });
+            c.push(Op::Shadow { rect: rect + Vec2::new(0.0, down), radius: radii, blur, color });
         }
         let fill = match motion {
             Some(m) => {
@@ -1785,18 +1828,29 @@ impl<A: App> Runtime<A> {
             None => self.fill_of(n),
         };
         if let Some(f) = fill {
-            fill_with(c, rect, look.radius, f);
+            fill_with(c, rect, radii, f);
         }
         if let Some(paint) = &look.paint {
-            c.push(Op::Fill { rect, radius: look.radius, paint: paint.clone() });
+            c.push(Op::Fill { rect, radius: radii, paint: paint.clone() });
         }
         if let Some((w, color)) = look.border {
-            c.push(Op::Stroke { rect, radius: look.radius, width: f64::from(w), color });
+            c.push(Op::Stroke { rect, radius: radii, width: f64::from(w), color });
+        }
+        for (side, w, color) in &look.edges {
+            let w = f64::from(*w);
+            let start = (*side == Side::Before) != self.env.right_to_left;
+            let line = match side {
+                Side::Above => Rect { y1: rect.y0 + w, ..rect },
+                Side::Below => Rect { y0: rect.y1 - w, ..rect },
+                Side::Before | Side::After if start => Rect { x1: rect.x0 + w, ..rect },
+                Side::Before | Side::After => Rect { x0: rect.x1 - w, ..rect },
+            };
+            fill_with(c, line, 0.0, *color);
         }
         let theme = &self.env.theme;
         let covered = n.secret && mode == PaintMode::Shared;
         match &n.el.kind {
-            Kind::Image { .. } if covered => fill_with(c, inner(n) + moved, look.radius, theme.muted),
+            Kind::Image { .. } if covered => fill_with(c, inner(n) + moved, radii, theme.muted),
             Kind::Image { image, fit } => {
                 let room = inner(n) + moved;
                 let (w, h) = (f64::from(image.width()), f64::from(image.height()));
@@ -1805,17 +1859,17 @@ impl<A: App> Runtime<A> {
                 let to = Rect::from_center_size(room.center(), (w * by, h * by));
                 let cut = *fit == Fit::Cover && (to.width() > room.width() + 0.5 || to.height() > room.height() + 0.5);
                 if cut {
-                    c.push(Op::PushClip { rect: room, radius: look.radius });
+                    c.push(Op::PushClip { rect: room, radius: radii });
                 }
-                c.push(Op::Image { image: image.clone(), rect: to, radius: if cut { 0.0 } else { look.radius } });
+                c.push(Op::Image { image: image.clone(), rect: to, radius: if cut { 0.0.into() } else { radii } });
                 if cut {
                     c.push(Op::Pop);
                 }
             }
-            Kind::Canvas(_) if covered => fill_with(c, inner(n) + moved, look.radius, theme.muted),
+            Kind::Canvas(_) if covered => fill_with(c, inner(n) + moved, radii, theme.muted),
             Kind::Canvas(draw) => {
                 let room = inner(n) + moved;
-                c.push(Op::PushClip { rect: room, radius: 0.0 });
+                c.push(Op::PushClip { rect: room, radius: 0.0.into() });
                 draw(&mut Pen {
                     out: c,
                     text: &mut self.shared.borrow_mut().text,
@@ -1839,7 +1893,7 @@ impl<A: App> Runtime<A> {
             let origin = self.text_origin(i) + moved;
             let field = matches!(n.el.kind, Kind::Input { .. });
             if field {
-                c.push(Op::PushClip { rect: inner(n) + moved, radius: 0.0 });
+                c.push(Op::PushClip { rect: inner(n) + moved, radius: 0.0.into() });
             }
             let focused = field && self.focused == Some(n.id);
             let edit = self.states.get(&n.id).map(|s| &s.edit);
@@ -1865,7 +1919,7 @@ impl<A: App> Runtime<A> {
             }
         }
         if cuts {
-            c.push(Op::PushClip { rect, radius: look.radius });
+            c.push(Op::PushClip { rect, radius: radii });
         }
         if matches!(n.el.kind, Kind::Code { .. }) {
             self.paint_code(i, moved, c, mode);
@@ -1900,12 +1954,14 @@ impl<A: App> Runtime<A> {
             c.push(Op::Pop);
         }
         if self.focus_shown {
-            let ring = |c: &mut Drawing, r: Rect, radius| c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent });
+            let ring = |c: &mut Drawing, r: Rect, radius: RoundedRectRadii| {
+                c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent })
+            };
             if self.focused == Some(n.id) {
-                ring(c, rect.inflate(3.0, 3.0), look.radius + 3.0);
+                ring(c, rect.inflate(3.0, 3.0), grown(radii, 3.0));
             }
             for r in n.links.iter().filter(|l| self.focused == Some(l.id)).flat_map(|l| &l.boxes) {
-                ring(c, (*r + moved).inflate(2.0, 1.0), 3.0);
+                ring(c, (*r + moved).inflate(2.0, 1.0), 3.0.into());
             }
         }
         if c.len() == empty && look.glass.is_none() {
@@ -1931,7 +1987,7 @@ impl<A: App> Runtime<A> {
         let (rect, info) = (self.nodes[i].rect, self.info(i));
         let mark = Color::from_rgba8(230, 60, 160, 255);
         fill_with(c, rect, 0.0, mark.with_alpha(0.12));
-        c.push(Op::Stroke { rect, radius: 0.0, width: 1.0, color: mark });
+        c.push(Op::Stroke { rect, radius: 0.0.into(), width: 1.0, color: mark });
         let words = vec![Span::new(format!("{info}\n{}", info.source))];
         let look = crate::el::text::<()>("").font_size(12.0).look;
         let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE, right: false };
@@ -1957,8 +2013,8 @@ impl<A: App> Runtime<A> {
     }
 }
 
-pub(crate) fn fill_with(c: &mut Drawing, rect: Rect, radius: f64, color: Color) {
-    c.push(Op::Fill { rect, radius, paint: Paint::Solid(color) });
+pub(crate) fn fill_with(c: &mut Drawing, rect: Rect, radius: impl Into<RoundedRectRadii>, color: Color) {
+    c.push(Op::Fill { rect, radius: radius.into(), paint: Paint::Solid(color) });
 }
 
 /// Larger or smaller, around a point that stays where it is.
@@ -1981,7 +2037,7 @@ impl<M> Node<M> {
 
 /// A press on it does something.
 pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
-    n.el.press.is_some() || n.el.popup.as_ref().is_some_and(|p| !p.context)
+    n.el.press.is_some() || n.el.act.is_some() || n.el.popup.as_ref().is_some_and(|p| !p.context)
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
@@ -2097,8 +2153,18 @@ impl<A: App> Drive for Runtime<A> {
                 self.close_popups();
                 if let Some(i) = owner {
                     self.toggle_popup(self.nodes[i].id, Some(at));
+                } else {
+                    self.text_menu_at(at);
                 }
                 self.refresh();
+            }
+            Input::Zoom { at, by } => {
+                if let Some(i) = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_zoom.is_some() && !n.disabled))
+                    && let Some(f) = self.nodes[i].el.on_zoom.clone()
+                {
+                    let part = self.part(i, at);
+                    self.send(f(Zoom { by, part }));
+                }
             }
             Input::Drop { at, files } => {
                 let f = self.taker(at).and_then(|i| self.nodes[i].el.on_drop.clone());
@@ -2315,6 +2381,14 @@ impl<A: App> Drive for Runtime<A> {
                 self.change(i, v.into(), end);
                 self.enter(id);
             }
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(t))) if !self.nodes[i].disabled => {
+                if let (Some(a), Some(b)) = (self.text_place(i, t.anchor), self.text_place(i, t.focus)) {
+                    let (Some(layout), Some(s)) = (self.nodes[i].shown.clone(), self.states.get_mut(&id)) else { return };
+                    let at = |b| parley::Cursor::from_byte_index(&layout, b, parley::Affinity::Downstream);
+                    s.edit.selection = parley::Selection::new(at(a), at(b));
+                    self.redraw = true;
+                }
+            }
             // Dictation and other tools that write where the caret is.
             (Action::ReplaceSelectedText, Some(ActionData::Value(v))) if !self.nodes[i].disabled => {
                 Drive::focus(self, id);
@@ -2407,6 +2481,9 @@ impl<A: App> Drive for Runtime<A> {
         self.take_effects(|e| if let Effect::Copy(t) = e { Ok(t) } else { Err(e) }).pop()
     }
 
+    fn take_copied_image(&mut self) -> Option<crate::Image> {
+        self.take_effects(|e| if let Effect::CopyImage(i) = e { Ok(i) } else { Err(e) }).pop()
+    }
     fn take_paste_request(&mut self) -> bool {
         !self.take_effects(|e| if e == Effect::Paste { Ok(()) } else { Err(e) }).is_empty()
     }
@@ -2526,6 +2603,23 @@ impl<A: App> Drive for Runtime<A> {
         self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drag.is_some() && !n.disabled)).is_some()
     }
 
+    fn first_window(&self) -> Window {
+        self.shared.borrow().app.first_window()
+    }
+    fn ask_close(&mut self) -> bool {
+        let m = self.shared.borrow().app.closing();
+        let ends = m.is_none();
+        m.into_iter().for_each(|m| self.send(m));
+        ends
+    }
+    fn selects(&mut self, at: Point) -> bool {
+        self.refresh();
+        self.hit(at).is_some_and(|i| self.selectable(i))
+    }
+    fn zooms(&mut self, at: Point) -> bool {
+        self.refresh();
+        self.hit(at).and_then(|i| self.up(i, |n| n.el.on_zoom.is_some())).is_some()
+    }
     fn windows(&self) -> Vec<Window> {
         self.shared.borrow().app.windows()
     }
@@ -2580,4 +2674,10 @@ impl<A: App> Runtime<A> {
         self.send(m);
         true
     }
+}
+
+/// Corners around something `by` larger on every side.
+pub(crate) fn grown(r: RoundedRectRadii, by: f64) -> RoundedRectRadii {
+    let grow = |r: f64| (r + by).max(0.0);
+    RoundedRectRadii::new(grow(r.top_left), grow(r.top_right), grow(r.bottom_right), grow(r.bottom_left))
 }

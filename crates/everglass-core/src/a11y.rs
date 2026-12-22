@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use accesskit::{Action, HasPopup, Node, NodeId, Rect, Role, SortDirection, Toggled, TreeId, TreeInfo, TreeUpdate};
 
 use crate::app::App;
@@ -27,6 +29,10 @@ impl<A: App> Runtime<A> {
                 a.add_action(Action::SetValue);
                 a.add_action(Action::ReplaceSelectedText);
             }
+            if n.el.live {
+                a.set_live(accesskit::Live::Polite);
+            }
+            self.describe_text(i, &mut a, &mut nodes);
             if let Some(r) = info.range {
                 a.set_numeric_value(r.value);
                 a.set_min_numeric_value(r.min);
@@ -122,5 +128,113 @@ impl<A: App> Runtime<A> {
         }
         let root = NodeId(self.nodes[0].id);
         TreeUpdate { nodes, tree: Some(TreeInfo::new(root)), tree_id: TreeId::ROOT, focus: self.focused.map_or(root, NodeId) }
+    }
+}
+
+/// The part of a field on one line, as assistive technology reads it: letter by letter, with where each is.
+fn run_id(field: u64, line: usize) -> NodeId {
+    let mut h = DefaultHasher::new();
+    ("line of a field", field, line).hash(&mut h);
+    NodeId(h.finish())
+}
+
+impl<A: App> Runtime<A> {
+    /// The lines of a field, and where its caret and selection are.
+    fn describe_text(&self, i: usize, a: &mut Node, nodes: &mut Vec<(NodeId, Node)>) {
+        let n = &self.nodes[i];
+        let (Kind::Input { value, .. }, Some(layout), Some(s)) = (&n.el.kind, &n.shown, self.states.get(&n.id)) else { return };
+        // Nothing of a secret, not even how long its words are. And no caret while an input method writes.
+        if n.secret || s.edit.composing.is_some() {
+            return;
+        }
+        let (scale, o) = (self.env.scale, self.text_origin(i));
+        let lines = if value.is_empty() { Vec::new() } else { layout.lines().collect::<Vec<_>>() };
+        let mut starts = Vec::new();
+        let mut runs = Vec::new();
+        for (k, line) in lines.iter().enumerate() {
+            let range = line.text_range();
+            let Some(text) = value.get(range.clone()) else { return };
+            let m = line.metrics();
+            let mut places: Vec<(usize, usize, f32, f32)> = Vec::new();
+            for run in line.runs() {
+                for c in run.visual_clusters() {
+                    let r = c.text_range();
+                    places.push((r.start, r.len(), c.visual_offset().unwrap_or_default(), c.advance()));
+                }
+            }
+            places.sort_by_key(|p| p.0);
+            // What isn't drawn, such as the end of a line, still is a letter.
+            let mut letters = Vec::new();
+            let mut at = range.start;
+            let mut end = 0.0;
+            for (start, len, x, wide) in places {
+                letters.extend(value[at.min(start)..start].chars().map(|c| (c.len_utf8(), end, 0.0)));
+                letters.push((len, x, wide));
+                (at, end) = (start + len, x + wide);
+            }
+            letters.extend(value[at.min(range.end)..range.end].chars().map(|c| (c.len_utf8(), end, 0.0)));
+            let mut run = Node::new(Role::TextRun);
+            run.set_value(text);
+            run.set_text_direction(accesskit::TextDirection::LeftToRight);
+            run.set_character_lengths(letters.iter().map(|l| l.0 as u8).collect::<Vec<_>>());
+            run.set_character_positions(letters.iter().map(|l| l.1 * scale as f32).collect::<Vec<_>>());
+            run.set_character_widths(letters.iter().map(|l| l.2 * scale as f32).collect::<Vec<_>>());
+            let mut byte = range.start;
+            let mut words = Vec::new();
+            let mut before = true;
+            for (nth, l) in letters.iter().enumerate() {
+                let space = value[byte..].chars().next().is_none_or(char::is_whitespace);
+                if before && !space {
+                    words.extend(u8::try_from(nth));
+                }
+                before = space;
+                byte += l.0;
+            }
+            run.set_word_starts(words);
+            let (top, bottom) = (o.y + f64::from(m.block_min_coord), o.y + f64::from(m.block_max_coord));
+            run.set_bounds(Rect { x0: o.x * scale, y0: top * scale, x1: (o.x + f64::from(end)) * scale, y1: bottom * scale });
+            let mut ends = vec![range.start];
+            for l in &letters {
+                ends.push(ends[ends.len() - 1] + l.0);
+            }
+            starts.push(ends);
+            runs.push((run_id(n.id, k), run));
+        }
+        if runs.is_empty() {
+            let mut run = Node::new(Role::TextRun);
+            run.set_value("");
+            run.set_character_lengths(Vec::new());
+            starts.push(vec![0]);
+            runs.push((run_id(n.id, 0), run));
+        }
+        let place = |byte: usize| {
+            let line = starts.iter().rposition(|l| l[0] <= byte).unwrap_or_default();
+            let character_index = starts[line].iter().position(|b| *b >= byte).unwrap_or(starts[line].len() - 1);
+            accesskit::TextPosition { node: run_id(n.id, line), character_index }
+        };
+        let (anchor, focus) = (s.edit.selection.anchor().index(), s.edit.selection.focus().index());
+        a.set_text_selection(accesskit::TextSelection { anchor: place(anchor), focus: place(focus) });
+        a.add_action(Action::SetTextSelection);
+        let mut children = a.children().to_vec();
+        children.extend(runs.iter().map(|r| r.0));
+        a.set_children(children);
+        nodes.extend(runs);
+    }
+
+    /// The byte of a field that a place in one of its lines stands for.
+    pub(crate) fn text_place(&self, i: usize, p: accesskit::TextPosition) -> Option<usize> {
+        let n = &self.nodes[i];
+        let (Kind::Input { value, .. }, Some(layout)) = (&n.el.kind, &n.shown) else { return None };
+        let line = (0..layout.len().max(1)).find(|k| run_id(n.id, *k) == p.node)?;
+        if value.is_empty() {
+            return Some(0);
+        }
+        let range = layout.get(line)?.text_range();
+        let mut ends: Vec<usize> = Vec::new();
+        for run in layout.get(line)?.runs() {
+            ends.extend(run.visual_clusters().map(|c| c.text_range().start));
+        }
+        ends.sort_unstable();
+        Some(ends.get(p.character_index).copied().unwrap_or(range.end).min(value.len()))
     }
 }

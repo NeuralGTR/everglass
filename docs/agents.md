@@ -22,6 +22,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `type hello` | types where the keyboard is: a field, or something marked `takes keys` |
 | `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
+| `zoom #map 1.5` | two fingers on it that move so many times apart; under 1 is together |
 | `row #list 300` | scrolls a list until its row 300 can be seen; the first is 1 |
 | `wait 0.5` | lets the app's clock run |
 | `until "Ready"` | waits in real time until this can be seen, ten seconds at most: for what comes from work that goes on |
@@ -37,7 +38,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `files a.png` | answers the app's question for files; `files` alone cancels it |
 | `choose File > Save` | chooses from the menu bar |
 | `window settings` | goes to another window of the app; `window main` goes back |
-| `close` | closes the window in front |
+| `close` | closes the window in front; the first one only when the app asks something before it closes |
 | `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
 
 After each step the app runs until nothing moves and its background work is back, for at most ten seconds. Work that goes on (`cx.work`) isn't waited for: use `until`.

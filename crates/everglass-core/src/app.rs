@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use kurbo::Size;
 
 use crate::el::El;
+use crate::image::Image;
 use crate::input::{Key, Mods};
-use crate::menu::{FileAsk, Menu, Tray, Window};
+use crate::menu::{FileAsk, Menu, TextMenu, Tray, Window};
 use crate::text::TextEngine;
 use crate::theme::Theme;
 
@@ -32,6 +33,19 @@ pub trait App: Sized + 'static {
     /// An icon in the system's tray, or in the menu bar on macOS.
     fn tray(&self) -> Option<Tray<Self::Msg>> {
         None
+    }
+    /// What the first window is like: its title, size, smallest size, and whether it fills the screen or stays in front.
+    fn first_window(&self) -> Window {
+        Window::new("", "", 1100.0, 720.0)
+    }
+    /// The user wants to close the first window, or to quit. Without a message that ends the app. With one it stays, and
+    /// the app can ask whether to save and then call [`Cx::quit`].
+    fn closing(&self) -> Option<Self::Msg> {
+        None
+    }
+    /// The words of the menu that text has by itself.
+    fn text_menu(&self) -> TextMenu {
+        TextMenu::default()
     }
     /// The windows that are open besides the first. [`view`](Self::view) draws each: [`Env::window`] says which.
     fn windows(&self) -> Vec<Window> {
@@ -149,6 +163,7 @@ pub struct Notice {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Effect {
     Copy(String),
+    CopyImage(Image),
     Paste,
     Open(String),
     Notify(Notice),
@@ -337,6 +352,9 @@ impl<M: Send + 'static> Cx<M> {
     }
     pub fn copy(&mut self, text: impl Into<String>) {
         self.effects.push(Effect::Copy(text.into()));
+    }
+    pub fn copy_image(&mut self, image: &Image) {
+        self.effects.push(Effect::CopyImage(image.clone()));
     }
     /// Opens a web address in the user's browser.
     pub fn open(&mut self, url: impl Into<String>) {

@@ -642,7 +642,7 @@ impl<A: App> Runtime<A> {
             }
         }
         // Text that is scrolled sideways goes under the numbers.
-        c.push(crate::draw::Op::PushClip { rect: Rect::new(room.x0 + gutter, whole.y0, room.x1, whole.y1), radius: 0.0 });
+        c.push(crate::draw::Op::PushClip { rect: Rect::new(room.x0 + gutter, whole.y0, room.x1, whole.y1), radius: 0.0.into() });
         for line in first..=last {
             let layout = self.lay_code_line(n, code, line);
             let bytes = code.bytes(line);

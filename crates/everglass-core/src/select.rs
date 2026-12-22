@@ -38,6 +38,8 @@ pub(crate) struct Selected {
     from: Place,
     to: Place,
     pub dragging: bool,
+    /// It began with this word, which stays in it.
+    word: Option<(Place, Place)>,
 }
 
 /// A link inside a text.
@@ -123,7 +125,9 @@ impl<A: App> Runtime<A> {
                 b..b
             }
         };
-        self.selected = Some(Selected { from: self.place_of(i, r.start), to: self.place_of(i, r.end), dragging: clicks == 1 });
+        let (from, to) = (self.place_of(i, r.start), self.place_of(i, r.end));
+        let word = (clicks == 2).then(|| (from.clone(), to.clone()));
+        self.selected = Some(Selected { from, to, dragging: clicks <= 2, word });
     }
 
     /// The text closest to a point, in the same layer.
@@ -148,6 +152,23 @@ impl<A: App> Runtime<A> {
         let Some(i) = self.hit(at).filter(|i| self.selectable(*i)).or_else(|| self.nearest(at)) else { return };
         let Some(c) = self.cursor_at(i, at) else { return };
         let to = self.place_of(i, c.index());
+        if let Some((start, end)) = self.selected.as_ref().and_then(|s| s.word.clone()) {
+            // It grows by whole words.
+            let o = self.text_origin(i);
+            let there = self.nodes[i].shown.as_ref().map(|l| Selection::word_from_point(l, (at.x - o.x) as f32, (at.y - o.y) as f32));
+            let r = there.map_or(to.byte..to.byte, |w| w.text_range());
+            let order = |p: &Place| (self.spot(p), p.byte);
+            let (from, to) = match () {
+                () if order(&to) > order(&end) => (start, self.place_of(i, r.end.max(to.byte))),
+                () if order(&to) < order(&start) => (end, self.place_of(i, r.start.min(to.byte))),
+                () => (start, end),
+            };
+            if let Some(s) = &mut self.selected {
+                (s.from, s.to) = (from, to);
+            }
+            self.redraw = true;
+            return;
+        }
         if let Some(s) = &mut self.selected
             && s.to != to
         {
@@ -171,7 +192,7 @@ impl<A: App> Runtime<A> {
                     p.byte = if end { usize::MAX } else { 0 };
                 }
             }
-            self.selected = Some(Selected { from, to, dragging: false });
+            self.selected = Some(Selected { from, to, dragging: false, word: None });
             self.redraw = true;
         }
     }

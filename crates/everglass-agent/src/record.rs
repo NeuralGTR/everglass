@@ -99,6 +99,17 @@ impl Recorder {
                     }
                 }
             }
+            Input::Zoom { at, by } => {
+                let Some(n) = app.under(*at).first().and_then(|u| nodes.iter().find(|n| n.id == *u)) else { return Ok(()) };
+                let s = selector(&nodes, n);
+                match &mut self.open {
+                    Some(Step::Zoom(to, so_far)) if *to == s => *so_far *= by,
+                    _ => {
+                        self.flush()?;
+                        self.open = Some(Step::Zoom(s, *by));
+                    }
+                }
+            }
             Input::Drop { at, files } => {
                 if let Some(n) = at.and_then(|at| user(app, at)) {
                     let files = files.iter().map(|f| f.display().to_string()).collect();

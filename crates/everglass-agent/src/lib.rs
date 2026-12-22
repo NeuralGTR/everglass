@@ -29,6 +29,7 @@ pub struct Session {
     seen: Vec<NodeInfo>,
     steps: Vec<Step>,
     copied: String,
+    picture_copied: Option<Image>,
     opened: Vec<String>,
 }
 
@@ -50,6 +51,7 @@ impl Session {
             seen: Vec::new(),
             steps: Vec::new(),
             copied: String::new(),
+            picture_copied: None,
             opened: Vec::new(),
         };
         s.settle();
@@ -71,6 +73,16 @@ impl Session {
         &self.copied
     }
 
+    /// The picture last copied by the app, when nothing else was copied after it.
+    pub fn copied_picture(&self) -> Option<&Image> {
+        self.picture_copied.as_ref()
+    }
+
+    /// Whether the app asked to end.
+    pub fn ended(&mut self) -> bool {
+        self.app().quitting()
+    }
+
     /// Web addresses the app asked to open. Nothing is really opened.
     pub fn opened(&self) -> &[String] {
         &self.opened
@@ -78,14 +90,22 @@ impl Session {
 
     fn effects(&mut self) {
         if let Some(t) = self.app().take_copied() {
-            self.copied = t;
+            (self.copied, self.picture_copied) = (t, None);
+        }
+        if let Some(i) = self.app().take_copied_image() {
+            self.picture_copied = Some(i);
         }
         let (opened, notices) = (self.app().take_opened(), self.app().take_notices());
         self.opened.extend(opened);
         self.notices.extend(notices);
         if self.app().take_paste_request() {
-            let words = self.copied.clone();
-            self.app().handle(Input::Paste(words));
+            match self.picture_copied.clone().filter(|_| self.app().takes_things()) {
+                Some(i) => self.app().handle(Input::PasteThing(Pasted::Picture(i))),
+                None => {
+                    let words = self.copied.clone();
+                    self.app().handle(Input::Paste(words));
+                }
+            }
         }
         self.follow_windows();
     }
@@ -342,9 +362,12 @@ impl Session {
             Step::Close => {
                 let key = self.windows[self.on].0.clone();
                 if key.is_empty() {
-                    return Err("The first window is the app. It isn't closed here.".into());
+                    if self.app().ask_close() {
+                        return Err("The app would end here, without asking anything.".into());
+                    }
+                } else {
+                    self.app().close_window(&key);
                 }
-                self.app().close_window(&key);
             }
             Step::Fill(s, text) => {
                 let (n, at) = self.reach(s)?;
@@ -380,6 +403,13 @@ impl Session {
                 }
             }
             Step::Wait(s) => self.wait(*s),
+            Step::Zoom(s, by) => {
+                let (n, at) = self.reach(s)?;
+                if !self.app().zooms(at) {
+                    return Err(format!("{n} doesn't zoom."));
+                }
+                self.app().handle(Input::Zoom { at, by: *by });
+            }
             Step::Until(s) => {
                 let start = Instant::now();
                 while let Err(e) = self.find(s) {

@@ -657,11 +657,13 @@ fn charts_say_what_they_show() {
 fn a_sheet_is_drawn_on() {
     let mut s = tab("Charts");
     s.step("drag #sheet 60 20").unwrap();
-    assert_eq!(s.find("#sheet").unwrap().name, "A sheet with 1 lines");
+    assert_eq!(s.find("#sheet").unwrap().name, "A sheet with 1 lines, 1.0 times as large");
     let r = s.find("#sheet").unwrap().visible;
     let picture = s.picture();
     let k = (r.center().y as usize * usize::from(picture.width) + r.center().x as usize) * 4;
     assert_eq!(picture.rgba[k..k + 3], [0x24, 0x57, 0xd6]);
+    s.step("zoom #sheet 2").unwrap();
+    assert_eq!(s.find("#sheet").unwrap().name, "A sheet with 1 lines, 2.0 times as large");
 }
 
 #[test]

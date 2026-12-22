@@ -8,21 +8,28 @@ use everglass::{Point, Vec2};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Draw(Phase, Vec2),
+    Zoom(f64),
     Clean,
 }
 
-/// The lines that were drawn, in parts of the sheet from 0 to 1.
-#[derive(Default)]
-pub struct Drawing(pub Vec<Vec<Vec2>>);
+/// The lines that were drawn, in parts of the sheet from 0 to 1, and how many times larger it is shown.
+pub struct Drawing(pub Vec<Vec<Vec2>>, f64);
+
+impl Default for Drawing {
+    fn default() -> Self {
+        Self(Vec::new(), 1.0)
+    }
+}
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 impl Drawing {
     pub fn update(&mut self, m: Msg) {
         match m {
-            Msg::Draw(Phase::Start, at) => self.0.push(vec![at]),
-            Msg::Draw(_, at) => self.0.last_mut().into_iter().for_each(|l| l.push(at)),
-            Msg::Clean => self.0.clear(),
+            Msg::Draw(Phase::Start, at) => self.0.push(vec![at / self.1]),
+            Msg::Draw(_, at) => self.0.last_mut().into_iter().for_each(|l| l.push(at / self.1)),
+            Msg::Zoom(by) => self.1 = (self.1 * by).clamp(1.0, 8.0),
+            Msg::Clean => *self = Self::default(),
         }
     }
 
@@ -54,11 +61,11 @@ impl Drawing {
             ),
             titled("Sales", chart(env, "Sales by month", Plot::Area, &MONTHS[..6], &[Series::new("Sales", bought)])),
         ];
-        let (lines, ink) = (self.0.clone(), t.accent);
+        let (lines, ink, zoom) = (self.0.clone(), t.accent, self.1);
         let sheet = canvas(move |pen| {
             for line in &lines {
                 let mut path = BezPath::new();
-                for (i, p) in line.iter().enumerate() {
+                for (i, p) in line.iter().map(|p| *p * zoom).enumerate() {
                     let across = if pen.right_to_left { 1.0 - p.x } else { p.x };
                     let at = Point::new(across * pen.size.width, p.y * pen.size.height);
                     if i == 0 { path.move_to(at) } else { path.line_to(at) }
@@ -68,13 +75,14 @@ impl Drawing {
         });
         let sheet = sheet
             .key("sheet")
-            .label(format!("A sheet with {} lines", self.0.len()))
+            .label(format!("A sheet with {} lines, {:.1} times as large", self.0.len(), self.1))
             .fixed()
             .h(160.0)
             .radius(12.0)
             .fill(t.raised)
             .border(1.0, t.border)
             .pointer(Pointer::Cross)
+            .on_zoom(|z| Msg::Zoom(z.by))
             .on_drag(|d| Msg::Draw(d.phase, d.part));
         let across = if env.class() == SizeClass::Compact { 1 } else { 2 };
         col()

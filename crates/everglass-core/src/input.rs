@@ -15,6 +15,11 @@ pub enum Input {
         shift: bool,
     },
     Up(Point),
+    /// Two fingers moved apart (over 1) or together around a place.
+    Zoom {
+        at: Point,
+        by: f64,
+    },
     /// The other mouse button, or a long press.
     Context(Point),
     /// Files are held over the window. Without a place the system didn't say where.

@@ -32,6 +32,7 @@ mod real {
                 let id = e.id.0.as_str();
                 let event = match id.strip_prefix("tray-") {
                     Some(n) => n.parse().ok().map(Event::Tray),
+                    None if id == "quit" => Some(Event::Quit),
                     None => id.parse().ok().map(Event::Menu),
                 };
                 if let Some(e) = event {
@@ -53,7 +54,7 @@ mod real {
             #[cfg(target_os = "macos")]
             {
                 let menus = app.menus();
-                if !menus.is_empty() && self.bar.as_ref().is_none_or(|b| b.0 != menus) {
+                if self.bar.as_ref().is_none_or(|b| b.0 != menus) {
                     self.bar = mac_bar(name, &menus).map(|bar| (menus, bar));
                 }
             }
@@ -134,11 +135,7 @@ mod real {
         fill(&t.menu.items, "tray-", &mut |i| menu.append(i).ok())?;
         let small = t.icon.at_width(32.0);
         // The system takes colours that alpha hasn't been worked into.
-        let plain = small.pixels().as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| {
-            let full = |c: u8| if *a == 0 { 0 } else { (u16::from(c) * 255 / u16::from(*a)).min(255) as u8 };
-            [full(*r), full(*g), full(*b), *a]
-        });
-        let icon = Icon::from_rgba(plain.collect(), small.width(), small.height()).ok()?;
+        let icon = Icon::from_rgba(small.plain_pixels(), small.width(), small.height()).ok()?;
         TrayIconBuilder::new().with_id(name).with_tooltip(&t.tooltip).with_icon(icon).with_menu(Box::new(menu)).build().ok()
     }
 
@@ -158,7 +155,8 @@ mod real {
                 &PredefinedMenuItem::hide_others(None),
                 &PredefinedMenuItem::show_all(None),
                 &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::quit(None),
+                // Ours, so that the app is asked first.
+                &MenuItem::with_id("quit", format!("Quit {name}"), true, accelerator("primary+q")),
             ],
         )
         .ok()?;

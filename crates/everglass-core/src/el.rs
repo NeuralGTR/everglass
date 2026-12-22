@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use accesskit::Role;
-use kurbo::{BezPath, Point, Vec2};
+use kurbo::{BezPath, Point, RoundedRectRadii, Vec2};
 use peniko::Color;
 use taffy::prelude::*;
 
@@ -294,6 +294,9 @@ pub(crate) struct Look {
     pub press_fill: Option<Color>,
     pub border: Option<(f32, Color)>,
     pub radius: f64,
+    /// Its own for each corner, from the upper one at the start of a line, going round.
+    pub corners: Option<[f64; 4]>,
+    pub edges: Vec<(Side, f32, Color)>,
     pub shadow: Option<(f64, f64, Color)>,
     pub opacity: f32,
     pub color: Option<Color>,
@@ -305,6 +308,34 @@ pub(crate) struct Look {
     pub cells: bool,
     pub center_text: bool,
     pub truncate: bool,
+}
+
+impl Look {
+    pub fn radii(&self, right_to_left: bool) -> RoundedRectRadii {
+        match self.corners {
+            Some([a, b, c, d]) if right_to_left => RoundedRectRadii::new(b, a, d, c),
+            Some([a, b, c, d]) => RoundedRectRadii::new(a, b, c, d),
+            None => self.radius.into(),
+        }
+    }
+}
+
+/// What the system's own menus do to a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Cut,
+    Copy,
+    Paste,
+    All,
+}
+
+/// Two fingers that move apart or together, or a wheel turned with Command or Control held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    /// How many times larger: under 1 is smaller.
+    pub by: f64,
+    /// Around where, from 0 to 1 across and down the element.
+    pub part: Vec2,
 }
 
 /// One element of a view: a box, some text, a text field or a list.
@@ -328,6 +359,10 @@ pub struct El<M> {
     /// The key of the part the keyboard is on.
     pub(crate) active: Option<String>,
     pub(crate) step: Option<f64>,
+    pub(crate) act: Option<Act>,
+    pub(crate) on_zoom: Option<Rc<dyn Fn(Zoom) -> M>>,
+    pub(crate) live: bool,
+    pub(crate) baseline: bool,
     pub(crate) dismiss: Option<M>,
     pub(crate) popup: Option<Popup<M>>,
     pub(crate) tooltip: Option<String>,
@@ -399,6 +434,8 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             press_fill: None,
             border: None,
             radius: 0.0,
+            corners: None,
+            edges: Vec::new(),
             shadow: None,
             opacity: 1.0,
             color: None,
@@ -420,6 +457,10 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         beside: false,
         active: None,
         step: None,
+        act: None,
+        on_zoom: None,
+        live: false,
+        baseline: false,
         dismiss: None,
         popup: None,
         tooltip: None,
@@ -828,6 +869,21 @@ impl<M> El<M> {
         self.look.radius = r;
         self
     }
+    /// Its own for each corner: the upper one where reading starts, and on from there, going round.
+    pub fn corners(mut self, top_start: f64, top_end: f64, bottom_end: f64, bottom_start: f64) -> Self {
+        self.look.corners = Some([top_start, top_end, bottom_end, bottom_start]);
+        self
+    }
+    /// A line along one side, inside the box. It takes no room.
+    pub fn edge(mut self, side: Side, width: f32, c: Color) -> Self {
+        self.look.edges.push((side, width, c));
+        self
+    }
+    /// The first lines of text in the parts of a row stand on one line, whatever their sizes.
+    pub fn baseline(mut self) -> Self {
+        self.baseline = true;
+        self.align(Align::Start)
+    }
     pub fn shadow(mut self, down: f64, blur: f64, c: Color) -> Self {
         self.look.shadow = Some((down, blur, c));
         self
@@ -932,6 +988,20 @@ impl<M> El<M> {
     /// The key of the part of this that the arrow keys are on, for something that has the keyboard for all its parts, such as a calendar.
     pub fn active(mut self, key: impl Into<String>) -> Self {
         self.active = Some(key.into());
+        self
+    }
+    /// A heading, 1 being the highest. Screen readers go from one to the next.
+    pub fn heading(self, level: usize) -> Self {
+        self.role(Role::Heading).level(level)
+    }
+    /// Screen readers say what changes in here by themselves: a result, a warning. [`toast`](crate::ui::toast) has it.
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
+    /// Two fingers move apart or together on it, or the wheel turns with Command or Control held.
+    pub fn on_zoom(mut self, f: impl Fn(Zoom) -> M + 'static) -> Self {
+        self.on_zoom = Some(Rc::new(f));
         self
     }
     /// How much a screen reader changes the number of [`range`](Self::range) at a time.
@@ -1271,6 +1341,10 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move || g().map(|el| el.map(f.clone()))) as Suggests<N>
         });
+        let on_zoom = self.on_zoom.map(|g| {
+            let f = f.clone();
+            Rc::new(move |z| f(g(z))) as Rc<dyn Fn(Zoom) -> N>
+        });
         let on_link = self.on_link.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
@@ -1384,6 +1458,10 @@ impl<M> El<M> {
             beside: self.beside,
             active: self.active,
             step: self.step,
+            act: self.act,
+            on_zoom,
+            live: self.live,
+            baseline: self.baseline,
             dismiss: self.dismiss.map(&f),
             disabled: self.disabled,
             checked: self.checked,

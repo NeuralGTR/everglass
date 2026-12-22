@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, Point, Rect, Shape};
+use kurbo::{Affine, BezPath, Point, Rect, RoundedRectRadii, Shape};
 use parley::PositionedLayoutItem;
 use peniko::{Color, FontData};
 
@@ -67,18 +67,18 @@ impl std::fmt::Debug for Words {
 pub enum Op {
     Fill {
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
         paint: Paint,
     },
     Stroke {
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
         width: f64,
         color: Color,
     },
     Shadow {
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
         blur: f64,
         color: Color,
     },
@@ -86,7 +86,7 @@ pub enum Op {
     Image {
         image: Image,
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
     },
     Path {
         path: Arc<BezPath>,
@@ -98,12 +98,12 @@ pub enum Op {
     /// Blurs everything drawn so far, inside this box: glass.
     Glass {
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
         blur: f64,
     },
     PushClip {
         rect: Rect,
-        radius: f64,
+        radius: RoundedRectRadii,
     },
     PushOpacity(f32),
     PushMove(Affine),
@@ -186,11 +186,11 @@ impl Words {
 
     /// Draws it, with what is behind and under its parts.
     pub(crate) fn paint(self, c: &mut Drawing) {
-        let fill = |rect, radius, color| Op::Fill { rect, radius, paint: Paint::Solid(color) };
+        let fill = |rect, radius, color| Op::Fill { rect, radius: f64::into(radius), paint: Paint::Solid(color) };
         c.extend(self.marks().into_iter().map(|(b, color)| fill(b, 0.0, color)));
         for (b, inside, edge) in self.chips() {
             c.push(fill(b, 5.0, inside));
-            c.push(Op::Stroke { rect: b, radius: 5.0, width: 1.0, color: edge });
+            c.push(Op::Stroke { rect: b, radius: 5.0.into(), width: 1.0, color: edge });
         }
         let waves = self.waves();
         c.push(Op::Words(self));

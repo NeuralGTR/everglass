@@ -3,10 +3,10 @@
 use accesskit::Role;
 use kurbo::{Point, Rect, Size};
 
-use crate::app::App;
-use crate::el::{Anchor, El, Kind, Side, text};
-use crate::input::{Key, Mods};
-use crate::runtime::{Drive, Runtime, focusable, pressable};
+use crate::app::{App, Effect};
+use crate::el::{Act, Anchor, El, Kind, Side, text};
+use crate::input::{Input, Key, Mods};
+use crate::runtime::{Drive, Node, Runtime, focusable, pressable};
 
 /// An open popup.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +42,13 @@ impl<A: App> Runtime<A> {
             popup.role.get_or_insert(Role::Menu);
             popup.anchor = Some(open.at.map_or(Anchor::Side(p.side), Anchor::At));
             children.push(popup);
+        }
+        if el.popup.is_none()
+            && let Some(Open { at: Some(at) }) = self.states.get(&id).and_then(|s| s.open)
+        {
+            let mut menu = self.text_menu(id, el);
+            menu.anchor = Some(Anchor::At(at));
+            children.push(menu);
         }
         if let Some(make) = el.suggests.as_ref().filter(|_| self.suggesting == Some(id)) {
             let state = self.states.get(&id);
@@ -125,6 +132,87 @@ impl<A: App> Runtime<A> {
         x = x.min(window.width - EDGE - size.width).max(EDGE.min(window.width - size.width).max(0.0));
         y = y.min(window.height - EDGE - size.height).max(EDGE.min(window.height - size.height).max(0.0));
         Point::new(x.round(), y.round())
+    }
+
+    /// Cut, copy, paste and select all, for a text that has no menu of its own.
+    fn text_menu(&self, id: u64, el: &El<A::Msg>) -> El<A::Msg> {
+        let words = self.shared.borrow().app.text_menu();
+        let state = self.states.get(&id);
+        let (writes, some, secret) = match &el.kind {
+            Kind::Input { value, .. } => {
+                let some = state.is_some_and(|s| !s.edit.range(value).is_empty());
+                (el.input.is_some() || el.commit.is_some(), some, el.secret)
+            }
+            Kind::Code { .. } => (el.input.is_some(), state.is_some_and(|s| !s.code.range().is_empty()), el.secret),
+            _ => (false, self.selected.is_some(), false),
+        };
+        let line = |act, name: &str, on: bool| {
+            let mut line = crate::ui::line(&self.env.theme, name).disabled(!on);
+            line.act = Some(act);
+            line
+        };
+        crate::ui::menu(&self.env.theme)
+            .layer()
+            .key("text-menu")
+            .min_w(140.0)
+            .maybe((writes && !secret).then(|| line(Act::Cut, &words.cut, some)))
+            .maybe((!secret).then(|| line(Act::Copy, &words.copy, some)))
+            .maybe((writes || el.on_text.is_some()).then(|| line(Act::Paste, &words.paste, true)))
+            .child(line(Act::All, &words.all, true))
+    }
+
+    /// Opens it on the text at a place, with the word there selected when nothing was.
+    pub(crate) fn text_menu_at(&mut self, at: Point) {
+        self.refresh();
+        let Some(hit) = self.hit(at) else { return };
+        let field = |n: &Node<A::Msg>| matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }) && !n.disabled;
+        let i = match () {
+            () if field(&self.nodes[hit]) => {
+                let id = self.nodes[hit].id;
+                self.focused = Some(id);
+                let o = self.text_origin(hit);
+                if let (Kind::Input { value, .. }, Some(layout), Some(s)) =
+                    (&self.nodes[hit].el.kind, &self.nodes[hit].shown, self.states.get_mut(&id))
+                    && s.edit.range(value).is_empty()
+                {
+                    s.edit.selection = parley::Selection::word_from_point(layout, (at.x - o.x) as f32, (at.y - o.y) as f32);
+                }
+                hit
+            }
+            () if self.selectable(hit) => {
+                if self.selection_in(hit).is_none_or(|s| s.is_collapsed()) {
+                    self.start_selecting(at, 2);
+                }
+                hit
+            }
+            // The keys go to it, so it can be pasted in.
+            () => match self.up(hit, |n| n.el.on_text.is_some() && !n.disabled) {
+                Some(i) => i,
+                None => return,
+            },
+        };
+        self.redraw = true;
+        self.toggle_popup(self.nodes[i].id, Some(at));
+    }
+
+    pub(crate) fn act(&mut self, act: Act) {
+        self.close_popups();
+        // The keyboard goes back to the text.
+        self.refresh();
+        let keys = match act {
+            Act::Copy if self.selected.is_some() => {
+                let words = self.selected_text();
+                return self.effect(Effect::Copy(words));
+            }
+            Act::All if self.selected.is_some() => return self.select_all(None),
+            Act::Cut => "primary+x",
+            Act::Copy => "primary+c",
+            Act::Paste => "primary+v",
+            Act::All => "primary+a",
+        };
+        if let Some((key, mods)) = Key::parse(keys) {
+            self.handle(Input::Key { key, mods });
+        }
     }
 
     pub(crate) fn toggle_popup(&mut self, owner: u64, at: Option<Point>) {

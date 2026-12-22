@@ -96,7 +96,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Pictures (PNG, JPEG, WebP, GIF without motion) and drawn icons | works |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
 | An editor for code: colours, line numbers, indenting, undo, moving lines, long lines and many thousand of them | tested without a window; not yet tried by hand. Lines aren't wrapped |
-| Text you can select across elements with a mouse, and links | works; not yet by touch |
+| Text you can select across elements, links, and a menu to cut, copy and paste | works with a mouse. By touch, and the menu: tested without a window, not yet tried by hand |
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
@@ -107,8 +107,10 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | What a terminal needs: lines of letters in columns, wide ones and other fonts too, any number of them, selected and copied; taking what is typed and pasted; knowing how many letters fit | tested without a window; not yet tried by hand |
 | Files and pictures pasted; files dropped, and shown where they would go while held | tested without a window; not yet tried by hand. No dropped files on Wayland |
 | Things carried from place to place in a window, with the pointer, the arrow keys, a screen reader or by an agent | tested without a window; not yet tried by hand, or with a finger. Nothing is dragged out to other apps |
+| Zooming with two fingers, a trackpad or the wheel; copying pictures | tested without a window; not yet tried by hand |
+| A window's title, smallest size, full screen and staying in front, and a question before it closes | the question is tested without a window; the rest is only compiled. Quitting from the Dock doesn't ask |
 | Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
-| Screen readers | connected through AccessKit; not yet tried with each reader |
+| Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |

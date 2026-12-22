@@ -4,12 +4,18 @@
 //! what the window shows.
 
 use everglass_core::{Drawing, Image, Op, Paint, Rect};
-use kurbo::{Affine, Diagonal2, RoundedRect, Shape, Stroke};
+use kurbo::{Affine, Diagonal2, RoundedRect, RoundedRectRadii, Shape, Stroke};
 use peniko::color::DynamicColor;
 use peniko::{ColorStop, Gradient, ImageBrush, ImageQuality, ImageSampler};
 
-fn rounded(r: Rect, radius: f64) -> kurbo::BezPath {
-    let radius = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
+fn round(r: &RoundedRectRadii) -> bool {
+    [r.top_left, r.top_right, r.bottom_right, r.bottom_left].iter().any(|r| *r > 0.0)
+}
+
+fn rounded(r: Rect, radius: RoundedRectRadii) -> kurbo::BezPath {
+    let most = (r.width() / 2.0).min(r.height() / 2.0).max(0.0);
+    let fit = |r: f64| r.clamp(0.0, most);
+    let radius = RoundedRectRadii::new(fit(radius.top_left), fit(radius.top_right), fit(radius.bottom_right), fit(radius.bottom_left));
     RoundedRect::from_rect(r, radius).to_path(0.05)
 }
 
@@ -56,17 +62,23 @@ macro_rules! painter {
                                 Paint::Solid(c) => scene.set_paint(*c),
                                 Paint::Linear { angle, stops } => scene.set_paint(gradient(*rect, *angle, stops)),
                             }
-                            if *radius > 0.0 { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
+                            if round(radius) { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
                         }
                         Op::Stroke { rect, radius, width, color } => {
                             scene.set_paint(*color);
                             scene.set_stroke(Stroke::new(*width));
                             // Inside the box, as its layout counts it.
-                            scene.stroke_path(&rounded(rect.inset(-width / 2.0), (radius - width / 2.0).max(0.0)));
+                            scene.stroke_path(&rounded(rect.inset(-width / 2.0), {
+                                let less = |r: f64| (r - width / 2.0).max(0.0);
+                                RoundedRectRadii::new(less(radius.top_left), less(radius.top_right), less(radius.bottom_right), less(radius.bottom_left))
+                            }));
                         }
                         Op::Shadow { rect, radius, blur, color } => {
                             scene.set_paint(*color);
-                            scene.fill_blurred_rounded_rect(rect, *radius as f32, (blur / 2.0) as f32);
+                            scene.fill_blurred_rounded_rect(rect, {
+                                // A blurred corner looks the same with the roundest of them.
+                                radius.top_left.max(radius.top_right).max(radius.bottom_right).max(radius.bottom_left) as f32
+                            }, (blur / 2.0) as f32);
                         }
                         Op::Words(words) => {
                             let mut lines = Vec::new();
@@ -101,7 +113,7 @@ macro_rules! painter {
                             scene.set_paint_transform(
                                 Affine::translate(rect.origin().to_vec2()) * Affine::scale_non_uniform(rect.width() / w, rect.height() / h),
                             );
-                            if *radius > 0.0 { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
+                            if round(radius) { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
                             scene.reset_paint_transform();
                         }
                         Op::Path { path, to: place, width, color } => {
@@ -140,7 +152,7 @@ macro_rules! painter {
                         }
                         Op::Glass { .. } => {}
                         Op::PushClip { rect, radius } => {
-                            if *radius > 0.0 { scene.push_clip_path(&rounded(*rect, *radius)) } else { scene.push_clip_rect(rect) }
+                            if round(radius) { scene.push_clip_path(&rounded(*rect, *radius)) } else { scene.push_clip_rect(rect) }
                             open.push(Open::Clip);
                         }
                         Op::PushOpacity(o) => {
@@ -280,11 +292,11 @@ mod tests {
 
     #[test]
     fn glass_blurs_what_is_behind_it_and_nothing_else() {
-        let fill = |rect, c| Op::Fill { rect, radius: 0.0, paint: Paint::Solid(c) };
+        let fill = |rect, c| Op::Fill { rect, radius: 0.0.into(), paint: Paint::Solid(c) };
         // Black on the left, white on the right.
         let mut drawing = vec![fill(Rect::new(0.0, 0.0, 80.0, 40.0), Color::BLACK), fill(Rect::new(40.0, 0.0, 80.0, 40.0), Color::WHITE)];
         let plain = draw(&drawing);
-        drawing.push(Op::Glass { rect: Rect::new(20.0, 10.0, 60.0, 30.0), radius: 0.0, blur: 12.0 });
+        drawing.push(Op::Glass { rect: Rect::new(20.0, 10.0, 60.0, 30.0), radius: 0.0.into(), blur: 12.0 });
         let glass = draw(&drawing);
         let at = |x: usize, y: usize| glass[y * 80 + x][0];
         assert!((40..120).contains(&at(38, 20)) && (135..215).contains(&at(42, 20)), "{} {}", at(38, 20), at(42, 20));

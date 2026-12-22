@@ -69,17 +69,66 @@ pub struct Tray<M> {
     pub menu: Menu<M>,
 }
 
-/// A window an app has open besides its first one. The app lists them; opening and closing follows from that.
+/// A window: one an app has open besides its first one, or what the first one is like. The app says what there is, and
+/// opening, closing and changing them follows from that.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     pub key: String,
+    /// Empty for the app's name.
     pub title: String,
+    /// When it opens. After that it is the user's.
     pub size: kurbo::Size,
+    /// It can't be made smaller than this.
+    pub least: kurbo::Size,
+    pub resizable: bool,
+    /// Changing this changes the window. The user may change it back.
+    pub full_screen: bool,
+    /// It stays in front of other apps' windows.
+    pub on_top: bool,
 }
 
 impl Window {
     pub fn new(key: impl Into<String>, title: impl Into<String>, width: f64, height: f64) -> Self {
-        Self { key: key.into(), title: title.into(), size: kurbo::Size::new(width, height) }
+        Self {
+            key: key.into(),
+            title: title.into(),
+            size: kurbo::Size::new(width, height),
+            least: kurbo::Size::new(width.min(360.0), height.min(320.0)),
+            resizable: true,
+            full_screen: false,
+            on_top: false,
+        }
+    }
+    pub fn least(mut self, width: f64, height: f64) -> Self {
+        self.least = kurbo::Size::new(width, height);
+        self
+    }
+    pub fn resizable(mut self, yes: bool) -> Self {
+        self.resizable = yes;
+        self
+    }
+    pub fn full_screen(mut self, yes: bool) -> Self {
+        self.full_screen = yes;
+        self
+    }
+    pub fn on_top(mut self, yes: bool) -> Self {
+        self.on_top = yes;
+        self
+    }
+}
+
+/// What the menu says that a text gets on a right click or a long press, for another language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextMenu {
+    pub cut: String,
+    pub copy: String,
+    pub paste: String,
+    pub all: String,
+}
+
+impl Default for TextMenu {
+    fn default() -> Self {
+        Self { cut: "Cut".into(), copy: "Copy".into(), paste: "Paste".into(), all: "Select all".into() }
     }
 }
 

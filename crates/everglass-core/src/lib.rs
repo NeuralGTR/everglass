@@ -35,14 +35,14 @@ pub use audit::{Finding, Rule};
 pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
-    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, canvas, code, col, feed, grid,
-    grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
+    Align, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, Zoom, canvas, code, col, feed,
+    grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
 };
 pub use image::Image;
 pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
-pub use menu::{FileAsk, FileKind, Item, Menu, Tray, Window};
+pub use menu::{FileAsk, FileKind, Item, Menu, TextMenu, Tray, Window};
 pub use motion::Spring;
 pub use pen::Pen;
 pub use peniko::Color;

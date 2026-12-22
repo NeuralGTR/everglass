@@ -26,6 +26,18 @@ impl Clipboard {
         self.own = Some(text);
     }
 
+    pub fn set_image(&mut self, image: &Image) {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(c) = self.system() {
+            // It takes colours that alpha hasn't been worked into.
+            let plain = image.plain_pixels();
+            let _ = c.set_image(arboard::ImageData { width: image.width() as usize, height: image.height() as usize, bytes: plain.into() });
+            self.own = None;
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        let _ = image;
+    }
+
     pub fn get(&mut self) -> Option<String> {
         if self.own.is_some() {
             return self.own.clone();

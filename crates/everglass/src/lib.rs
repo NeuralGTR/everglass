@@ -45,7 +45,8 @@ pub mod prelude {
 /// An app to test: no window, its own clock, and the same letters on every machine.
 #[cfg(feature = "agent")]
 pub fn test<A: App>(app: A) -> agent::Session {
-    agent::Session::new(Runtime::new(app, Env::default(), Fonts::Bundled))
+    let env = Env { size: app.first_window().size, ..Env::default() };
+    agent::Session::new(Runtime::new(app, env, Fonts::Bundled))
 }
 
 /// Opens the app in a window, or without one when the program was started with one of the options for agents.
@@ -160,7 +161,8 @@ With a window:
     /// Gives the app back when a window should be opened.
     pub fn without_screen<A: App>(name: &str, app: A) -> Result<Option<A>, Box<dyn std::error::Error>> {
         let mut args = std::env::args().skip(1);
-        let (mut env, mut fonts, mut steps, mut then, mut agent) = (Env::default(), Fonts::Bundled, Vec::new(), Vec::new(), false);
+        let (mut env, mut fonts, mut steps, mut then, mut agent) =
+            (Env { size: app.first_window().size, ..Env::default() }, Fonts::Bundled, Vec::new(), Vec::new(), false);
         let (mut ours, mut replay) = (false, None);
         while let Some(a) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{a} needs something after it.\n\n{HELP}"));

@@ -10,13 +10,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
-use everglass_core::{App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Theme, Vec2, WheelUnit};
+use everglass_core::{
+    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Theme, Vec2, WheelUnit,
+    Window as WindowLike,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
 
 use desktop::Desktop;
 use gpu::{Frame, Gpu};
@@ -32,6 +35,8 @@ enum Event {
     Files(Vec<std::path::PathBuf>),
     /// A choice from the system's menu bar.
     Menu(usize),
+    /// The user wants to quit.
+    Quit,
     /// A choice from the tray's menu.
     Tray(usize),
 }
@@ -131,6 +136,8 @@ const RETRY: Duration = Duration::from_millis(100);
 /// One window.
 struct Open {
     key: String,
+    /// What the app last said it is like.
+    like: WindowLike,
     app: Box<dyn Drive>,
     /// Dropped before the window it draws on. None while a phone has the app in the background.
     gpu: Option<Gpu>,
@@ -183,7 +190,7 @@ impl Open {
         proxy: &EventLoopProxy<Event>,
         key: String,
         title: &str,
-        size: Size,
+        like: WindowLike,
         app: Box<dyn Drive>,
         now: f64,
     ) -> Result<Self, Error> {
@@ -191,8 +198,11 @@ impl Open {
         let attributes = Window::default_attributes()
             .with_title(title)
             .with_visible(false)
-            .with_inner_size(LogicalSize::new(size.width, size.height))
-            .with_min_inner_size(LogicalSize::new(size.width.min(360.0), size.height.min(320.0)));
+            .with_inner_size(LogicalSize::new(like.size.width, like.size.height))
+            .with_min_inner_size(LogicalSize::new(like.least.width, like.least.height))
+            .with_resizable(like.resizable)
+            .with_fullscreen(like.full_screen.then_some(Fullscreen::Borderless(None)))
+            .with_window_level(level(like.on_top));
         let merged = app.merged_title_bar();
         let attributes = if merged { title_bar::merge(attributes) } else { attributes };
         let window = Arc::new(events.create_window(attributes).map_err(|e| Error::new("The window could not be opened", e))?);
@@ -203,6 +213,7 @@ impl Open {
         let gpu = Gpu::new(window.clone())?;
         let mut open = Self {
             key,
+            like,
             app,
             gpu: Some(gpu),
             access,
@@ -226,6 +237,27 @@ impl Open {
         open.draw(now)?;
         open.window.set_visible(true);
         Ok(open)
+    }
+
+    /// Changes the window where the app says it is different now. What the user changed stays until then.
+    fn become_like(&mut self, like: WindowLike, name: &str) {
+        let title = if like.title.is_empty() { name } else { &like.title };
+        if self.window.title() != title {
+            self.window.set_title(title);
+        }
+        if like.least != self.like.least {
+            self.window.set_min_inner_size(Some(LogicalSize::new(like.least.width, like.least.height)));
+        }
+        if like.resizable != self.like.resizable {
+            self.window.set_resizable(like.resizable);
+        }
+        if like.full_screen != self.like.full_screen {
+            self.window.set_fullscreen(like.full_screen.then_some(Fullscreen::Borderless(None)));
+        }
+        if like.on_top != self.like.on_top {
+            self.window.set_window_level(level(like.on_top));
+        }
+        self.like = like;
     }
 
     /// Tells the app about its window.
@@ -311,6 +343,10 @@ impl Open {
     }
 }
 
+fn level(on_top: bool) -> WindowLevel {
+    if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+}
+
 fn icon(p: Pointer) -> CursorIcon {
     match p {
         Pointer::Arrow => CursorIcon::Default,
@@ -338,7 +374,9 @@ impl Shell {
         }
         if let Some(app) = self.waiting.take() {
             let now = self.now();
-            let first = Open::new(events, &self.proxy, String::new(), &self.name, Size::new(1100.0, 720.0), app, now)?;
+            let like = app.first_window();
+            let title = if like.title.is_empty() { self.name.clone() } else { like.title.clone() };
+            let first = Open::new(events, &self.proxy, String::new(), &title, like, app, now)?;
             self.open.push(first);
         }
         Ok(())
@@ -348,19 +386,17 @@ impl Shell {
     fn follow_windows(&mut self, events: &ActiveEventLoop) -> Result<(), Error> {
         let Some(first) = self.open.first() else { return Ok(()) };
         let wanted = first.app.windows();
+        let like = first.app.first_window();
+        self.open[0].become_like(like, &self.name);
         self.open.retain(|o| o.key.is_empty() || wanted.iter().any(|w| w.key == o.key));
         let now = self.now();
         for w in wanted {
-            match self.open.iter().find(|o| o.key == w.key) {
-                Some(o) => {
-                    if o.window.title() != w.title {
-                        o.window.set_title(&w.title);
-                    }
-                }
+            match self.open.iter_mut().find(|o| o.key == w.key) {
+                Some(o) => o.become_like(w, &self.name),
                 None => {
                     let env = Env { size: w.size, ..self.open[0].app.env().clone() };
                     let app = self.open[0].app.open_window(&w.key, env);
-                    let open = Open::new(events, &self.proxy, w.key, &w.title, w.size, app, now)?;
+                    let open = Open::new(events, &self.proxy, w.key.clone(), &w.title.clone(), w, app, now)?;
                     self.open.push(open);
                 }
             }
@@ -377,6 +413,9 @@ impl Shell {
         let Some(o) = self.open.get_mut(front) else { return };
         if let Some(t) = o.app.take_copied() {
             self.clipboard.set(t);
+        }
+        if let Some(i) = o.app.take_copied_image() {
+            self.clipboard.set_image(&i);
         }
         if o.app.take_paste_request() {
             let thing = o.app.takes_things().then(|| self.clipboard.thing()).flatten().map(Input::PasteThing);
@@ -403,6 +442,14 @@ impl Shell {
         let again = retries.chain(timer).chain(held).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
+    /// The user wants to close the app, which may have something to ask first.
+    fn close(&mut self, events: &ActiveEventLoop) {
+        if self.open.first_mut().is_none_or(|o| o.app.ask_close()) {
+            return events.exit();
+        }
+        self.follow(events);
     }
 
     fn give_up(&mut self, events: &ActiveEventLoop, e: Error) {
@@ -472,6 +519,7 @@ impl ApplicationHandler<Event> for Shell {
                     o.app.choose(n);
                 }
             }
+            Event::Quit => return self.close(events),
             Event::Tray(n) => {
                 if let Some(o) = self.open.first_mut() {
                     o.app.choose_tray(n);
@@ -517,7 +565,7 @@ impl ApplicationHandler<Event> for Shell {
                     o.shown.clear();
                 }
             }
-            WindowEvent::CloseRequested if i == 0 => return events.exit(),
+            WindowEvent::CloseRequested if i == 0 => return self.close(events),
             WindowEvent::CloseRequested => {
                 let key = o.key.clone();
                 self.open[0].app.close_window(&key);
@@ -572,7 +620,17 @@ impl ApplicationHandler<Event> for Shell {
                     }
                 };
                 let at = o.pointer;
-                self.handle(i, Input::Wheel { at, by, unit });
+                if mods.primary() && o.app.zooms(at) {
+                    let pixels = if unit == WheelUnit::Lines { by.y * 40.0 } else { by.y };
+                    self.handle(i, Input::Zoom { at, by: (-pixels / 300.0).exp() });
+                } else {
+                    self.handle(i, Input::Wheel { at, by, unit });
+                }
+            }
+            // Two fingers on a trackpad.
+            WindowEvent::PinchGesture { delta, .. } if delta.is_finite() && delta > -1.0 => {
+                let at = o.pointer;
+                self.handle(i, Input::Zoom { at, by: 1.0 + delta });
             }
             WindowEvent::DroppedFile(file) => o.dropped.push(file),
             // One for each file.

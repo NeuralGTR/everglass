@@ -350,7 +350,7 @@ pub fn submenu<M: 'static>(t: &Theme, label: impl Into<String>, make: impl Fn() 
 }
 
 #[track_caller]
-fn line<M>(t: &Theme, label: impl Into<String>) -> El<M> {
+pub(crate) fn line<M>(t: &Theme, label: impl Into<String>) -> El<M> {
     let label = label.into();
     row()
         .fixed()
@@ -407,7 +407,7 @@ pub fn dialog<M>(t: &Theme, title: impl Into<String>, close: M, inside: El<M>) -
         .on_dismiss(close)
         .motion(Spring::snappy())
         .enter(Enter::scale(0.96))
-        .child(text(title).font_size(17.0).weight(650.0).role(Role::Heading))
+        .child(text(title).font_size(17.0).weight(650.0).heading(2))
         .child(inside);
     card.style.max_size.width = taffy::prelude::length(460.0_f32);
     card.style.flex_grow = 1.0;
@@ -434,6 +434,7 @@ pub fn toast<M>(t: &Theme, words: impl Into<String>) -> El<M> {
         .fill(t.text)
         .color(t.background)
         .role(Role::Status)
+        .live()
         .shadow(6.0, 20.0, Color::BLACK.with_alpha(0.3))
         .child(text(words));
     let mut el = row()

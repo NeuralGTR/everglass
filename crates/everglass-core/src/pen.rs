@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use kurbo::{Affine, Point, Rect, Shape, Size, Vec2};
+use kurbo::{Affine, Point, Rect, RoundedRectRadii, Shape, Size, Vec2};
 use peniko::Color;
 
 use crate::draw::{Drawing, Op, Paint, Words};
@@ -39,11 +39,11 @@ impl Pen<'_> {
         self.out.push(Op::Path { path: Arc::new(shape.to_path(0.05)), to: Affine::translate(self.at), width, color });
     }
     /// Fills a box with round corners.
-    pub fn fill_box(&mut self, rect: Rect, radius: f64, paint: Paint) {
-        self.out.push(Op::Fill { rect: rect + self.at, radius, paint });
+    pub fn fill_box(&mut self, rect: Rect, radius: impl Into<RoundedRectRadii>, paint: Paint) {
+        self.out.push(Op::Fill { rect: rect + self.at, radius: radius.into(), paint });
     }
     pub fn image(&mut self, image: &Image, rect: Rect) {
-        self.out.push(Op::Image { image: image.clone(), rect: rect + self.at, radius: 0.0 });
+        self.out.push(Op::Image { image: image.clone(), rect: rect + self.at, radius: 0.0.into() });
     }
     /// Writes one line. `at` is half way up it, and at its start, middle or end as `align` says. Gives how large it is.
     pub fn words(&mut self, at: Point, align: Align, size: f32, color: Color, words: &str) -> Size {
@@ -60,8 +60,8 @@ impl Pen<'_> {
         size
     }
     /// What `draw` draws is cut off at the edge of a box.
-    pub fn clip(&mut self, rect: Rect, radius: f64, draw: impl FnOnce(&mut Self)) {
-        self.out.push(Op::PushClip { rect: rect + self.at, radius });
+    pub fn clip(&mut self, rect: Rect, radius: impl Into<RoundedRectRadii>, draw: impl FnOnce(&mut Self)) {
+        self.out.push(Op::PushClip { rect: rect + self.at, radius: radius.into() });
         draw(self);
         self.out.push(Op::Pop);
     }

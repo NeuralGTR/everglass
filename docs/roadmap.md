@@ -6,20 +6,15 @@ An item is done when it has a test that can fail, an example in the gallery wher
 
 ## To do
 
-1. **More layout.** Corners and edges one by one, and text on one baseline.
-2. **The window.** Its smallest size, full screen, staying in front, and a question before it closes.
-3. **SVG files and pictures that move.**
-4. **Markdown.**
-5. **Selecting text by touch, and gestures of two fingers.**
-6. **Copying pictures.**
-7. **What only screen readers notice.** News read out by itself, levels of headings, the caret in a field.
-8. **Languages.** Words from files, plurals, dates and numbers.
-9. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
-10. **Installers and updates.** Signed packages, a new version fetched by the app.
-11. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
-12. **The web.**
-13. **Changing code without a restart.**
-14. **Video and custom shaders.**
+1. **SVG files and pictures that move.**
+2. **Markdown.**
+3. **Languages.** Words from files, plurals, dates and numbers.
+4. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
+5. **Installers and updates.** Signed packages, a new version fetched by the app.
+6. **System services.** One running copy, links that open the app, keys that work everywhere, starting with the computer.
+7. **The web.**
+8. **Changing code without a restart.**
+9. **Video and custom shaders.**
 
 ## Done since this list was made
 
@@ -32,3 +27,9 @@ An item is done when it has a test that can fail, an example in the gallery wher
 - **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, and `ui::DateField` with a calendar. Behind them, for any field: `on_commit` and `suggests`.
 - **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.
 - **Work that goes on**: `cx.work` sends many messages and can be stopped, `cx.every` comes back until it is stopped, `cx.after_quiet` waits for a pause. The step `until` waits for what they bring.
+- **Finer layout**: `corners`, `edge`, and `baseline` for words of different sizes in a row.
+- **The window**, `App::first_window`: title, size, smallest size, full screen, in front. `App::closing` asks before it closes.
+- **A menu for any text**: cut, copy, paste and select all on a right click or a long press. A resting finger selects word by word.
+- **Two fingers**, `on_zoom`, also from a trackpad and from the wheel with Command or Control. The step `zoom`.
+- **Copying pictures**, `cx.copy_image`.
+- **For screen readers**: `live`, `heading`, and every letter and the caret of a field. The code editor gives its text, not yet its letters.
