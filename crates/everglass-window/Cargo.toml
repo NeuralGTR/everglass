@@ -12,8 +12,9 @@ everglass-core.workspace = true
 everglass-paint = { workspace = true, features = ["gpu"] }
 accesskit_winit.workspace = true
 kurbo.workspace = true
-pollster = "0.4"
+pollster = "1.0"
 winit.workspace = true
+# The version vello_gpu draws with: the two share its types, so they move together (.github/dependabot.yml).
 wgpu = "30"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]

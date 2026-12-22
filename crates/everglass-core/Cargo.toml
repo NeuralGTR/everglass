@@ -16,7 +16,7 @@ parley.workspace = true
 peniko.workspace = true
 taffy.workspace = true
 # Fonts for runs without a screen, so a picture is the same on every machine.
-epaint_default_fonts = "0.36"
+epaint_default_fonts = "0.38"
 
 [lints]
 workspace = true

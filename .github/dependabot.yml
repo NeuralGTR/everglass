@@ -5,6 +5,9 @@ updates:
     schedule: { interval: weekly }
     groups:
       all: { patterns: ["*"] }
+    ignore:
+      # Shares its types with vello_gpu: goes up by hand, together with a vello_gpu that uses it.
+      - { dependency-name: wgpu, update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
