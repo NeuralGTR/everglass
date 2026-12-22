@@ -1,3 +1,5 @@
+use everglass_core::{Image, Pasted};
+
 /// The system's clipboard; the app's own where there is none to reach.
 #[derive(Default)]
 pub(crate) struct Clipboard {
@@ -31,6 +33,32 @@ impl Clipboard {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         return self.system()?.get_text().ok();
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        None
+    }
+}
+
+/// What an app that takes files and pictures is given: files that were copied, or a picture when there is no text with it.
+/// Spreadsheets and documents put a picture of their text beside it.
+impl Clipboard {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn thing(&mut self) -> Option<Pasted> {
+        if self.own.is_some() {
+            return None;
+        }
+        let c = self.system()?;
+        if let Some(files) = c.get().file_list().ok().filter(|f| !f.is_empty()) {
+            return Some(Pasted::Files(files));
+        }
+        if c.get_text().is_ok_and(|t| !t.is_empty()) {
+            return None;
+        }
+        let i = c.get_image().ok()?;
+        let (w, h) = (u32::try_from(i.width).ok()?, u32::try_from(i.height).ok()?);
+        Image::from_rgba(w, h, i.bytes.into_owned()).map(Pasted::Picture)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    pub fn thing(&mut self) -> Option<Pasted> {
         None
     }
 }

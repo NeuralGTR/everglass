@@ -1,6 +1,6 @@
 //! A window whose app draws behind its title bar. Only macOS has it so far; elsewhere the title bar stays.
 
-use kurbo::Size;
+use kurbo::{Point, Size};
 use winit::window::{Window, WindowAttributes};
 
 #[cfg(target_os = "macos")]
@@ -14,15 +14,35 @@ pub fn merge(attributes: WindowAttributes) -> WindowAttributes {
     attributes
 }
 
+#[cfg(target_os = "macos")]
+fn system_window(window: &Window, main: objc2_foundation::MainThreadMarker) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    // Its id is where it is in memory.
+    let id = u64::from(window.id());
+    let all = objc2_app_kit::NSApplication::sharedApplication(main).windows();
+    all.iter().find(|w| std::ptr::from_ref::<objc2_app_kit::NSWindow>(w) as u64 == id)
+}
+
+/// Where the mouse is in the window, also while another app drags something over it and tells nothing. None where the
+/// system isn't asked.
+#[cfg(target_os = "macos")]
+pub fn mouse(window: &Window) -> Option<Point> {
+    let w = system_window(window, objc2_foundation::MainThreadMarker::new()?)?;
+    // It counts up from the bottom.
+    let (at, tall) = (w.mouseLocationOutsideOfEventStream(), window.inner_size().to_logical::<f64>(window.scale_factor()).height);
+    Some(Point::new(at.x, tall - at.y))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mouse(_: &Window) -> Option<Point> {
+    None
+}
+
 /// An empty toolbar makes the title bar as tall as the apps of the system have it, with the buttons in its middle.
 #[cfg(target_os = "macos")]
 pub fn center_buttons(window: &Window) {
-    use objc2_app_kit::{NSApplication, NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowToolbarStyle};
+    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSToolbar, NSWindowToolbarStyle};
     let Some(main) = objc2_foundation::MainThreadMarker::new() else { return };
-    // Its id is where it is in memory.
-    let id = u64::from(window.id());
-    let all = NSApplication::sharedApplication(main).windows();
-    if let Some(w) = all.iter().find(|w| std::ptr::from_ref::<NSWindow>(w) as u64 == id) {
+    if let Some(w) = system_window(window, main) {
         w.setToolbar(Some(&NSToolbar::new(main)));
         w.setToolbarStyle(NSWindowToolbarStyle::Unified);
         w.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);

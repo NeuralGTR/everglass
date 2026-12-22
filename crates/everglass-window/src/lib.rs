@@ -151,11 +151,16 @@ struct Open {
     touches: Touches,
     /// Files being let go over the window, which come one by one.
     dropped: Vec<std::path::PathBuf>,
+    /// Files are held over the window.
+    held: bool,
     next_pulse: Instant,
 }
 
 /// Between two frames of something that only pulses.
 const PULSE: Duration = Duration::from_millis(50);
+
+/// Between two looks at where held files are.
+const HOLD: Duration = Duration::from_millis(50);
 
 struct Shell {
     name: String,
@@ -212,6 +217,7 @@ impl Open {
             last_click: None,
             touches: Touches::default(),
             dropped: Vec::new(),
+            held: false,
             next_pulse: Instant::now(),
         };
         // What came before there was a window woke no one.
@@ -372,10 +378,14 @@ impl Shell {
         if let Some(t) = o.app.take_copied() {
             self.clipboard.set(t);
         }
-        if o.app.take_paste_request()
-            && let Some(t) = self.clipboard.get()
-        {
-            o.app.handle(Input::Paste(t));
+        if o.app.take_paste_request() {
+            let thing = o.app.takes_things().then(|| self.clipboard.thing()).flatten().map(Input::PasteThing);
+            if let Some(input) = thing.or_else(|| self.clipboard.get().map(Input::Paste)) {
+                if let Some(watch) = self.watch.as_mut().filter(|_| matches!(input, Input::PasteThing(_))) {
+                    watch(&mut *o.app, &input);
+                }
+                o.app.handle(input);
+            }
         }
         for url in o.app.take_opened() {
             system::open(&url);
@@ -388,8 +398,9 @@ impl Shell {
             events.exit();
         }
         let timer = o.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
+        let held = self.open.iter().any(|o| o.held).then(|| Instant::now() + HOLD);
         let retries = self.open.iter_mut().filter_map(Open::wake);
-        let again = retries.chain(timer).min();
+        let again = retries.chain(timer).chain(held).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -434,6 +445,10 @@ impl ApplicationHandler<Event> for Shell {
             for o in &mut self.open {
                 o.app.tick(now);
                 o.missed = false;
+                // The system says that files are there, not where they go.
+                if o.held {
+                    o.app.handle(Input::Over(title_bar::mouse(&o.window)));
+                }
             }
             self.follow(events);
         }
@@ -478,7 +493,8 @@ impl ApplicationHandler<Event> for Shell {
         for i in 0..self.open.len() {
             let files = std::mem::take(&mut self.open[i].dropped);
             if !files.is_empty() {
-                let at = self.open[i].pointer;
+                self.open[i].held = false;
+                let at = title_bar::mouse(&self.open[i].window);
                 self.handle(i, Input::Drop { at, files });
                 self.follow(events);
             }
@@ -559,6 +575,17 @@ impl ApplicationHandler<Event> for Shell {
                 self.handle(i, Input::Wheel { at, by, unit });
             }
             WindowEvent::DroppedFile(file) => o.dropped.push(file),
+            // One for each file.
+            WindowEvent::HoveredFile(_) => {
+                if !std::mem::replace(&mut o.held, true) {
+                    let at = title_bar::mouse(&o.window);
+                    self.handle(i, Input::Over(at));
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                o.held = false;
+                self.handle(i, Input::OverEnd);
+            }
             WindowEvent::Touch(t) => {
                 let p = t.location.to_logical::<f64>(scale);
                 o.touches.touch(t.id, t.phase, Point::new(p.x, p.y), now, &mut *o.app);
@@ -569,7 +596,9 @@ impl ApplicationHandler<Event> for Shell {
                 self.handle(i, Input::Text(t));
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
-                let command = mods.ctrl && !mods.alt || mods.meta;
+                // Option writes letters on a Mac; elsewhere Alt alone is for shortcuts, and AltGr comes with Control or as itself.
+                let alone = mods.alt && !mods.ctrl && !cfg!(target_os = "macos");
+                let command = mods.ctrl && !mods.alt || mods.meta || alone;
                 let writes = event.text.as_ref().is_some_and(|t| !t.chars().any(char::is_control));
                 let named = key(&event.logical_key);
                 if cfg!(debug_assertions) && named == Some(Key::Char('i')) && mods.primary() && mods.shift {
@@ -604,8 +633,10 @@ fn key(k: &WinitKey) -> Option<Key> {
             NamedKey::End => Key::End,
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
+            NamedKey::Insert => Key::Insert,
             NamedKey::Space => Key::Char(' '),
-            _ => return None,
+            // F1 to F24.
+            other => Key::F(format!("{other:?}").strip_prefix('F')?.parse().ok()?),
         },
         WinitKey::Character(c) => Key::Char(c.to_lowercase().chars().next()?),
         _ => return None,

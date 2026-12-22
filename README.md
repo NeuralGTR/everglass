@@ -97,7 +97,9 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
-| Several windows, menu bar, tray, file dialogs, notifications, dropped files | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
+| Something that isn't a field taking what is typed and pasted, and knowing how many letters fit, as a terminal needs | works |
+| Files and pictures pasted; files dropped, and shown where they would go while held | tested without a window; not yet tried by hand. No dropped files on Wayland |
+| Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers | connected through AccessKit; not yet tried with each reader |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |
 | macOS | runs |

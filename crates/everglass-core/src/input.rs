@@ -1,5 +1,7 @@
 use kurbo::{Point, Vec2};
 
+use crate::image::Image;
+
 /// Something the user (or an agent, or a test) did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
@@ -15,9 +17,13 @@ pub enum Input {
     Up(Point),
     /// The other mouse button, or a long press.
     Context(Point),
+    /// Files are held over the window. Without a place the system didn't say where.
+    Over(Option<Point>),
+    /// They were taken away again.
+    OverEnd,
     /// Files were let go over the window.
     Drop {
-        at: Point,
+        at: Option<Point>,
         files: Vec<std::path::PathBuf>,
     },
     Wheel {
@@ -35,6 +41,17 @@ pub enum Input {
     Preedit(String),
     /// The clipboard's text, handed over after the app asked to paste.
     Paste(String),
+    /// The clipboard's files or picture, for an element with [`El::on_paste`](crate::El::on_paste).
+    PasteThing(Pasted),
+}
+
+/// What was pasted, when it isn't text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pasted {
+    /// Copied in the system's file window.
+    Files(Vec<std::path::PathBuf>),
+    /// Copied from another app, or a picture of the screen.
+    Picture(Image),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +77,9 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    Insert,
+    /// F1 is `F(1)`.
+    F(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,7 +133,11 @@ impl Key {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
+            "insert" => Key::Insert,
             "space" => Key::Char(' '),
+            f if f.strip_prefix('f').and_then(|n| n.parse().ok()).is_some_and(|n: u8| (1..=24).contains(&n)) => {
+                Key::F(f[1..].parse().ok()?)
+            }
             other => {
                 let mut c = other.chars();
                 let key = Key::Char(c.next()?);

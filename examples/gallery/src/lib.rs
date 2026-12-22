@@ -1,5 +1,5 @@
 //! Every ready-made control, and what else an app can use: popups, menus, pictures, glass, selecting, dragging, files,
-//! a second window, a menu bar and the tray.
+//! typing without a field, a second window, a menu bar and the tray.
 
 use std::path::PathBuf;
 
@@ -20,6 +20,13 @@ pub struct Gallery {
     followed: String,
     picture: Image,
     pin: String,
+    /// Files are held over the list.
+    held: bool,
+    pasted: Option<Image>,
+    note: String,
+    /// What was typed on the screen, and how many letters fit there.
+    typed: String,
+    room: (usize, usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +43,13 @@ pub enum Msg {
     Quiet,
     Pick,
     Files(Vec<PathBuf>),
+    Held(bool),
+    Paste(Pasted),
+    Note(String),
+    Name(&'static str),
+    Typed(String),
+    Back,
+    Room(usize, usize),
     Side(f64),
     Settings(bool),
     Follow(String),
@@ -44,6 +58,7 @@ pub enum Msg {
 }
 
 const FRUIT: [&str; 4] = ["Apple", "Banana", "Cherry", "Damson"];
+const PEOPLE: [&str; 2] = ["@Ada", "@Grace Hopper"];
 
 impl Default for Gallery {
     fn default() -> Self {
@@ -79,6 +94,11 @@ impl Default for Gallery {
             followed: String::new(),
             picture: Image::from_rgba(w, h, pixels).expect("as many pixels as its size says"),
             pin: String::new(),
+            held: false,
+            pasted: None,
+            note: String::new(),
+            typed: String::new(),
+            room: (0, 0),
         }
     }
 }
@@ -115,6 +135,20 @@ impl App for Gallery {
                     cx.notify("Files added", format!("{} on the list", self.files.len()));
                 }
             }
+            Msg::Held(yes) => self.held = yes,
+            Msg::Paste(Pasted::Files(f)) => self.update(Msg::Files(f), cx),
+            Msg::Paste(Pasted::Picture(p)) => self.pasted = Some(p),
+            Msg::Note(s) => self.note = s,
+            Msg::Name(name) => {
+                cx.insert("note", move |before, after| {
+                    let start = if before.is_empty() || before.ends_with(' ') { "" } else { " " };
+                    format!("{start}{name}{}", if after.starts_with(' ') { "" } else { " " })
+                });
+                cx.focus("note");
+            }
+            Msg::Typed(s) => self.typed.push_str(&s),
+            Msg::Back => drop(self.typed.pop()),
+            Msg::Room(wide, tall) => self.room = (wide, tall),
             Msg::Side(by) => self.side = (self.side + by).clamp(180.0, 420.0),
             Msg::Settings(yes) => self.settings = yes,
             Msg::Follow(to) => self.followed = to,
@@ -162,11 +196,12 @@ impl App for Gallery {
             .wrap()
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
-            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Log"], self.tab, Msg::Tab));
+            .child(ui::tabs(t, &["Controls", "Pictures", "Text", "Keys", "Log"], self.tab, Msg::Tab));
         let page = match self.tab {
             0 => self.controls(env),
             1 => self.pictures(env),
             2 => self.words(env),
+            3 => self.keys(env),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);
@@ -283,12 +318,19 @@ impl Gallery {
             .min_h(90.0)
             .p(16.0)
             .radius(14.0)
-            .border(1.5, t.border)
+            .border(1.5, if self.held { t.accent } else { t.border })
             .on_drop(Msg::Files)
+            .on_files_over(Msg::Held)
             .context_menu(move || ui::menu(&theme).label("Files").child(ui::menu_item(&theme, "Clear the list", Msg::Ask(true))))
+            .gap(10.0)
+            .maybe(self.pasted.as_ref().map(|p| image(p).label("The pasted picture").max_h(120.0).radius(8.0)))
             .child(text(list).color(t.muted));
         let columns = if env.class() == SizeClass::Compact { 1 } else { 2 };
-        page().child(buttons).child(grid(columns).gap(16.0).align(Align::Start).child(choices).child(numbers)).child(files)
+        page()
+            .on_paste(Msg::Paste)
+            .child(buttons)
+            .child(grid(columns).gap(16.0).align(Align::Start).child(choices).child(numbers))
+            .child(files)
     }
 
     fn pictures(&self, env: &Env) -> El<Msg> {
@@ -315,6 +357,45 @@ impl Gallery {
                 .child(swatch("Down", 90.0, [(0.0, pink), (1.0, blue)]))
                 .child(swatch("Aslant", 45.0, [(0.2, blue), (0.8, t.surface)])),
         )
+    }
+
+    /// A field with names that go as one, and a screen that takes every key.
+    fn keys(&self, env: &Env) -> El<Msg> {
+        let t = &env.theme;
+        let note = input(&self.note)
+            .key("note")
+            .label("Note")
+            .placeholder("Write to someone")
+            .whole_words(PEOPLE.map(String::from))
+            .on_input(Msg::Note)
+            .target()
+            .p(10.0)
+            .radius(9.0)
+            .fill(t.raised)
+            .border(1.0, t.border);
+        let names = row().gap(8.0).wrap().children(PEOPLE.map(|p| ui::button(t, p, Msg::Name(p))));
+        let (wide, tall) = self.room;
+        let screen = col()
+            .key("screen")
+            .role(Role::Terminal)
+            .label("A screen that takes every key")
+            .align(Align::Stretch)
+            .h(180.0)
+            .fixed()
+            .p(12.0)
+            .radius(12.0)
+            .fill(t.surface)
+            .mono()
+            .on_letters(Msg::Room)
+            .on_text(Msg::Typed)
+            .on_key(|key, _| match key {
+                Key::Enter => Some(Msg::Typed("\n".into())),
+                Key::Backspace => Some(Msg::Back),
+                _ => None,
+            })
+            .clip()
+            .child(rich(vec![Span::new(&self.typed), Span::new(" ").behind(t.text)]).key("typed").mono());
+        page().child(note).child(names).child(screen).child(text(format!("{wide} by {tall} letters fit")).color(t.muted))
     }
 
     fn words(&self, env: &Env) -> El<Msg> {

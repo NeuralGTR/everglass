@@ -10,7 +10,7 @@ use taffy::prelude::*;
 
 use crate::draw::Paint;
 use crate::image::Image;
-use crate::input::{Key, Mods};
+use crate::input::{Key, Mods, Pasted};
 use crate::motion::Spring;
 
 /// The place in the app's code that made an element.
@@ -39,6 +39,8 @@ pub struct Span {
     pub color: Option<Color>,
     /// The fill and edge of a small box behind it, as code in a sentence has.
     pub chip: Option<(Color, Color)>,
+    /// What is painted behind it, as tall as the line.
+    pub behind: Option<Color>,
     /// Where pressing it leads.
     pub link: Option<String>,
 }
@@ -54,6 +56,7 @@ impl Span {
             strike: false,
             color: None,
             chip: None,
+            behind: None,
             link: None,
         }
     }
@@ -84,6 +87,11 @@ impl Span {
     /// Puts a small box behind it, and makes it a little smaller, as code in a sentence is shown.
     pub fn chip(mut self, fill: Color, edge: Color) -> Self {
         self.chip = Some((fill, edge));
+        self
+    }
+    /// Paints this behind it, as tall as its line: a marker, or the cursor of a terminal.
+    pub fn behind(mut self, c: Color) -> Self {
+        self.behind = Some(c);
         self
     }
     /// Opens this web address in the browser, unless the text has an [`El::on_link`].
@@ -279,6 +287,12 @@ pub struct El<M> {
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
+    pub(crate) on_files_over: Option<Rc<dyn Fn(bool) -> M>>,
+    pub(crate) on_paste: Option<Rc<dyn Fn(Pasted) -> M>>,
+    pub(crate) on_text: Option<Rc<dyn Fn(String) -> M>>,
+    pub(crate) on_letters: Option<Rc<dyn Fn(usize, usize) -> M>>,
+    /// Words of a field that Backspace takes as one.
+    pub(crate) whole: Vec<String>,
     pub(crate) on_key: Option<OnKey<M>>,
     pub(crate) range: Option<Range>,
     pub(crate) on_set: Option<Rc<dyn Fn(f64) -> M>>,
@@ -346,6 +360,11 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         on_hover: None,
         on_drag: None,
         on_drop: None,
+        on_files_over: None,
+        on_paste: None,
+        on_text: None,
+        on_letters: None,
+        whole: Vec::new(),
         on_key: None,
         range: None,
         on_set: None,
@@ -847,6 +866,34 @@ impl<M> El<M> {
         self.on_drop = Some(Rc::new(f));
         self
     }
+    /// Files are held over it (true), or were let go or taken away (false). For an element with [`on_drop`](Self::on_drop),
+    /// or one around it, to show where they would go.
+    pub fn on_files_over(mut self, f: impl Fn(bool) -> M + 'static) -> Self {
+        self.on_files_over = Some(Rc::new(f));
+        self
+    }
+    /// Files or a picture were pasted while the keyboard is on it or in it. Text still goes to the field.
+    pub fn on_paste(mut self, f: impl Fn(Pasted) -> M + 'static) -> Self {
+        self.on_paste = Some(Rc::new(f));
+        self
+    }
+    /// Takes the keyboard, and what is typed and pasted, for something that isn't a field: a terminal, a game. Keys that
+    /// write nothing go to [`on_key`](Self::on_key).
+    pub fn on_text(mut self, f: impl Fn(String) -> M + 'static) -> Self {
+        self.on_text = Some(Rc::new(f));
+        self
+    }
+    /// How many letters of its own font fit in it, side by side and line under line: when it first appears and whenever
+    /// that changes. For fonts whose letters are all as wide.
+    pub fn on_letters(mut self, f: impl Fn(usize, usize) -> M + 'static) -> Self {
+        self.on_letters = Some(Rc::new(f));
+        self
+    }
+    /// Words of a field that Backspace takes away as one, with the space after them: a person's or a file's name.
+    pub fn whole_words(mut self, words: impl IntoIterator<Item = String>) -> Self {
+        self.whole = words.into_iter().collect();
+        self
+    }
     /// Keys, while the keyboard is on it or in it. None lets the key go on to do what it does.
     pub fn on_key(mut self, f: impl Fn(&Key, Mods) -> Option<M> + 'static) -> Self {
         self.on_key = Some(Rc::new(f));
@@ -932,6 +979,22 @@ impl<M> El<M> {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Vec<PathBuf>) -> N>
         });
+        let on_files_over = self.on_files_over.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
+        });
+        let on_paste = self.on_paste.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Pasted) -> N>
+        });
+        let on_text = self.on_text.map(|g| {
+            let f = f.clone();
+            Rc::new(move |v| f(g(v))) as Rc<dyn Fn(String) -> N>
+        });
+        let on_letters = self.on_letters.map(|g| {
+            let f = f.clone();
+            Rc::new(move |x, y| f(g(x, y))) as Rc<dyn Fn(usize, usize) -> N>
+        });
         let on_set = self.on_set.map(|g| {
             let f = f.clone();
             Rc::new(move |v| f(g(v))) as Rc<dyn Fn(f64) -> N>
@@ -952,6 +1015,11 @@ impl<M> El<M> {
             on_hover,
             on_drag,
             on_drop,
+            on_files_over,
+            on_paste,
+            on_text,
+            on_letters,
+            whole: self.whole,
             on_key,
             on_set,
             tooltip: self.tooltip,

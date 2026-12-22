@@ -13,7 +13,7 @@ use kurbo::{Affine, Point, Rect, Size, Vec2};
 use peniko::Color;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
-use crate::app::{App, Cx, Effect, Env, Fonts, Notice, Proxy, Shared};
+use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Notice, Proxy, Shared};
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
 use crate::edit::{DOT, Edit, Outcome};
 use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Source, Span};
@@ -67,6 +67,8 @@ pub(crate) struct State {
     rows: Vec<f32>,
     pub open: Option<Open>,
     pub hovered: bool,
+    /// How many letters it was last told fit in it.
+    letters: Option<(usize, usize)>,
     edit: Edit,
     motion: Option<Motion>,
     seen: bool,
@@ -117,6 +119,8 @@ pub struct NodeInfo {
     pub visible: Rect,
     pub source: Source,
     pub pressable: bool,
+    /// What is typed goes into it while it is focused.
+    pub takes_text: bool,
     pub focused: bool,
     pub disabled: bool,
     pub checked: Option<bool>,
@@ -176,11 +180,13 @@ pub trait Drive {
     fn under(&mut self, at: Point) -> Vec<u64>;
     /// Scrolls whatever it is in until it can be seen.
     fn reveal(&mut self, id: u64);
-    /// Where the caret is, for an input method's window.
+    /// Where text goes that is typed now, for an input method's window. None when it goes nowhere.
     fn caret(&mut self) -> Option<Rect>;
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>);
     fn take_copied(&mut self) -> Option<String>;
     fn take_paste_request(&mut self) -> bool;
+    /// Whether files or a picture could be pasted where the keyboard is.
+    fn takes_things(&mut self) -> bool;
     fn take_opened(&mut self) -> Vec<String>;
     fn quitting(&self) -> bool;
     /// What the mouse pointer should look like.
@@ -247,6 +253,9 @@ pub struct Runtime<A: App> {
     inspect: bool,
     want_focus: Option<String>,
     want_reveal: Option<String>,
+    want_insert: Vec<Insert>,
+    /// What files are held over.
+    over: Option<u64>,
     /// The menus and dialogs that are open, and where the keyboard was before each.
     fronts: Vec<(u64, Option<u64>)>,
     /// Popups and tooltips, laid out beside everything else.
@@ -311,6 +320,8 @@ impl<A: App> Runtime<A> {
             inspect: false,
             want_focus: None,
             want_reveal: None,
+            want_insert: Vec::new(),
+            over: None,
             fronts: Vec::new(),
             loose: Vec::new(),
         }
@@ -332,6 +343,7 @@ impl<A: App> Runtime<A> {
             asks: Vec::new(),
             focus: None,
             reveal: None,
+            inserts: Vec::new(),
         }
     }
 
@@ -344,6 +356,7 @@ impl<A: App> Runtime<A> {
         drop(s);
         self.want_focus = cx.focus.or(self.want_focus.take());
         self.want_reveal = cx.reveal.or(self.want_reveal.take());
+        self.want_insert.extend(cx.inserts);
         self.dirty = true;
         self.redraw = true;
     }
@@ -361,10 +374,54 @@ impl<A: App> Runtime<A> {
 
     /// Builds and lays out the view again when something changed.
     pub(crate) fn refresh(&mut self) {
-        let version = self.shared.borrow().version;
-        if !self.dirty && version == self.version {
-            return;
+        // What the app is told about its layout may change it: a few times at most.
+        for _ in 0..4 {
+            let version = self.shared.borrow().version;
+            if !self.dirty && version == self.version {
+                return;
+            }
+            self.rebuild(version);
+            self.insert_wanted();
+            self.tell_letters();
         }
+    }
+
+    /// Writes what the app asked for at the caret of its fields.
+    fn insert_wanted(&mut self) {
+        while !self.want_insert.is_empty() {
+            let (key, words) = self.want_insert.remove(0);
+            let field = |n: &Node<A::Msg>| n.el.key.as_deref() == Some(&key) && !n.disabled;
+            let Some(i) = self.nodes.iter().position(field) else { continue };
+            let Kind::Input { value, .. } = &self.nodes[i].el.kind else { continue };
+            let Some(r) = self.states.get(&self.nodes[i].id).map(|s| s.edit.range(value)) else { continue };
+            let new = words(&value[..r.start], &value[r.end..]);
+            // The next one goes after it, once the app has taken this.
+            return self.write(i, &new, false);
+        }
+    }
+
+    /// Tells elements how many letters fit in them, when that changed.
+    fn tell_letters(&mut self) {
+        let mut told = Vec::new();
+        for i in 0..self.nodes.len() {
+            let n = &self.nodes[i];
+            let Some(f) = &n.el.on_letters else { continue };
+            let (wide, tall) = self.shared.borrow_mut().text.letter(&n.el.look, self.env.text_scale);
+            let room = inner(n);
+            // A letter that fits to a hair fits.
+            let fits = |room: f64, one: f64| (room / one.max(1.0) + 0.001).floor().max(0.0) as usize;
+            let now = (fits(room.width(), wide), fits(room.height(), tall));
+            if let Some(s) = self.states.get_mut(&n.id)
+                && s.letters != Some(now)
+            {
+                s.letters = Some(now);
+                told.push(f(now.0, now.1));
+            }
+        }
+        told.into_iter().for_each(|m| self.send(m));
+    }
+
+    fn rebuild(&mut self, version: u64) {
         self.version = version;
         self.redraw = true;
         self.shared.borrow_mut().text.next_frame();
@@ -773,6 +830,7 @@ impl<A: App> Runtime<A> {
                 Kind::Input { value, multiline, .. } => {
                     let layout = text.layout(&ask(node, env), multiline.then_some(width));
                     if let Some(s) = states.get_mut(&node.id) {
+                        s.edit.whole.clone_from(&node.el.whole);
                         s.edit.masked = node.el.secret;
                         s.edit.settle(value, &layout);
                     }
@@ -935,6 +993,8 @@ impl<A: App> Runtime<A> {
                 || e.on_drag.is_some()
                 || e.on_hover.is_some()
                 || e.on_drop.is_some()
+                || e.on_files_over.is_some()
+                || e.on_text.is_some()
                 || e.moves_window
                 || e.tooltip.is_some();
             solid && !e.passive && n.rect.contains(p) && n.clip.contains(p)
@@ -1062,8 +1122,50 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// The element that isn't a field but takes what is typed.
+    fn typist(&self) -> Option<usize> {
+        self.index(self.focused?).filter(|i| self.nodes[*i].el.on_text.is_some() && !self.nodes[*i].disabled)
+    }
+
+    /// What takes a pasted file or picture.
+    fn paster(&self) -> Option<usize> {
+        self.up(self.index(self.focused?)?, |n| n.el.on_paste.is_some()).filter(|i| !self.nodes[*i].disabled)
+    }
+
+    /// What takes files that are let go here. When the system doesn't say where, only one thing in front may.
+    fn taker(&self, at: Option<Point>) -> Option<usize> {
+        let takes = |n: &Node<A::Msg>| n.el.on_drop.is_some() && !n.disabled;
+        if let Some(at) = at {
+            return self.hit(at).and_then(|i| self.up(i, takes));
+        }
+        let front = self.front().map(|f| self.nodes[f].id);
+        let inside = |i: usize| front.is_none_or(|id| self.up(i, |n| n.id == id).is_some());
+        let mut all = (0..self.nodes.len()).filter(|i| takes(&self.nodes[*i]) && inside(*i));
+        all.next().filter(|_| all.next().is_none())
+    }
+
+    fn hold_over(&mut self, now: Option<usize>) {
+        let now = now.and_then(|i| self.up(i, |n| n.el.on_files_over.is_some())).map(|i| self.nodes[i].id);
+        if now == self.over {
+            return;
+        }
+        for (id, on) in [(std::mem::replace(&mut self.over, now), false), (now, true)] {
+            if let Some(f) = id.and_then(|id| self.index(id)).and_then(|i| self.nodes[i].el.on_files_over.clone()) {
+                self.send(f(on));
+            }
+        }
+    }
+
     fn type_text(&mut self, new: &str, typed: bool) {
-        let Some(i) = self.field() else { return };
+        if let Some(i) = self.field() {
+            self.write(i, new, typed);
+        } else if let Some(f) = self.typist().and_then(|i| self.nodes[i].el.on_text.clone()).filter(|_| !new.is_empty()) {
+            self.send(f(new.to_owned()));
+        }
+    }
+
+    /// Writes where the caret of a field is.
+    fn write(&mut self, i: usize, new: &str, typed: bool) {
         let Kind::Input { value, multiline, .. } = &self.nodes[i].el.kind else { return };
         let clean: String = new.chars().filter(|c| !c.is_control() || (*multiline && matches!(c, '\n' | '\t'))).collect();
         let (value, id) = (value.clone(), self.nodes[i].id);
@@ -1165,6 +1267,9 @@ impl<A: App> Runtime<A> {
                     self.effect(Effect::Copy(words));
                 }
                 return;
+            }
+            Key::Char('v') if mods.primary() && (self.typist().is_some() || self.paster().is_some()) => {
+                return self.effect(Effect::Paste);
             }
             Key::Char('a') if mods.primary() && self.field().is_none() => return self.select_all(),
             _ => {}
@@ -1394,6 +1499,9 @@ impl<A: App> Runtime<A> {
                     fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
                 }
                 let words = Words { layout: layout.clone(), at: origin };
+                for (b, fill) in words.marks() {
+                    fill_with(c, b, 0.0, fill);
+                }
                 for (b, fill, edge) in words.chips() {
                     fill_with(c, b, 5.0, fill);
                     c.push(Op::Stroke { rect: b, radius: 5.0, width: 1.0, color: edge });
@@ -1530,7 +1638,11 @@ pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
-    !n.disabled && (pressable(n) || matches!(n.el.kind, Kind::Input { .. }) || n.el.on_set.is_some())
+    !n.disabled && (pressable(n) || takes_text(n) || n.el.on_set.is_some())
+}
+
+pub(crate) fn takes_text<M>(n: &Node<M>) -> bool {
+    matches!(n.el.kind, Kind::Input { .. }) || n.el.on_text.is_some()
 }
 
 /// The box its text is in: without padding and border.
@@ -1636,9 +1748,17 @@ impl<A: App> Drive for Runtime<A> {
                 self.refresh();
             }
             Input::Drop { at, files } => {
-                let to = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drop.is_some() && !n.disabled));
-                if let Some(f) = to.and_then(|i| self.nodes[i].el.on_drop.clone()) {
+                let f = self.taker(at).and_then(|i| self.nodes[i].el.on_drop.clone());
+                self.hold_over(None);
+                if let Some(f) = f {
                     self.send(f(files));
+                }
+            }
+            Input::Over(at) => self.hold_over(self.taker(at)),
+            Input::OverEnd => self.hold_over(None),
+            Input::PasteThing(p) => {
+                if let Some(f) = self.paster().and_then(|i| self.nodes[i].el.on_paste.clone()) {
+                    self.send(f(p));
                 }
             }
             Input::Wheel { at, by, unit } => {
@@ -1875,6 +1995,10 @@ impl<A: App> Drive for Runtime<A> {
 
     fn caret(&mut self) -> Option<Rect> {
         self.refresh();
+        if let Some(i) = self.typist() {
+            let r = inner(&self.nodes[i]);
+            return Some(Rect::from_origin_size(r.origin(), (1.5, r.height().min(20.0))));
+        }
         let i = self.field()?;
         let n = &self.nodes[i];
         let b = self.states.get(&n.id)?.edit.selection.focus().geometry(n.shown.as_ref()?, 1.5);
@@ -1891,6 +2015,11 @@ impl<A: App> Drive for Runtime<A> {
 
     fn take_paste_request(&mut self) -> bool {
         !self.take_effects(|e| if e == Effect::Paste { Ok(()) } else { Err(e) }).is_empty()
+    }
+
+    fn takes_things(&mut self) -> bool {
+        self.refresh();
+        self.paster().is_some()
     }
 
     fn take_opened(&mut self) -> Vec<String> {

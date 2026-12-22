@@ -17,6 +17,10 @@ pub(crate) struct Edit {
     typing: bool,
     /// The field shows a dot for every character.
     pub masked: bool,
+    /// Words that Backspace takes as one.
+    pub whole: Vec<String>,
+    /// It was laid out before. A field that comes with text starts with its caret at the end.
+    settled: bool,
     /// Where the caret goes once the new text is laid out.
     pub pending: Option<Range<usize>>,
 }
@@ -71,6 +75,9 @@ impl Edit {
         if let Some((r, text)) = &self.composing {
             self.selection = at(r.start + text.len()).into();
             return;
+        }
+        if !std::mem::replace(&mut self.settled, true) && self.pending.is_none() {
+            self.pending = Some(value.len()..value.len());
         }
         self.selection = match self.pending.take() {
             Some(r) => {
@@ -130,6 +137,19 @@ impl Edit {
         Outcome::Changed(format!("{}{}", &value[..r.start], &value[r.end..]), r.start)
     }
 
+    /// Where one of the words that go as one starts, when it, or the space after it, ends at the caret.
+    fn whole_before(&self, value: &str) -> Option<usize> {
+        let at = self.caret(value);
+        let before = &value[..at];
+        let ends = !value[at..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-'));
+        let starts = |head: &str| head.is_empty() || head.ends_with(|c: char| c.is_whitespace() || c == '(');
+        let in_front = |text: &str| {
+            let heads = self.whole.iter().filter_map(|w| text.strip_suffix(w.as_str()));
+            heads.filter(|h| h.len() < text.len() && starts(h)).map(str::len).min()
+        };
+        in_front(before).filter(|_| ends).or_else(|| in_front(before.strip_suffix(' ')?))
+    }
+
     pub fn key(&mut self, value: &str, layout: &TextLayout, multiline: bool, key: &Key, m: Mods) -> Outcome {
         let s = self.selection;
         let shown = self.in_shown(value, value.len());
@@ -150,6 +170,11 @@ impl Edit {
             Key::Down => s.line_end(layout, m.shift),
             Key::Home => s.line_start(layout, m.shift),
             Key::End => s.line_end(layout, m.shift),
+            Key::Backspace if s.is_collapsed() && !line && !m.word() && self.whole_before(value).is_some() => {
+                let (from, to) = (self.whole_before(value).unwrap_or_default(), self.caret(value));
+                self.remember(value, false);
+                return Outcome::Changed(format!("{}{}", &value[..from], &value[to..]), from);
+            }
             Key::Backspace => {
                 let to = match () {
                     () if line => s.line_start(layout, true),

@@ -11,7 +11,8 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Drive, Env, Finding, Input, Item, Key, Menu, NodeInfo, Notice, PaintMode, Point, Role, Size, Theme, Vec2, WheelUnit,
+    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Theme, Vec2,
+    WheelUnit,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -181,7 +182,7 @@ impl Session {
         match found.as_slice() {
             [one] => Ok((*one).clone()),
             [] => {
-                let mut near: Vec<String> = nodes.iter().filter(|n| n.pressable || n.value.is_some()).map(|n| format!("  {n}")).collect();
+                let mut near: Vec<String> = nodes.iter().filter(|n| n.pressable || n.takes_text).map(|n| format!("  {n}")).collect();
                 near.truncate(20);
                 Err(format!("Nothing matches {s}. What can be used:\n{}", near.join("\n")))
             }
@@ -208,7 +209,7 @@ impl Session {
             let at = Point::new(v.x0 + v.width() * x, v.y0 + v.height() * y);
             // A press on something inside it counts, unless that takes the press for itself.
             let under = self.app().under(at);
-            let first = under.iter().find(|u| **u == id || nodes.iter().any(|k| k.id == **u && (k.pressable || k.value.is_some())));
+            let first = under.iter().find(|u| **u == id || nodes.iter().any(|k| k.id == **u && (k.pressable || k.takes_text)));
             if first == Some(&id) || !n.pressable && under.contains(&id) {
                 return Ok((n, at));
             }
@@ -307,7 +308,17 @@ impl Session {
             }
             Step::Drop(s, files) => {
                 let (_, at) = self.reach(s)?;
-                self.app().handle(Input::Drop { at, files: files.iter().map(Into::into).collect() });
+                self.app().handle(Input::Drop { at: Some(at), files: files.iter().map(Into::into).collect() });
+            }
+            Step::Over(Some(s)) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Over(Some(at)));
+            }
+            Step::Over(None) => self.app().handle(Input::OverEnd),
+            Step::PasteFiles(files) => self.paste(Pasted::Files(files.iter().map(Into::into).collect()))?,
+            Step::PastePicture(file) => {
+                let bytes = std::fs::read(file).map_err(|e| format!("Can't read {file}: {e}."))?;
+                self.paste(Pasted::Picture(Image::decode(&bytes)?))?;
             }
             Step::Files(files) => {
                 if self.app().asked_files().is_none() {
@@ -345,7 +356,7 @@ impl Session {
                 self.app().handle(Input::Text(text.clone()));
             }
             Step::Type(text) => {
-                if !self.app().nodes().iter().any(|n| n.focused && n.value.is_some()) {
+                if !self.app().nodes().iter().any(|n| n.focused && n.takes_text) {
                     return Err("The keyboard isn't in a field. Click one first, or fill it.".into());
                 }
                 self.app().handle(Input::Text(text.clone()));
@@ -374,11 +385,19 @@ impl Session {
         Ok(())
     }
 
+    fn paste(&mut self, what: Pasted) -> Result<(), String> {
+        if !self.app().takes_things() {
+            return Err("Nothing takes files or pictures where the keyboard is. Click where they go first.".into());
+        }
+        self.app().handle(Input::PasteThing(what));
+        Ok(())
+    }
+
     fn stroke(&mut self, key: &str) -> Result<(), String> {
         let (key, mods) = Key::parse(key).ok_or_else(|| format!("{key} isn't a key. Write it like enter, a or primary+shift+k."))?;
         // As on a keyboard: a plain letter types, one with Command or Control doesn't.
         let types = !mods.ctrl && !mods.meta && !mods.alt;
-        let in_field = self.app().nodes().iter().any(|n| n.focused && n.value.is_some());
+        let in_field = self.app().nodes().iter().any(|n| n.focused && n.takes_text);
         match key {
             Key::Char(c) if types && in_field => {
                 let text = if mods.shift { c.to_uppercase().to_string() } else { c.to_string() };

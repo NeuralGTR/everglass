@@ -190,7 +190,11 @@ pub struct Cx<M> {
     pub(crate) asks: Vec<Asked<M>>,
     pub(crate) focus: Option<String>,
     pub(crate) reveal: Option<String>,
+    pub(crate) inserts: Vec<Insert>,
 }
+
+/// A field's key, and what to write at its caret, given the text before and after it.
+pub(crate) type Insert = (String, Box<dyn FnOnce(&str, &str) -> String>);
 
 /// A question for the system's file window, and what to do with the answer.
 pub(crate) type Asked<M> = (FileAsk, Box<dyn FnOnce(Vec<PathBuf>) -> M>);
@@ -259,6 +263,11 @@ impl<M: Send + 'static> Cx<M> {
     }
     pub fn quit(&mut self) {
         self.effects.push(Effect::Quit);
+    }
+    /// Writes in the field with this key, where its caret is and over what is selected, as if it was pasted there. `words`
+    /// gets the text before and after it, to know whether a space is needed.
+    pub fn insert(&mut self, key: impl Into<String>, words: impl FnOnce(&str, &str) -> String + 'static) {
+        self.inserts.push((key.into(), Box::new(words)));
     }
     /// Moves the keyboard to the element with this key.
     pub fn focus(&mut self, key: impl Into<String>) {

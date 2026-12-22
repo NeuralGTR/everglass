@@ -32,7 +32,7 @@ pub use el::{
     rich, row, spacer, stack, text,
 };
 pub use image::Image;
-pub use input::{Input, Key, Mods, WheelUnit};
+pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use menu::{FileAsk, FileKind, Item, Menu, Tray, Window};
 pub use motion::Spring;

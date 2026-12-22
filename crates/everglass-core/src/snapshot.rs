@@ -3,7 +3,7 @@ use kurbo::Rect;
 
 use crate::app::App;
 use crate::el::Kind;
-use crate::runtime::{Node, NodeInfo, Runtime, pressable};
+use crate::runtime::{Node, NodeInfo, Runtime, pressable, takes_text};
 
 /// What is different about an element between two moments.
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +129,9 @@ impl std::fmt::Display for NodeInfo {
         let r = self.rect;
         write!(f, " {:.0},{:.0} {:.0}x{:.0}", r.x0, r.y0, r.width(), r.height())?;
         let mut marks = Vec::new();
+        if self.takes_text && self.value.is_none() {
+            marks.push("takes keys".to_owned());
+        }
         if self.focused {
             marks.push("focused".to_owned());
         }
@@ -214,6 +217,8 @@ impl<A: App> Runtime<A> {
         let value = match &n.el.kind {
             Kind::Input { value, .. } if n.secret && !value.is_empty() => Some(HIDDEN.to_owned()),
             Kind::Input { value, .. } => Some(value.clone()),
+            // Nothing of what goes into it may be told.
+            _ if n.secret && n.el.on_text.is_some() => Some(HIDDEN.to_owned()),
             _ => None,
         };
         let visible = n.rect.intersect(n.clip).intersect(Rect::from_origin_size((0.0, 0.0), self.env.size));
@@ -228,6 +233,7 @@ impl<A: App> Runtime<A> {
             visible,
             source: n.el.source,
             pressable: pressable(n),
+            takes_text: takes_text(n),
             focused: self.focused == Some(n.id),
             disabled: n.disabled,
             checked: n.el.checked,

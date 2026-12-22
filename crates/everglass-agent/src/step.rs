@@ -16,6 +16,12 @@ pub enum Step {
     Put(String, f64),
     /// Lets files go over an element.
     Drop(String, Vec<String>),
+    /// Holds files over an element, without letting them go. None takes them away again.
+    Over(Option<String>),
+    /// Pastes files, as if they were copied in the system's file window.
+    PasteFiles(Vec<String>),
+    /// Pastes the picture in this file, as if it was copied in another app.
+    PastePicture(String),
     /// Answers the app's question for files; none cancels.
     Files(Vec<String>),
     /// Chooses from the menu bar: `File > Save`.
@@ -33,7 +39,8 @@ fn paths(s: &str) -> Vec<String> {
 impl Step {
     /// Reads `click button "Save"`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `wait 0.5`
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `put #volume = 30`,
-    /// `drop #photos = a.png, b.png`, `files a.png`, `choose File > Save`, `window settings` or `close`.
+    /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
+    /// `choose File > Save`, `window settings` or `close`.
     pub fn parse(line: &str) -> Result<Step, String> {
         let line = line.trim();
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -42,6 +49,7 @@ impl Step {
         match verb {
             "close" => return Ok(Step::Close),
             "files" => return Ok(Step::Files(paths(rest))),
+            "over" => return Ok(Step::Over((!rest.is_empty()).then(|| rest.into()))),
             _ => {}
         }
         if rest.is_empty() {
@@ -82,11 +90,13 @@ impl Step {
                 Some((s, f)) if !paths(f).is_empty() => Step::Drop(s.trim().into(), paths(f)),
                 _ => return bad("write drop #photos = a.png, b.png"),
             },
+            "paste-files" => Step::PasteFiles(paths(rest)),
+            "paste-picture" => Step::PastePicture(rest.into()),
             "choose" => Step::Choose(rest.into()),
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, right-click, hover, drag, fill, type, key, scroll, put, drop, files, choose, window, close, wait and set",
+                    "the verbs are click, right-click, hover, drag, fill, type, key, scroll, put, over, drop, paste-files, paste-picture, files, choose, window, close, wait and set",
                 );
             }
         })
@@ -121,6 +131,9 @@ impl std::fmt::Display for Step {
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),
             Step::Put(s, v) => write!(f, "put {s} = {v}"),
             Step::Drop(s, p) => write!(f, "drop {s} = {}", p.join(", ")),
+            Step::Over(s) => write!(f, "over {}", s.as_deref().unwrap_or_default()),
+            Step::PasteFiles(p) => write!(f, "paste-files {}", p.join(", ")),
+            Step::PastePicture(p) => write!(f, "paste-picture {p}"),
             Step::Files(p) => write!(f, "files {}", p.join(", ")),
             Step::Choose(p) => write!(f, "choose {p}"),
             Step::Window(k) => write!(f, "window {k}"),

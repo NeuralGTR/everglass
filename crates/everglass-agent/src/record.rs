@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::time::Instant;
 
-use everglass_core::{Drive, Input, Key, Mods, NodeInfo, Point};
+use everglass_core::{Drive, Input, Key, Mods, NodeInfo, Pasted, Point};
 
 use crate::{Step, selector};
 
@@ -35,9 +35,9 @@ impl Recorder {
         let user = |app: &mut dyn Drive, at: Point| {
             let under = app.under(at);
             let found: Vec<&NodeInfo> = under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).collect();
-            found.iter().find(|n| n.pressable || n.value.is_some() || n.range.is_some()).or(found.first()).map(|n| (*n).clone())
+            found.iter().find(|n| n.pressable || n.takes_text || n.range.is_some()).or(found.first()).map(|n| (*n).clone())
         };
-        let field = nodes.iter().find(|n| n.focused && n.value.is_some());
+        let field = nodes.iter().find(|n| n.focused && n.takes_text);
         match input {
             Input::Down { at, .. } => {
                 self.down = user(app, *at).map(|n| {
@@ -50,7 +50,7 @@ impl Recorder {
                 let by = *at - from;
                 if by.hypot() > 4.0 {
                     self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
-                } else if n.pressable || n.value.is_some() {
+                } else if n.pressable || n.takes_text {
                     self.write(Step::Click(s))?;
                 }
             }
@@ -87,12 +87,17 @@ impl Recorder {
                 }
             }
             Input::Drop { at, files } => {
-                if let Some(n) = user(app, *at) {
+                if let Some(n) = at.and_then(|at| user(app, at)) {
                     let files = files.iter().map(|f| f.display().to_string()).collect();
                     self.write(Step::Drop(selector(&nodes, &n), files))?;
                 }
             }
-            Input::Move(_) | Input::Leave | Input::Preedit(_) => {}
+            Input::PasteThing(Pasted::Files(files)) => {
+                self.write(Step::PasteFiles(files.iter().map(|f| f.display().to_string()).collect()))?;
+            }
+            // Its pixels aren't in a file that a step could name.
+            Input::PasteThing(Pasted::Picture(_)) => self.note("a picture was pasted here")?,
+            Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit(_) => {}
         }
         Ok(())
     }
@@ -146,6 +151,7 @@ fn keys(key: &Key, mods: Mods) -> String {
     match key {
         Key::Char(' ') => out.push_str("space"),
         Key::Char(c) => out.push(*c),
+        Key::F(n) => out.push_str(&format!("f{n}")),
         other => out.push_str(&format!("{other:?}").to_lowercase()),
     }
     out

@@ -15,6 +15,8 @@ pub(crate) struct Ink {
     pub color: [u8; 4],
     /// The fill and edge of the box behind it.
     pub chip: Option<([u8; 4], [u8; 4])>,
+    /// What is painted behind it, as tall as the line.
+    pub behind: Option<[u8; 4]>,
 }
 
 /// How far a chip's box reaches past its words.
@@ -28,7 +30,7 @@ fn bytes(c: Color) -> [u8; 4] {
 }
 
 pub(crate) fn ink(c: Color) -> Ink {
-    Ink { color: bytes(c), chip: None }
+    Ink { color: bytes(c), chip: None, behind: None }
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
@@ -100,6 +102,7 @@ impl TextEngine {
                 s.color.map(bytes),
                 s.chip.map(|(f, e)| (bytes(f), bytes(e))),
                 s.link.is_some(),
+                s.behind.map(bytes),
             )
                 .hash(&mut h);
         }
@@ -157,7 +160,7 @@ impl TextEngine {
             let color = s.color.or(s.link.as_ref().map(|_| ask.link));
             if let Some(chip) = s.chip {
                 let chip = Some((bytes(chip.0), bytes(chip.1)));
-                b.push(StyleProperty::Brush(Ink { color: bytes(color.unwrap_or(ask.color)), chip }), range.clone());
+                b.push(StyleProperty::Brush(Ink { color: bytes(color.unwrap_or(ask.color)), chip, behind: None }), range.clone());
                 b.push(StyleProperty::FontSize(ask.look.size * ask.scale * 0.875), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
                 let last = range.end - s.text.chars().next_back().map_or(0, char::len_utf8);
@@ -165,8 +168,9 @@ impl TextEngine {
                 if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
                     b.push(StyleProperty::LetterSpacing(CHIP), range.start - before.len_utf8()..range.start);
                 }
-            } else if let Some(c) = color {
-                b.push(StyleProperty::Brush(ink(c)), range);
+            } else if color.is_some() || s.behind.is_some() {
+                let behind = s.behind.map(bytes);
+                b.push(StyleProperty::Brush(Ink { behind, ..ink(color.unwrap_or(ask.color)) }), range);
             }
         }
         let mut layout = b.build(&all);
@@ -175,6 +179,14 @@ impl TextEngine {
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
         layout
+    }
+
+    /// How wide a letter and how tall a line is, for a font whose letters are all as wide.
+    pub fn letter(&mut self, look: &Look, scale: f32) -> (f64, f64) {
+        const MANY: usize = 64;
+        let spans = Cow::Owned(vec![Span::new("0".repeat(MANY))]);
+        let row = self.layout(&Ask { spans, look, color: Color::BLACK, scale, link: Color::BLACK }, None);
+        (f64::from(row.full_width()) / MANY as f64, f64::from(row.height()))
     }
 
     /// One line that ends in an ellipsis when it is wider than `width`.

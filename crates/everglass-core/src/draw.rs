@@ -168,6 +168,22 @@ impl Words {
         out
     }
 
+    /// The boxes behind its marked parts, as tall as their lines.
+    pub(crate) fn marks(&self) -> Vec<(Rect, Color)> {
+        let mut out = Vec::new();
+        for line in self.layout.lines() {
+            let m = line.metrics();
+            let (top, bottom) = (self.at.y + f64::from(m.block_min_coord), self.at.y + f64::from(m.block_max_coord));
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(g) = item else { continue };
+                let Some([r, gr, b, a]) = g.style().brush.behind else { continue };
+                let x = self.at.x + f64::from(g.offset());
+                out.push((Rect::new(x, top, x + f64::from(g.advance()), bottom), Color::from_rgba8(r, gr, b, a)));
+            }
+        }
+        out
+    }
+
     /// Hands over the letters, run by run, and the lines under and through them.
     pub fn each(&self, mut letters: impl FnMut(GlyphRun<'_>), mut line: impl FnMut(Rect, Color)) {
         let o = self.at;

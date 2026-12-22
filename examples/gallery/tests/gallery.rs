@@ -120,6 +120,134 @@ fn files_are_asked_for_dropped_and_cleared() {
 }
 
 #[test]
+fn files_held_over_an_element_show_where_they_would_go() {
+    let mut s = app();
+    let plain = s.app().paint(PaintMode::Screen);
+    s.step("over #files").unwrap();
+    assert!(s.app().paint(PaintMode::Screen) != plain);
+    s.step("over #volume").unwrap();
+    assert!(s.app().paint(PaintMode::Screen) == plain, "away from what takes them");
+    s.step("over #files").unwrap();
+    s.step("over").unwrap();
+    assert!(s.app().paint(PaintMode::Screen) == plain, "taken away");
+    s.step("over #files").unwrap();
+    s.step("drop #files = /a/one.txt").unwrap();
+    assert!(s.look().contains("one.txt"));
+}
+
+#[test]
+fn files_let_go_somewhere_unknown_go_to_the_one_thing_that_takes_them() {
+    let drop = |s: &mut Session, file: &str| {
+        s.app().handle(Input::Drop { at: None, files: vec![file.into()] });
+        s.settle();
+    };
+    let mut s = app();
+    drop(&mut s, "/a/one.txt");
+    assert!(s.look().contains("one.txt"));
+    // Not past a dialog.
+    s.step("choose File > Clear the list…").unwrap();
+    drop(&mut s, "/a/two.txt");
+    s.click("button \"Keep them\"").unwrap();
+    assert!(!s.look().contains("two.txt"));
+}
+
+#[test]
+fn files_and_pictures_are_pasted_where_the_keyboard_is() {
+    let mut s = app();
+    assert!(s.step("paste-files /a/one.txt").unwrap_err().contains("Click"), "the keyboard is nowhere");
+    s.click("#volume").unwrap();
+    s.step("paste-files /a/one.txt, /a/two.txt").unwrap();
+    assert!(s.look().contains("two.txt"));
+    let file = std::env::temp_dir().join(format!("everglass-paste-{}.png", std::process::id()));
+    std::fs::write(&file, s.png()).unwrap();
+    let pasted = s.step(&format!("paste-picture {}", file.display()));
+    std::fs::remove_file(&file).unwrap();
+    pasted.unwrap();
+    assert!(s.find("image \"The pasted picture\"").is_ok());
+    let mut other = tab("Text");
+    other.click("#splitter").unwrap();
+    assert!(!other.app().takes_things());
+}
+
+#[test]
+fn a_name_is_written_at_the_caret_and_goes_as_one() {
+    let mut s = tab("Keys");
+    let note = |s: &mut Session| s.find("#note").unwrap().value.unwrap();
+    s.fill("#note", "Ask for it").unwrap();
+    for _ in 0..7 {
+        s.key("left").unwrap();
+    }
+    s.click("button \"@Grace Hopper\"").unwrap();
+    assert_eq!(note(&mut s), "Ask @Grace Hopper for it");
+    // The caret is after it, and the keyboard is back in the field.
+    s.type_text("now").unwrap();
+    assert_eq!(note(&mut s), "Ask @Grace Hoppernow for it");
+    for _ in 0..3 {
+        s.key("backspace").unwrap();
+    }
+    s.key("backspace").unwrap();
+    assert_eq!(note(&mut s), "Ask  for it");
+    s.key("primary+z").unwrap();
+    assert_eq!(note(&mut s), "Ask @Grace Hopper for it");
+    // Part of a longer word is only letters.
+    s.fill("#note", "me@Ada").unwrap();
+    s.key("backspace").unwrap();
+    assert_eq!(note(&mut s), "me@Ad");
+    // The space after a name goes with it.
+    s.fill("#note", "").unwrap();
+    s.click("button \"@Ada\"").unwrap();
+    assert_eq!(note(&mut s), "@Ada ");
+    s.key("backspace").unwrap();
+    assert_eq!(note(&mut s), "");
+}
+
+#[test]
+fn something_that_is_no_field_takes_what_is_typed() {
+    let mut s = tab("Keys");
+    assert!(s.type_text("lost").is_err());
+    s.click("#screen").unwrap();
+    s.type_text("ls -la").unwrap();
+    s.key("shift+x").unwrap();
+    s.key("enter").unwrap();
+    s.key("a").unwrap();
+    s.key("b").unwrap();
+    s.key("backspace").unwrap();
+    assert_eq!(s.find("#typed").unwrap().name, "ls -laX\na ");
+    // What was copied is pasted into it.
+    s.fill("#note", "echo hi").unwrap();
+    s.key("primary+a").unwrap();
+    s.key("primary+c").unwrap();
+    s.click("#screen").unwrap();
+    s.key("primary+v").unwrap();
+    assert!(s.find("#typed").unwrap().name.ends_with("aecho hi "), "{}", s.look());
+}
+
+#[test]
+fn an_element_knows_how_many_letters_fit_in_it() {
+    let mut s = tab("Keys");
+    let room = |s: &mut Session| {
+        let n = s.nodes().into_iter().find(|n| n.name.ends_with("letters fit")).unwrap().name;
+        let mut n = n.split(' ').filter_map(|w| w.parse::<usize>().ok());
+        (n.next().unwrap(), n.next().unwrap())
+    };
+    let (wide, tall) = room(&mut s);
+    s.click("#screen").unwrap();
+    // A line that long is one line; one letter more, and it is two.
+    let high = |s: &mut Session| s.find("#typed").unwrap().rect.height();
+    let one = high(&mut s);
+    s.type_text(&"m".repeat(wide - 1)).unwrap();
+    assert_eq!(high(&mut s), one);
+    s.type_text("mm").unwrap();
+    assert!(high(&mut s) > one * 1.5);
+    assert_eq!(tall, (156.0 / one).floor() as usize);
+    s.set("size 375x812").unwrap();
+    assert!(room(&mut s).0 < wide);
+    let before = room(&mut s);
+    s.set("text 1.5").unwrap();
+    assert!(room(&mut s).0 < before.0 && room(&mut s).1 < before.1);
+}
+
+#[test]
 fn a_second_window_shares_the_app() {
     let mut s = app();
     s.key("primary+,").unwrap();
@@ -265,7 +393,7 @@ fn the_menu_bar_is_drawn_where_the_system_has_none() {
 
 #[test]
 fn it_passes_the_audit_everywhere() {
-    for name in ["Controls", "Pictures", "Text", "Log"] {
+    for name in ["Controls", "Pictures", "Text", "Keys", "Log"] {
         let found = tab(name).audit_everywhere();
         assert!(found.is_empty(), "{name}: {found:#?}");
     }
@@ -333,4 +461,34 @@ fn the_inspector_shows_the_code_and_a_press_copies_it() {
     s.click("#fruit").unwrap();
     assert!(s.copied().contains("lib.rs:"), "{}", s.copied());
     assert!(s.find("list-box").is_err(), "the press only inspects");
+}
+
+/// Something secret that is typed into and isn't a field.
+struct Vault(String);
+
+impl everglass::App for Vault {
+    type Msg = String;
+    fn update(&mut self, typed: String, _: &mut everglass::Cx<String>) {
+        self.0.push_str(&typed);
+    }
+    fn view(&self, _: &Env) -> everglass::El<String> {
+        everglass::col().child(everglass::text(&self.0).key("vault").label("Vault").size(200.0, 60.0).secret().on_text(|t| t))
+    }
+}
+
+#[test]
+fn what_is_typed_into_something_secret_is_told_to_no_one() {
+    let paper = Paper::default();
+    let mut recorder = everglass::agent::Recorder::new(paper.clone());
+    let mut s = everglass::test(Vault(String::new()));
+    s.click("#vault").unwrap();
+    for t in ["4", "8", "2"] {
+        let input = Input::Text(t.into());
+        recorder.saw(s.app(), &input).unwrap();
+        s.app().handle(input);
+    }
+    drop(recorder);
+    let written = String::from_utf8(paper.0.borrow().clone()).unwrap();
+    assert!(written.contains("something secret") && !written.contains('8'), "{written}");
+    assert!(!s.look().contains("482"), "{}", s.look());
 }

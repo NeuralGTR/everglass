@@ -19,7 +19,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | --- | --- |
 | `click #save` | brings it into sight and presses it |
 | `fill #name = Ada` | replaces the text of a field; `\n` is a new line |
-| `type hello` | types where the keyboard is |
+| `type hello` | types where the keyboard is: a field, or something marked `takes keys` |
 | `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
 | `wait 0.5` | lets the app's clock run |
@@ -28,6 +28,9 @@ When more than one element matches, nothing is done and the answer lists them.
 | `drag #handle 40 0` | drags it so many pixels right and down |
 | `put #volume = 30` | sets the number of a slider |
 | `drop #photos = a.png, b.png` | lets files go over it |
+| `over #photos` | holds files over it without letting go; `over` alone takes them away |
+| `paste-files a.png, b.png` | pastes files, as if copied in the system's file window |
+| `paste-picture a.png` | pastes the picture in this file, as if copied in another app |
 | `files a.png` | answers the app's question for files; `files` alone cancels it |
 | `choose File > Save` | chooses from the menu bar |
 | `window settings` | goes to another window of the app; `window main` goes back |

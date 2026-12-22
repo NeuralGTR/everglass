@@ -290,6 +290,7 @@ impl<A: App> Runtime<A> {
                 visible: rect.intersect(n.clip).intersect(Rect::from_origin_size((0.0, 0.0), Drive::env(self).size)),
                 source: n.el.source,
                 pressable: true,
+                takes_text: false,
                 focused: self.focused == Some(l.id),
                 disabled: self.up(i, |n| n.disabled).is_some(),
                 checked: None,
