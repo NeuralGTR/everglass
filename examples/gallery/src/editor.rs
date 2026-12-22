@@ -62,7 +62,7 @@ fn colours(line: &str, find: &str, t: &Theme) -> Vec<Span> {
     out
 }
 
-pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>) -> El<Msg> {
+pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>, changes: Option<&ui::Diff>) -> El<Msg> {
     let t = env.theme;
     let (line, column) = {
         let before = &source[..source.floor_char_boundary(caret.end)];
@@ -78,6 +78,7 @@ pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>) ->
         .on_submit(Msg::FindNext)
         .target()
         .grow()
+        .min_w(160.0)
         .p(8.0)
         .radius(9.0)
         .fill(t.raised)
@@ -86,19 +87,24 @@ pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>) ->
         0 => format!("Line {line}, column {column}"),
         n => format!("Line {line}, column {column}, {n} selected"),
     };
-    let head =
-        row().fixed().gap(12.0).child(search).child(ui::button(&t, "Next", Msg::FindNext)).child(text(place).key("place").color(t.muted));
-    let page = code(source.clone())
-        .key("code")
-        .label("The program")
-        .on_input(Msg::Source)
-        .on_select(Msg::Caret)
-        .numbers()
-        .highlight(move |_, line| colours(line, &words, &t))
-        .grow()
-        .py(8.0)
-        .radius(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border);
+    let head = row()
+        .fixed()
+        .wrap()
+        .gap(12.0)
+        .child(search)
+        .child(ui::button(&t, "Next", Msg::FindNext))
+        .child(text(place).key("place").color(t.muted))
+        .child(ui::switch(&t, changes.is_some(), "Changes", Msg::Changes(changes.is_none())));
+    let page = match changes {
+        Some(d) => d.view(env, "What changed").key("changes"),
+        None => code(source.clone())
+            .key("code")
+            .label("The program")
+            .on_input(Msg::Source)
+            .on_select(Msg::Caret)
+            .numbers()
+            .highlight(move |_, line| colours(line, &words, &t)),
+    };
+    let page = page.grow().py(8.0).radius(12.0).fill(t.raised).border(1.0, t.border);
     col().grow().align(Align::Stretch).p(20.0).gap(12.0).child(head).child(page)
 }

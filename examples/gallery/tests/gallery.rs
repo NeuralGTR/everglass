@@ -1086,3 +1086,24 @@ fn a_time_a_colour_and_a_part_that_opens() {
     assert!(s.find("\"What is seldom needed waits here.\"").is_ok());
     assert_eq!(s.find("button \"More\"").unwrap().expanded, Some(true));
 }
+
+#[test]
+fn what_changed_in_the_program_is_shown() {
+    let mut s = tab("Code");
+    let source = s.find("#code").unwrap().value.unwrap();
+    s.step("click #code").unwrap();
+    s.key("primary+a").unwrap();
+    let new = source.replacen("return None;", "return Some(0);", 1);
+    s.step("wait 0.1").unwrap();
+    s.app().handle(Input::Paste(new));
+    s.click("switch \"Changes\"").unwrap();
+    let shown = s.find("#changes").unwrap().value.unwrap();
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[4], "-         return None;", "{shown}");
+    assert_eq!(lines[5], "+         return Some(0);", "{shown}");
+    assert!(lines[0].starts_with('⋯') && lines.len() == 10, "{shown}");
+    let found = s.audit_everywhere();
+    assert!(found.is_empty(), "{found:#?}");
+    s.click("switch \"Changes\"").unwrap();
+    assert!(s.find("#code").is_ok());
+}

@@ -1253,6 +1253,13 @@ impl<M> El<M> {
     pub fn numbers(self) -> Self {
         self.code_look(|l| l.numbers = true)
     }
+    /// Writes something else than its number before each line of [`code`], at most `wide` letters long.
+    pub fn numbered(self, wide: usize, f: impl Fn(usize) -> String + 'static) -> Self {
+        self.code_look(|l| {
+            l.numbers = true;
+            l.numbered = Some((wide, Rc::new(f)));
+        })
+    }
     /// What Tab writes in [`code`]: four spaces, unless this says otherwise.
     pub fn indent(self, with: &str) -> Self {
         self.code_look(|l| l.indent = with.into())

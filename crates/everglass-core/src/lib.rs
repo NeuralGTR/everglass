@@ -12,6 +12,7 @@ mod audit;
 mod carry;
 mod chart;
 mod code;
+mod diff;
 mod draw;
 mod edit;
 mod el;

@@ -99,6 +99,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
 | One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. A link that macOS opens doesn't reach the app yet |
+| What changed between two texts, line by line, `ui::Diff` | tested without a window; not yet tried by hand. Two columns side by side aren't there yet |
 | Fields for a time and for a color; parts of a page that open and close | tested without a window; not yet tried by hand |
 | Keys that work while another app is in front | the system on macOS takes them, not yet pressed by hand; on Linux they need X11 |
 | Tabs that scroll, close and are carried, edges of panels that are dragged, buttons seen when the pointer is near | tested without a window; not yet tried by hand |

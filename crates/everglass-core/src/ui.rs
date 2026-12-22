@@ -15,6 +15,7 @@ use crate::motion::Spring;
 use crate::theme::{Theme, over};
 
 pub use crate::chart::{Plot, Series, chart, series_color, short_number};
+pub use crate::diff::{Changed, Diff};
 pub use crate::fields::{Date, DateField, DateMsg, DateWords, color, combo, number, time};
 #[cfg(feature = "markdown")]
 pub use crate::markdown::markdown;

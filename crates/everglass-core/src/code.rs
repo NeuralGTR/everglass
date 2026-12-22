@@ -19,17 +19,20 @@ use crate::text::{Ask, TAB, TextLayout};
 #[derive(Clone)]
 pub struct CodeLook {
     pub(crate) numbers: bool,
+    /// What is there instead of the numbers, and how many letters that has at most.
+    pub(crate) numbered: Option<(usize, Numbered)>,
     pub(crate) indent: Rc<str>,
     pub(crate) highlight: Option<Highlight>,
     pub(crate) line_fill: Option<LineFill>,
 }
 
 type Highlight = Rc<dyn Fn(usize, &str) -> Vec<Span>>;
+type Numbered = Rc<dyn Fn(usize) -> String>;
 type LineFill = Rc<dyn Fn(usize) -> Option<peniko::Color>>;
 
 impl Default for CodeLook {
     fn default() -> Self {
-        Self { numbers: false, indent: "    ".into(), highlight: None, line_fill: None }
+        Self { numbers: false, numbered: None, indent: "    ".into(), highlight: None, line_fill: None }
     }
 }
 
@@ -149,7 +152,11 @@ impl Code {
 
     /// Room for the line numbers.
     pub fn gutter(&self, look: &CodeLook) -> f64 {
-        if look.numbers { (self.count().to_string().len().max(2) + 2) as f64 * self.cell } else { 0.0 }
+        match &look.numbered {
+            _ if !look.numbers => 0.0,
+            Some((wide, _)) => (wide + 2) as f64 * self.cell,
+            None => (self.count().to_string().len().max(2) + 2) as f64 * self.cell,
+        }
     }
 
     pub fn size(&self, look: &CodeLook) -> (f64, f64) {
@@ -633,7 +640,7 @@ impl<A: App> Runtime<A> {
         }
         for line in first..=last {
             if look.numbers {
-                let spans = vec![Span::new((line + 1).to_string())];
+                let spans = vec![Span::new(look.numbered.as_ref().map_or_else(|| (line + 1).to_string(), |(_, f)| f(line)))];
                 let color = if focused && line == now { n.color } else { theme.muted };
                 let ask = Ask { spans: spans.into(), look: &n.el.look, color, scale: self.env.text_scale, link: color, right: false };
                 let layout = self.shared.borrow_mut().text.layout(&ask, None);

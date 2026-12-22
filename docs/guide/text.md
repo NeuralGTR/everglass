@@ -41,7 +41,7 @@ assert_eq!(s.opened(), ["https://example.com/manual"]);
 
 `ui::markdown(env, words)` shows Markdown as text that can be selected. It shows no HTML and no pictures yet.
 
-`code` is an editor for code, with `numbers`, `indent` and a `highlight` that colours each line. Its lines don't wrap yet. `lines` shows many lines, such as a log, of which only those that are seen are made.
+`code` is an editor for code, with `numbers`, `indent` and a `highlight` that colours each line. Its lines don't wrap yet. `ui::Diff` shows what changed between two texts. `lines` shows many lines, such as a log, of which only those that are seen are made.
 
 ## Several languages
 
