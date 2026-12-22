@@ -37,13 +37,25 @@ pub struct Span {
     pub underline: bool,
     pub strike: bool,
     pub color: Option<Color>,
+    /// The fill and edge of a small box behind it, as code in a sentence has.
+    pub chip: Option<(Color, Color)>,
     /// Where pressing it leads.
     pub link: Option<String>,
 }
 
 impl Span {
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), bold: false, italic: false, mono: false, underline: false, strike: false, color: None, link: None }
+        Self {
+            text: text.into(),
+            bold: false,
+            italic: false,
+            mono: false,
+            underline: false,
+            strike: false,
+            color: None,
+            chip: None,
+            link: None,
+        }
     }
     pub fn bold(mut self) -> Self {
         self.bold = true;
@@ -67,6 +79,11 @@ impl Span {
     }
     pub fn color(mut self, c: Color) -> Self {
         self.color = Some(c);
+        self
+    }
+    /// Puts a small box behind it, and makes it a little smaller, as code in a sentence is shown.
+    pub fn chip(mut self, fill: Color, edge: Color) -> Self {
+        self.chip = Some((fill, edge));
         self
     }
     /// Opens this web address in the browser, unless the text has an [`El::on_link`].
@@ -270,6 +287,7 @@ pub struct El<M> {
     pub(crate) stays_open: bool,
     pub(crate) passive: bool,
     pub(crate) target: bool,
+    pub(crate) moves_window: bool,
     /// Seconds a wave takes, and how far into it this starts.
     pub(crate) pulse: Option<(f64, f64)>,
     pub(crate) anchor: Option<Anchor>,
@@ -336,6 +354,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         stays_open: false,
         passive: false,
         target: false,
+        moves_window: false,
         pulse: None,
         anchor: None,
         exit: None,
@@ -812,6 +831,12 @@ impl<M> El<M> {
         self.on_hover = Some(Rc::new(f));
         self
     }
+    /// Dragging it moves the window, for the top edge of an app with [`App::merged_title_bar`](crate::App::merged_title_bar).
+    /// What can be pressed inside it still is.
+    pub fn moves_window(mut self) -> Self {
+        self.moves_window = true;
+        self
+    }
     /// It is pressed and moved: sliders, handles, things to drag.
     pub fn on_drag(mut self, f: impl Fn(Drag) -> M + 'static) -> Self {
         self.on_drag = Some(Rc::new(f));
@@ -921,6 +946,7 @@ impl<M> El<M> {
         });
         El {
             kind,
+            moves_window: self.moves_window,
             popup,
             on_link,
             on_hover,

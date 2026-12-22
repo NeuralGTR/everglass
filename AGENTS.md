@@ -37,7 +37,7 @@ A behaviour change comes with a test that uses the app the way a person would (`
 crates/everglass         what apps depend on; run(), test(), the command line
 crates/everglass-core    app, elements, layout, text, editing, input, motion, screen-reader tree, audit
 crates/everglass-paint   one drawing code for the processor and the graphics card
-crates/everglass-window  winit, wgpu, touch, clipboard, screen readers
+crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen readers
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
 examples/gallery, notes, chat   apps that are also the behaviour tests

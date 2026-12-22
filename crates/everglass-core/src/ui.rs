@@ -315,6 +315,8 @@ pub fn menu<M>(t: &Theme) -> El<M> {
     let mut m = col()
         .align(Align::Stretch)
         .role(Role::Menu)
+        // Not the colour of what it belongs to.
+        .color(t.text)
         .p(5.0)
         .min_w(180.0)
         .radius(11.0)

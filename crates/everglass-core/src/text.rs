@@ -11,13 +11,24 @@ use crate::app::{FontUse, Fonts};
 use crate::el::{Look, Span};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Ink(pub [u8; 4]);
+pub(crate) struct Ink {
+    pub color: [u8; 4],
+    /// The fill and edge of the box behind it.
+    pub chip: Option<([u8; 4], [u8; 4])>,
+}
+
+/// How far a chip's box reaches past its words.
+pub(crate) const CHIP: f32 = 5.0;
 
 pub(crate) type TextLayout = Layout<Ink>;
 
-pub(crate) fn ink(c: Color) -> Ink {
+fn bytes(c: Color) -> [u8; 4] {
     let c = c.to_rgba8();
-    Ink([c.r, c.g, c.b, c.a])
+    [c.r, c.g, c.b, c.a]
+}
+
+pub(crate) fn ink(c: Color) -> Ink {
+    Ink { color: bytes(c), chip: None }
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
@@ -80,11 +91,21 @@ impl TextEngine {
         let mut h = DefaultHasher::new();
         for s in ask.spans.iter() {
             s.text.hash(&mut h);
-            (s.bold, s.italic, s.mono, s.underline, s.strike, s.color.map(|c| ink(c).0), s.link.is_some()).hash(&mut h);
+            (
+                s.bold,
+                s.italic,
+                s.mono,
+                s.underline,
+                s.strike,
+                s.color.map(bytes),
+                s.chip.map(|(f, e)| (bytes(f), bytes(e))),
+                s.link.is_some(),
+            )
+                .hash(&mut h);
         }
         let l = ask.look;
         (l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.center_text).hash(&mut h);
-        (ink(ask.color).0, ink(ask.link).0, ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
+        (bytes(ask.color), bytes(ask.link), ask.scale.to_bits(), width.map(f32::to_bits)).hash(&mut h);
         let key = h.finish();
         if let Some((layout, used)) = self.cache.get_mut(&key) {
             *used = self.frame;
@@ -104,6 +125,11 @@ impl TextEngine {
         b.push_default(StyleProperty::FontWeight(FontWeight::new(ask.look.weight)));
         b.push_default(LineHeight::FontSizeRelative(ask.look.line_height));
         b.push_default(StyleProperty::Brush(ink(ask.color)));
+        // Code is read letter by letter: `--` and `=>` stay two.
+        let apart = || StyleProperty::FontFeatures(parley::FontFeatures::Source("\"liga\" 0, \"calt\" 0".into()));
+        if ask.look.mono {
+            b.push_default(apart());
+        }
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         let mut at = 0;
         for s in ask.spans.iter() {
@@ -120,6 +146,7 @@ impl TextEngine {
             }
             if s.mono {
                 b.push(FontFamily::Source(self.mono.as_str().into()), range.clone());
+                b.push(apart(), range.clone());
             }
             if s.underline || s.link.is_some() {
                 b.push(StyleProperty::Underline(true), range.clone());
@@ -127,7 +154,18 @@ impl TextEngine {
             if s.strike {
                 b.push(StyleProperty::Strikethrough(true), range.clone());
             }
-            if let Some(c) = s.color.or(s.link.as_ref().map(|_| ask.link)) {
+            let color = s.color.or(s.link.as_ref().map(|_| ask.link));
+            if let Some(chip) = s.chip {
+                let chip = Some((bytes(chip.0), bytes(chip.1)));
+                b.push(StyleProperty::Brush(Ink { color: bytes(color.unwrap_or(ask.color)), chip }), range.clone());
+                b.push(StyleProperty::FontSize(ask.look.size * ask.scale * 0.875), range.clone());
+                // The box needs room on both sides: the letter before it and its own last one take more.
+                let last = range.end - s.text.chars().next_back().map_or(0, char::len_utf8);
+                b.push(StyleProperty::LetterSpacing(CHIP), last..range.end);
+                if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
+                    b.push(StyleProperty::LetterSpacing(CHIP), range.start - before.len_utf8()..range.start);
+                }
+            } else if let Some(c) = color {
                 b.push(StyleProperty::Brush(ink(c)), range);
             }
         }

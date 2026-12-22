@@ -1,0 +1,15 @@
+name: Idea
+description: Something Everglass should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you building, and what is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could look
+      description: A few lines of the code you'd like to write.

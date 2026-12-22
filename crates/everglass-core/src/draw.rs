@@ -6,7 +6,7 @@ use parley::PositionedLayoutItem;
 use peniko::{Color, FontData};
 
 use crate::image::Image;
-use crate::text::{Ink, TextLayout};
+use crate::text::{CHIP, TextLayout};
 
 /// Who a picture is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +139,35 @@ impl Op {
 pub type Drawing = Vec<Op>;
 
 impl Words {
+    /// The boxes behind its chips, with their fill and edge.
+    pub(crate) fn chips(&self) -> Vec<(Rect, Color, Color)> {
+        let paint = |[r, g, b, a]: [u8; 4]| Color::from_rgba8(r, g, b, a);
+        let mut out: Vec<(Rect, Color, Color)> = Vec::new();
+        for line in self.layout.lines() {
+            let first = out.len();
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(g) = item else { continue };
+                let Some((fill, edge)) = g.style().brush.chip.map(|(f, e)| (paint(f), paint(e))) else { continue };
+                let m = g.run().font_metrics();
+                let (x, base) = (self.at.x + f64::from(g.offset()), self.at.y + f64::from(g.baseline()));
+                let end = x + f64::from(g.advance());
+                let (top, bottom) = (base - f64::from(m.ascent) - 1.5, base + f64::from(m.descent) + 1.5);
+                match out[first..].last_mut() {
+                    // The runs of one chip.
+                    Some((r, f, e)) if (r.x1 - x).abs() < 0.5 && (*f, *e) == (fill, edge) => {
+                        *r = Rect::new(r.x0, r.y0.min(top), end, r.y1.max(bottom));
+                    }
+                    _ => {
+                        // At the start of a line there is no letter before it that made room.
+                        let room = if g.offset() < 0.5 { CHIP * 0.5 } else { CHIP };
+                        out.push((Rect::new(x - f64::from(room), top, end, bottom), fill, edge));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Hands over the letters, run by run, and the lines under and through them.
     pub fn each(&self, mut letters: impl FnMut(GlyphRun<'_>), mut line: impl FnMut(Rect, Color)) {
         let o = self.at;
@@ -146,7 +175,7 @@ impl Words {
         for item in self.layout.lines().flat_map(|l| l.items().collect::<Vec<_>>()) {
             let PositionedLayoutItem::GlyphRun(g) = item else { continue };
             let (run, style) = (g.run(), g.style());
-            let Ink([r, gr, b, a]) = style.brush;
+            let [r, gr, b, a] = style.brush.color;
             let color = Color::from_rgba8(r, gr, b, a);
             glyphs.clear();
             glyphs.extend(g.positioned_glyphs().map(|p| (p.id, p.x + o.x as f32, p.y + o.y as f32)));

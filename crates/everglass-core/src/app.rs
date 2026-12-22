@@ -41,6 +41,16 @@ pub trait App: Sized + 'static {
     fn closed(&self, _window: &str) -> Option<Self::Msg> {
         None
     }
+    /// The app's own colours. [`Env::theme`] has them, so the ready-made controls take them too.
+    fn theme(&self, dark: bool) -> Theme {
+        if dark { Theme::dark() } else { Theme::light() }
+    }
+    /// Draw up to the top edge of the window, behind the system's buttons, instead of below a title bar. macOS only so
+    /// far; [`Env::title_room`] says how much to leave free. Mark what drags the window with
+    /// [`El::moves_window`](crate::El::moves_window).
+    fn merged_title_bar(&self) -> bool {
+        false
+    }
     /// Fonts the app brings, as the bytes of their files. They come before the system's.
     fn fonts(&self) -> Vec<(FontUse, Vec<u8>)> {
         Vec::new()
@@ -86,6 +96,9 @@ pub struct Env {
     pub pseudo: bool,
     /// The app draws its menu bar itself, as the system has none.
     pub menu_bar: bool,
+    /// What the window's own buttons cover at the start of the top edge: how wide and how tall. Nothing unless
+    /// [`App::merged_title_bar`] is on and the system has it.
+    pub title_room: Size,
 }
 
 impl Default for Env {
@@ -101,6 +114,7 @@ impl Default for Env {
             reduced_motion: false,
             pseudo: false,
             menu_bar: false,
+            title_room: Size::ZERO,
         }
     }
 }

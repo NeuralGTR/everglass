@@ -202,6 +202,10 @@ pub trait Drive {
     fn set_value(&mut self, id: u64, value: f64);
     /// Whether a finger that moves from here drags something, rather than scrolling.
     fn drags(&mut self, at: Point) -> bool;
+    /// Whether pressing here and moving drags the window.
+    fn moves_window(&mut self, at: Point) -> bool;
+    /// Whether the app draws behind the window's title bar.
+    fn merged_title_bar(&self) -> bool;
     /// The windows that should be open besides the first.
     fn windows(&self) -> Vec<Window>;
     /// Another window of the same app.
@@ -280,7 +284,8 @@ impl<A: App> Runtime<A> {
         rt
     }
 
-    fn window(shared: Rc<RefCell<Shared<A>>>, env: Env, now: f64) -> Self {
+    fn window(shared: Rc<RefCell<Shared<A>>>, mut env: Env, now: f64) -> Self {
+        env.theme = shared.borrow().app.theme(env.theme.dark);
         Self {
             shared,
             version: 0,
@@ -930,6 +935,7 @@ impl<A: App> Runtime<A> {
                 || e.on_drag.is_some()
                 || e.on_hover.is_some()
                 || e.on_drop.is_some()
+                || e.moves_window
                 || e.tooltip.is_some();
             solid && !e.passive && n.rect.contains(p) && n.clip.contains(p)
         })
@@ -1387,7 +1393,12 @@ impl<A: App> Runtime<A> {
                 for (b, _) in selection.map(|s| s.geometry(layout)).unwrap_or_default() {
                     fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
                 }
-                c.push(Op::Words(Words { layout: layout.clone(), at: origin }));
+                let words = Words { layout: layout.clone(), at: origin };
+                for (b, fill, edge) in words.chips() {
+                    fill_with(c, b, 5.0, fill);
+                    c.push(Op::Stroke { rect: b, radius: 5.0, width: 1.0, color: edge });
+                }
+                c.push(Op::Words(words));
             }
             if let Some(e) = edit.filter(|_| focused) {
                 let b = if self.shows_placeholder(n) {
@@ -1417,7 +1428,7 @@ impl<A: App> Runtime<A> {
             }
             self.paint_node(*k, moved, c, mode, front);
         }
-        let bar = theme.muted.with_alpha(0.45);
+        let bar = theme.muted.with_alpha(0.3);
         if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| *most > 0.0) {
             let tall = rect.height();
             let thumb = (tall * tall / n.content).max(28.0).min(tall);
@@ -1573,7 +1584,8 @@ impl<A: App> Drive for Runtime<A> {
     fn env(&self) -> &Env {
         &self.env
     }
-    fn set_env(&mut self, env: Env) {
+    fn set_env(&mut self, mut env: Env) {
+        env.theme = self.shared.borrow().app.theme(env.theme.dark);
         if env != self.env {
             self.env = env;
             self.jump = true;
@@ -1957,6 +1969,15 @@ impl<A: App> Drive for Runtime<A> {
         }
     }
 
+    fn moves_window(&mut self, at: Point) -> bool {
+        self.refresh();
+        let Some(i) = self.hit(at) else { return false };
+        let first = self.up(i, |n| n.el.moves_window || pressable(n) || matches!(n.el.kind, Kind::Input { .. }));
+        first.is_some_and(|i| self.nodes[i].el.moves_window)
+    }
+    fn merged_title_bar(&self) -> bool {
+        self.shared.borrow().app.merged_title_bar()
+    }
     fn drags(&mut self, at: Point) -> bool {
         self.refresh();
         self.hit(at).and_then(|i| self.up(i, |n| n.el.on_drag.is_some() && !n.disabled)).is_some()

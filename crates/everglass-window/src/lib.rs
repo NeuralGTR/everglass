@@ -3,6 +3,7 @@
 mod desktop;
 mod gpu;
 mod system;
+mod title_bar;
 mod touch;
 
 use std::sync::Arc;
@@ -187,7 +188,12 @@ impl Open {
             .with_visible(false)
             .with_inner_size(LogicalSize::new(size.width, size.height))
             .with_min_inner_size(LogicalSize::new(size.width.min(360.0), size.height.min(320.0)));
+        let merged = app.merged_title_bar();
+        let attributes = if merged { title_bar::merge(attributes) } else { attributes };
         let window = Arc::new(events.create_window(attributes).map_err(|e| Error::new("The window could not be opened", e))?);
+        if merged {
+            title_bar::center_buttons(&window);
+        }
         let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         let gpu = Gpu::new(window.clone())?;
         let mut open = Self {
@@ -208,6 +214,8 @@ impl Open {
             dropped: Vec::new(),
             next_pulse: Instant::now(),
         };
+        // What came before there was a window woke no one.
+        open.app.poll();
         open.fit();
         open.draw(now)?;
         open.window.set_visible(true);
@@ -220,7 +228,8 @@ impl Open {
         let size = self.window.inner_size().to_logical::<f64>(scale);
         let dark = self.window.theme() == Some(winit::window::Theme::Dark);
         let theme = if dark { Theme::dark() } else { Theme::light() };
-        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, theme, ..self.app.env().clone() };
+        let title_room = if self.app.merged_title_bar() { title_bar::room(&self.window) } else { Size::ZERO };
+        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, theme, title_room, ..self.app.env().clone() };
         self.app.set_env(env);
         self.shown.clear();
     }
@@ -519,6 +528,15 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::CursorLeft { .. } => self.handle(i, Input::Leave),
             WindowEvent::MouseInput { state, button, .. } => {
                 let at = o.pointer;
+                if state == ElementState::Pressed && button == MouseButton::Left && !mods.ctrl && o.app.moves_window(at) {
+                    if o.clicks() == 2 {
+                        o.window.set_maximized(!o.window.is_maximized());
+                    } else {
+                        // Where the system can't, the window stays where it is.
+                        let _ = o.window.drag_window();
+                    }
+                    return self.follow(events);
+                }
                 // Control and a press is the other button on a Mac.
                 let other = button == MouseButton::Right || cfg!(target_os = "macos") && button == MouseButton::Left && mods.ctrl;
                 let input = match state {

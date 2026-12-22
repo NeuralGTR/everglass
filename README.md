@@ -94,10 +94,12 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Pictures (PNG, JPEG, WebP, GIF without motion) and drawn icons | works |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
 | Text you can select across elements with a mouse, and links | works; not yet by touch |
+| An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
 | Several windows, menu bar, tray, file dialogs, notifications, dropped files | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers | connected through AccessKit; not yet tried with each reader |
+| Drawing behind the title bar | macOS; Windows and Linux keep the system's |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
@@ -116,6 +118,10 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | `everglass-cli` | the `everglass` command: new, dev, check, bundle |
 
 It stands on [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley), [Vello](https://github.com/linebender/vello), [winit](https://github.com/rust-windowing/winit), [wgpu](https://github.com/gfx-rs/wgpu) and [AccessKit](https://github.com/AccessKit/accesskit).
+
+## Contributing
+
+Bugs, fixes and reports from real machines are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md).
 
 ## License
 
