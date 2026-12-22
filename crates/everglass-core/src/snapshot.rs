@@ -160,6 +160,9 @@ impl std::fmt::Display for NodeInfo {
         if self.unfinished {
             marks.push("not entered yet".to_owned());
         }
+        if self.waits {
+            marks.push("seen when the pointer is near".to_owned());
+        }
         if self.focused {
             marks.push("focused".to_owned());
         }
@@ -278,6 +281,7 @@ impl<A: App> Runtime<A> {
             source: n.el.source,
             pressable: pressable(n),
             unfinished: self.unfinished(n.id),
+            waits: self.away(i),
             takes_text: takes_text(n),
             carries: n.el.carries.is_some(),
             takes: n.el.takes.is_some(),

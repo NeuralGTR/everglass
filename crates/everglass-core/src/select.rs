@@ -8,6 +8,7 @@ use kurbo::{Point, Rect};
 use parley::{Affinity, Cursor, Selection};
 
 use crate::app::{App, Effect};
+use crate::el::Cut;
 use crate::el::Kind;
 use crate::runtime::{Drive, NodeInfo, Runtime, pressable};
 
@@ -70,7 +71,7 @@ impl<A: App> Runtime<A> {
     /// Whether the text of a node can be selected.
     pub(crate) fn selectable(&self, i: usize) -> bool {
         let n = &self.nodes[i];
-        if !matches!(n.el.kind, Kind::Text(_)) || n.secret || n.el.passive {
+        if !matches!(n.el.kind, Kind::Text(_)) || n.secret || n.el.passive || n.short && n.el.look.cut != Some(Cut::End) {
             return false;
         }
         self.can_select_in(i)
@@ -398,6 +399,7 @@ impl<A: App> Runtime<A> {
                 visible: rect.intersect(n.clip).intersect(Rect::from_origin_size((0.0, 0.0), Drive::env(self).size)),
                 source: n.el.source,
                 unfinished: false,
+                waits: false,
                 pressable: true,
                 takes_text: false,
                 sorted: None,

@@ -33,3 +33,5 @@ An item is done when it has a test that can fail, an example in the gallery wher
 - **SVG files**, `Image::svg`, drawn anew for each size, and **pictures that move**, `film`, which stand still for who asked for less motion.
 - **Markdown**, `ui::markdown`: text like any other, with links, lists, tasks, tables and code.
 - **Languages**, `Translations` with the feature `languages`: Fluent files with plurals, a check for what a language lacks, and `local` for numbers, dates and times.
+- **Rows and tabs**: `ui::Tabs`, which close and are carried, `ui::panel_edge`, `on_approach` for buttons seen when the pointer is near, `popup_at_end`.
+- **Text**: `Chip` for boxes with their own shape, `parts` for marked words in a field, `cut` at the start or in the middle with all of it as a tip, and line breaks for Thai, Lao, Khmer and Burmese.

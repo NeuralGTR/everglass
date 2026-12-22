@@ -119,10 +119,13 @@ impl<A: App> Runtime<A> {
                 continue;
             }
             let least = if self.env.touch { 44.0 } else { 24.0 };
-            if r.width() < least || r.height() < least {
+            // An edge between two panels is as thin as a pointer can hit, and the arrow keys do the same.
+            let edge = !self.env.touch && n.el.role == Some(accesskit::Role::Splitter) && r.width().max(r.height()) >= least;
+            if (r.width() < least || r.height() < least) && !edge {
                 say(Rule::SmallTarget, format!("{:.0}x{:.0}, needs {least}x{least}", r.width(), r.height()));
             }
-            if info.name.trim().is_empty() {
+            // Of tabs the one that is on is read out, and it is audited itself.
+            if info.name.trim().is_empty() && !(n.el.role == Some(accesskit::Role::TabList) && n.el.active.is_some()) {
                 say(Rule::NoName, "give it a label".into());
             }
             for (j, o) in self.nodes.iter().enumerate().skip(i + 1).filter(|(_, o)| focusable(o)) {

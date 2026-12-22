@@ -6,7 +6,7 @@ use parley::PositionedLayoutItem;
 use peniko::{Color, FontData};
 
 use crate::image::Image;
-use crate::text::{CHIP, TextLayout};
+use crate::text::{InkChip, TextLayout};
 
 /// Who a picture is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,28 +139,28 @@ impl Op {
 pub type Drawing = Vec<Op>;
 
 impl Words {
-    /// The boxes behind its chips, with their fill and edge.
-    pub(crate) fn chips(&self) -> Vec<(Rect, Color, Color)> {
-        let paint = |[r, g, b, a]: [u8; 4]| Color::from_rgba8(r, g, b, a);
-        let mut out: Vec<(Rect, Color, Color)> = Vec::new();
+    /// The boxes behind its chips.
+    pub(crate) fn chips(&self) -> Vec<(Rect, InkChip)> {
+        let mut out: Vec<(Rect, InkChip)> = Vec::new();
         for line in self.layout.lines() {
             let first = out.len();
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(g) = item else { continue };
-                let Some((fill, edge)) = g.style().brush.chip.map(|(f, e)| (paint(f), paint(e))) else { continue };
+                let Some(chip) = g.style().brush.chip else { continue };
+                let (wide, high) = (f64::from(chip.pad.0), f64::from(chip.pad.1));
                 let m = g.run().font_metrics();
                 let (x, base) = (self.at.x + f64::from(g.offset()), self.at.y + f64::from(g.baseline()));
                 let end = x + f64::from(g.advance());
-                let (top, bottom) = (base - f64::from(m.ascent) - 1.5, base + f64::from(m.descent) + 1.5);
+                let (top, bottom) = (base - f64::from(m.ascent) - high, base + f64::from(m.descent) + high);
                 match out[first..].last_mut() {
                     // The runs of one chip.
-                    Some((r, f, e)) if (r.x1 - x).abs() < 0.5 && (*f, *e) == (fill, edge) => {
+                    Some((r, c)) if (r.x1 - x).abs() < 0.5 && *c == chip => {
                         *r = Rect::new(r.x0, r.y0.min(top), end, r.y1.max(bottom));
                     }
                     _ => {
                         // At the start of a line there is no letter before it that made room.
-                        let room = if g.offset() < 0.5 { CHIP * 0.5 } else { CHIP };
-                        out.push((Rect::new(x - f64::from(room), top, end, bottom), fill, edge));
+                        let room = if g.offset() < 0.5 { wide * 0.5 } else { wide };
+                        out.push((Rect::new(x - room, top, end, bottom), chip));
                     }
                 }
             }
@@ -188,9 +188,12 @@ impl Words {
     pub(crate) fn paint(self, c: &mut Drawing) {
         let fill = |rect, radius, color| Op::Fill { rect, radius: f64::into(radius), paint: Paint::Solid(color) };
         c.extend(self.marks().into_iter().map(|(b, color)| fill(b, 0.0, color)));
-        for (b, inside, edge) in self.chips() {
-            c.push(fill(b, 5.0, inside));
-            c.push(Op::Stroke { rect: b, radius: 5.0.into(), width: 1.0, color: edge });
+        let paint = |[r, g, b, a]: [u8; 4]| Color::from_rgba8(r, g, b, a);
+        for (b, chip) in self.chips() {
+            c.push(fill(b, f64::from(chip.radius), paint(chip.fill)));
+            if let Some(edge) = chip.edge {
+                c.push(Op::Stroke { rect: b, radius: f64::from(chip.radius).into(), width: 1.0, color: paint(edge) });
+            }
         }
         let waves = self.waves();
         c.push(Op::Words(self));

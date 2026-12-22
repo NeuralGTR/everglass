@@ -10,21 +10,26 @@ use peniko::Color;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{FontUse, Fonts};
-use crate::el::{Look, Span};
+use crate::el::{Cut, Look, Span};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Ink {
     pub color: [u8; 4],
-    /// The fill and edge of the box behind it.
-    pub chip: Option<([u8; 4], [u8; 4])>,
+    /// The box behind it.
+    pub chip: Option<InkChip>,
     /// What is painted behind it, as tall as the line.
     pub behind: Option<[u8; 4]>,
     /// The line under it.
     pub wavy: Option<[u8; 4]>,
 }
 
-/// How far a chip's box reaches past its words.
-pub(crate) const CHIP: f32 = 5.0;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct InkChip {
+    pub fill: [u8; 4],
+    pub edge: Option<[u8; 4]>,
+    pub radius: f32,
+    pub pad: (f32, f32),
+}
 
 /// How many columns a tab goes on to the next multiple of.
 pub(crate) const TAB: usize = 4;
@@ -109,7 +114,7 @@ impl TextEngine {
                 s.underline,
                 s.strike,
                 s.color.map(bytes),
-                s.chip.map(|(f, e)| (bytes(f), bytes(e))),
+                s.chip.map(|c| (bytes(c.fill), c.edge.map(bytes), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
                 s.link.is_some(),
                 (s.behind.map(bytes), s.wavy.map(bytes)),
             )
@@ -179,14 +184,15 @@ impl TextEngine {
             }
             let color = s.color.or(s.link.as_ref().map(|_| ask.link));
             if let Some(chip) = s.chip {
-                let chip = Some((bytes(chip.0), bytes(chip.1)));
-                b.push(StyleProperty::Brush(Ink { chip, ..ink(color.unwrap_or(ask.color)) }), range.clone());
-                b.push(StyleProperty::FontSize(ask.look.size * ask.scale * 0.875), range.clone());
+                let like = InkChip { fill: bytes(chip.fill), edge: chip.edge.map(bytes), radius: chip.radius, pad: chip.pad };
+                let wavy = s.wavy.map(bytes);
+                b.push(StyleProperty::Brush(Ink { chip: Some(like), wavy, ..ink(color.unwrap_or(ask.color)) }), range.clone());
+                b.push(StyleProperty::FontSize(ask.look.size * ask.scale * chip.size), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
                 let last = range.end - s.text.chars().next_back().map_or(0, char::len_utf8);
-                b.push(StyleProperty::LetterSpacing(CHIP), last..range.end);
+                b.push(StyleProperty::LetterSpacing(chip.pad.0), last..range.end);
                 if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
-                    b.push(StyleProperty::LetterSpacing(CHIP), range.start - before.len_utf8()..range.start);
+                    b.push(StyleProperty::LetterSpacing(chip.pad.0), range.start - before.len_utf8()..range.start);
                 }
             } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
                 let (behind, wavy) = (s.behind.map(bytes), s.wavy.map(bytes));
@@ -218,7 +224,7 @@ impl TextEngine {
         (f64::from(row.full_width()) / MANY as f64, f64::from(row.height()))
     }
 
-    /// One line that ends in an ellipsis when it is wider than `width`.
+    /// One line with an ellipsis for what is left out when it is wider than `width`.
     pub fn truncated(&mut self, ask: &Ask<'_>, width: f32) -> Rc<TextLayout> {
         let whole = self.layout(ask, None);
         if whole.full_width() <= width + 0.5 {
@@ -228,13 +234,13 @@ impl TextEngine {
         let (mut lo, mut hi) = (0, total);
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            if self.layout(&cut(ask, mid), None).full_width() <= width {
+            if self.layout(&cut(ask, mid, total), None).full_width() <= width {
                 lo = mid;
             } else {
                 hi = mid - 1;
             }
         }
-        self.layout(&cut(ask, lo), None)
+        self.layout(&cut(ask, lo, total), None)
     }
 }
 
@@ -265,19 +271,37 @@ fn off_columns(layout: &TextLayout, text: &str, one: f32) -> Vec<(Range<usize>, 
     out
 }
 
-fn cut<'a>(ask: &Ask<'a>, chars: usize) -> Ask<'a> {
-    let mut left = chars;
-    let mut spans = Vec::new();
+/// As much of a text as so many of its letters, with an ellipsis for the others.
+fn cut<'a>(ask: &Ask<'a>, chars: usize, total: usize) -> Ask<'a> {
+    // How many are kept at the start and at the end.
+    let (head, tail) = match ask.look.cut.unwrap_or(Cut::End) {
+        Cut::End => (chars, 0),
+        Cut::Start => (0, chars),
+        // The end of a path says more than its start.
+        Cut::Middle => (chars / 2, chars - chars / 2),
+    };
+    let (mut at, mut told) = (0, false);
+    let mut spans: Vec<Span> = Vec::new();
     for s in ask.spans.iter() {
-        let kept: String = s.text.chars().take(left).collect();
-        left -= kept.chars().count();
-        spans.push(Span { text: kept, ..s.clone() });
-        if left == 0 {
-            break;
+        let mut kept = String::new();
+        for c in s.text.chars() {
+            if at < head || at >= total - tail {
+                kept.push(c);
+            } else if !told {
+                told = true;
+                if kept.trim_end().is_empty()
+                    && let Some(last) = spans.last_mut()
+                {
+                    last.text.truncate(last.text.trim_end().len());
+                }
+                kept.truncate(kept.trim_end().len());
+                kept.push('…');
+            }
+            at += 1;
         }
-    }
-    if let Some(last) = spans.last_mut() {
-        last.text = format!("{}…", last.text.trim_end());
+        if !kept.is_empty() {
+            spans.push(Span { text: kept, ..s.clone() });
+        }
     }
     Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link, right: ask.right }
 }

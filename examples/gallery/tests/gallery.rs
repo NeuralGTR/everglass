@@ -362,6 +362,18 @@ fn a_splitter_moves_what_is_beside_it() {
     let was = s.find("#side").unwrap().rect.width();
     s.step("drag #splitter 60 0").unwrap();
     assert_eq!(s.find("#side").unwrap().rect.width(), was + 60.0);
+    s.key("right").unwrap();
+    s.key("shift+left").unwrap();
+    assert_eq!(s.find("#side").unwrap().rect.width(), was + 69.0);
+    // It stops at its limits, and comes back with the pointer.
+    s.step("drag #splitter 500 0").unwrap();
+    assert_eq!(s.find("#side").unwrap().rect.width(), 420.0);
+    assert_eq!(s.find("#splitter").unwrap().range.map(|r| (r.value, r.min, r.max)), Some((420.0, 180.0, 420.0)));
+    s.step("put #splitter = 200").unwrap();
+    assert_eq!(s.find("#side").unwrap().rect.width(), 200.0);
+    s.set("rtl").unwrap();
+    s.key("left").unwrap();
+    assert_eq!(s.find("#side").unwrap().rect.width(), 210.0);
 }
 
 #[test]
@@ -905,4 +917,93 @@ fn a_calendar_has_the_names_and_the_first_day_of_the_language() {
     assert_eq!(from_edge(&mut s, "\"1 Aralık 2026\"").round(), 1.0, "weeks begin on a Monday");
     s.set("language en").unwrap();
     assert_eq!(from_edge(&mut s, "\"December 1, 2026\"").round(), 2.0, "and here on a Sunday");
+}
+
+#[test]
+fn tabs_are_gone_through_closed_and_carried() {
+    let mut s = tab("Rows");
+    let shown = |s: &mut Session| s.find("#shown").unwrap().name;
+    s.click("tab \"Recipes\"").unwrap();
+    assert!(s.find("#open").unwrap().focused, "the keyboard goes to them as one");
+    s.key("right").unwrap();
+    assert_eq!(shown(&mut s), "Travel");
+    s.key("end").unwrap();
+    assert_eq!(shown(&mut s), "Notes");
+    let (tab, all) = (s.find("tab \"Notes\"").unwrap(), s.find("#open").unwrap());
+    assert!(all.rect.contains(tab.rect.center()) && tab.rect.x1 <= all.rect.x1, "it is scrolled into sight");
+    let on = s.app().access_tree();
+    let list = on.nodes.iter().find(|n| n.0.0 == all.id).unwrap();
+    assert_eq!(list.1.active_descendant().map(|n| n.0), Some(tab.id));
+    s.key("alt+left").unwrap();
+    s.key("home").unwrap();
+    s.step("carry tab \"Letters\" to tab \"Travel\"").unwrap();
+    s.key("delete").unwrap();
+    s.set("rtl").unwrap();
+    let mut names: Vec<_> = s.nodes().into_iter().filter(|n| n.role == Role::Tab && n.parent == Some(all.id)).map(|n| n.name).collect();
+    names.truncate(3);
+    assert!(!names.contains(&"Letters".to_owned()), "{names:?}");
+    let before = shown(&mut s);
+    s.key("left").unwrap();
+    assert_ne!(shown(&mut s), before);
+}
+
+#[test]
+fn a_rows_button_is_seen_when_it_is_near_and_always_found() {
+    let mut s = tab("Rows");
+    let row = "list-item \"home/notes.md\"";
+    let row = if s.find(row).is_ok() { row } else { "#home/notes.md" };
+    let r = s.find(row).unwrap().rect;
+    let button = s.nodes().into_iter().find(|n| n.name == "More" && n.rect.y0 >= r.y0).unwrap();
+    assert!(button.waits && s.look().contains("seen when the pointer is near"));
+    let middle = button.rect.center();
+    let ink = |s: &mut Session| {
+        let p = s.picture();
+        let at = |x: f64, y: f64| p.rgba[(y as usize * usize::from(p.width) + x as usize) * 4];
+        (-9..=9).map(|x| at(middle.x + f64::from(x), middle.y)).min().unwrap()
+    };
+    assert!(ink(&mut s) > 200, "nothing is drawn there");
+    s.app().handle(Input::Move(Point::new(r.x0 + 20.0, r.center().y)));
+    assert!(ink(&mut s) < 200, "the pointer is over its row");
+    s.app().handle(Input::Down { at: middle, clicks: 1, shift: false });
+    s.app().handle(Input::Up(middle));
+    s.app().handle(Input::Move(Point::new(600.0, 600.0)));
+    assert!(ink(&mut s) < 200, "its menu is open");
+    let menu = s.find("menu").unwrap().rect;
+    assert!((menu.x1 - button.rect.x1).abs() < 1.0, "{menu:?} ends where the button does: {:?}", button.rect);
+    s.key("escape").unwrap();
+    s.set("touch").unwrap();
+    assert!(!s.nodes().into_iter().any(|n| n.waits), "a finger is never near");
+}
+
+#[test]
+fn a_path_is_cut_in_the_middle_and_said_whole() {
+    let mut s = tab("Rows");
+    let path = "home/pictures/holidays/a-long-walk-by-the-sea/evening.png";
+    let line = s.find(&format!("label {path:?}")).unwrap();
+    s.app().handle(Input::Move(line.rect.center()));
+    s.step("wait 0.6").unwrap();
+    assert_eq!(s.find("tooltip").unwrap().name, path);
+    // One that fits has nothing more to say.
+    let short = s.find("label \"home/notes.md\"").unwrap().rect.center();
+    s.app().handle(Input::Move(short));
+    s.step("wait 0.6").unwrap();
+    assert!(s.find("tooltip").is_err());
+}
+
+#[test]
+fn names_in_a_field_stand_in_boxes() {
+    let mut s = tab("Rows");
+    let r = s.find("#ask").unwrap().rect;
+    let blue = |s: &mut Session| {
+        let p = s.picture();
+        let row = r.center().y as usize * usize::from(p.width);
+        (r.x0 as usize..r.x1 as usize).filter(|x| p.rgba[(row + x) * 4 + 2] as i32 - i32::from(p.rgba[(row + x) * 4]) > 15).count()
+    };
+    let both = blue(&mut s);
+    assert!(both > 60, "{both}");
+    s.fill("#ask", "Look at @evening.png and nothing else").unwrap();
+    let one = blue(&mut s);
+    assert!(one > 30 && one < both, "{one} {both}");
+    assert_eq!(s.find("#ask").unwrap().value.as_deref(), Some("Look at @evening.png and nothing else"));
+    assert!(s.audit_everywhere().is_empty(), "{:#?}", s.audit_everywhere());
 }

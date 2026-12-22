@@ -96,6 +96,9 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Pictures (PNG, JPEG, WebP, GIF) and drawn icons | works |
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
+| Tabs that scroll, close and are carried, edges of panels that are dragged, buttons seen when the pointer is near | tested without a window; not yet tried by hand |
+| Boxes behind words in a text or a field, and lines cut at their start or in the middle | tested without a window |
+| Lines of Thai, Lao, Khmer and Burmese broken between words | tested for Thai |
 | Several languages: Fluent files with plurals, dates and numbers as each writes them, right to left, the system's language | tested without a window; choosing the system's language not yet tried by hand. Number fields always take a point |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
 | An editor for code: colours, line numbers, indenting, undo, moving lines, long lines and many thousand of them | tested without a window; not yet tried by hand. Lines aren't wrapped |

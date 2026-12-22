@@ -25,6 +25,8 @@ icu_calendar = "2"
 icu_datetime = "2"
 icu_decimal = "2"
 icu_locale_core = "2"
+# Without its `logging` it prints to the terminal in debug builds.
+icu_provider = { version = "2", features = ["logging"] }
 intl-memoizer = "0.5"
 sys-locale = "0.3"
 unic-langid = "0.9"

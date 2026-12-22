@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# Breaks lines of Thai, Lao, Khmer and Burmese between words, and selects words in those, Chinese and Japanese.
+all-scripts = ["parley/complex-scripts"]
 languages = [
     "dep:fluent-bundle",
     "dep:fluent-syntax",
@@ -23,6 +25,7 @@ svg = ["dep:resvg"]
 
 [dependencies]
 accesskit.workspace = true
+icu_provider.workspace = true
 image.workspace = true
 kurbo.workspace = true
 fontique.workspace = true

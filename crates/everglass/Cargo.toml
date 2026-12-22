@@ -9,9 +9,11 @@ repository.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["window", "agent", "markdown", "svg"]
+default = ["window", "agent", "all-scripts", "markdown", "svg"]
 # Text written in Markdown, with ui::markdown.
 markdown = ["everglass-core/markdown"]
+# Lines and words of Thai, Lao, Khmer, Burmese, Chinese and Japanese. Its dictionaries make an app larger.
+all-scripts = ["everglass-core/all-scripts"]
 # Words in several languages, and dates and numbers as each writes them. Its tables make an app larger.
 languages = ["everglass-core/languages"]
 # Pictures from SVG files, with Image::svg.

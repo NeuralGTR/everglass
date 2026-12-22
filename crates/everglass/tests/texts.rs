@@ -184,3 +184,22 @@ fn each_corner_is_its_own_and_follows_reading() {
     assert_eq!(dark(), [false, true, false, true], "round, square, the edge, above the edge");
     assert_eq!(dark(), [true, false, false, true]);
 }
+
+#[test]
+#[cfg(feature = "all-scripts")]
+fn thai_breaks_between_its_words() {
+    struct Thai;
+    impl App for Thai {
+        type Msg = ();
+        fn update(&mut self, _: (), _: &mut Cx<()>) {}
+        fn view(&self, _: &Env) -> El<()> {
+            col().align(Align::Start).child(text("ภาษาไทยภาษาไทย").key("words"))
+        }
+    }
+    // Two presses take a word: here the one for language.
+    let mut s = everglass::test(Thai);
+    let r = s.find("#words").unwrap().rect;
+    s.app().handle(Input::Down { at: Point::new(r.x0 + 3.0, r.center().y), clicks: 2, shift: false });
+    s.key("primary+c").unwrap();
+    assert_eq!(s.copied(), "ภาษา");
+}

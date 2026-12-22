@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use accesskit::Role;
 use peniko::Color;
 
+use crate::app::Env;
 use crate::el::{Align, El, Enter, Icon, Justify, Phase, Pointer, Side, col, icon, row, spacer, stack, text};
 use crate::input::Key;
 use crate::menu::{Item, Menu};
@@ -18,6 +19,7 @@ pub use crate::fields::{Date, DateField, DateMsg, DateWords, combo, number};
 #[cfg(feature = "markdown")]
 pub use crate::markdown::markdown;
 pub use crate::table::{Column, Leaf, Table, tree};
+pub use crate::tabs::Tabs;
 
 /// How tall the menu bar is where the app draws it itself.
 pub(crate) const BAR: f32 = 32.0;
@@ -295,26 +297,14 @@ pub fn divider<M>(t: &Theme) -> El<M> {
     row().fixed().w_full().h(1.0).fill(t.border)
 }
 
-/// Tabs. `press` makes the message for the tab with a number.
+/// Tabs. `press` makes the message for the tab with a number. The keyboard goes to them as one, and the arrow keys
+/// from one to the next. For tabs that close or change places there is [`Tabs`](crate::ui::Tabs).
 #[track_caller]
-pub fn tabs<M>(t: &Theme, names: &[&str], on: usize, press: impl Fn(usize) -> M) -> El<M> {
-    let each = names.iter().enumerate().map(|(i, name)| {
-        row()
-            .center()
-            .min_h(30.0)
-            .px(12.0)
-            .radius(7.0)
-            .target()
-            .fixed()
-            .role(Role::Tab)
-            .label(*name)
-            .checked(i == on)
-            .when(i == on, |r| r.fill(t.raised).shadow(1.0, 3.0, Color::BLACK.with_alpha(0.18)))
-            .when(i != on, |r| r.hover_fill(quiet(t)))
-            .on_press(press(i))
-            .child(text(*name).weight(550.0).truncate())
-    });
-    row().scroll_x().gap(2.0).p(3.0).radius(10.0).fill(over(t.text.with_alpha(0.07), t.background)).role(Role::TabList).children(each)
+pub fn tabs<M: 'static>(env: &Env, names: &[&str], on: usize, press: impl Fn(usize) -> M + 'static) -> El<M> {
+    let tabs = names.iter().enumerate().map(|(i, n)| (format!("tab-{i}"), (*n).to_owned()));
+    let el = crate::tabs::Tabs::new(tabs, on, press).view(env);
+    let t = &env.theme;
+    el.gap(2.0).p(3.0).radius(10.0).fill(over(t.text.with_alpha(0.07), t.background))
 }
 
 /// The box of a menu, for [`El::popup`] and [`El::context_menu`].
@@ -520,5 +510,54 @@ pub fn splitter<M: 'static>(t: &Theme, label: impl Into<String>, moved: impl Fn(
         .label(label)
         .pointer(Pointer::ResizeX)
         .on_drag(move |d| moved(if d.phase == Phase::Move { d.by.x } else { 0.0 }))
+        .child(row().w(1.0).fill(t.border).align_self(Align::Center))
+}
+
+/// The edge of a panel that the user drags to make it wider or narrower, or moves with the arrow keys. `side` is where
+/// the panel is from here: [`Side::Before`] for one at the start of the window. `set` gets the new width, within `range`.
+#[track_caller]
+pub fn panel_edge<M: 'static>(
+    env: &Env,
+    label: impl Into<String>,
+    side: Side,
+    width: f64,
+    range: (f64, f64),
+    set: impl Fn(f64) -> M + Clone + 'static,
+) -> El<M> {
+    // A finger needs more room than a pointer. It lies over what is on both sides, and takes no more room than the line.
+    let wide: f64 = if env.touch { 44.0 } else { 7.0 };
+    let over = -((wide - 7.0) / 2.0) as f32;
+    let (least, most) = range;
+    let t = &env.theme;
+    // Where the pointer is and where the edge is, however far past its limits the pointer went.
+    let sign = if side == Side::After { -1.0 } else { 1.0 };
+    let (drag, key, exact) = (set.clone(), set.clone(), set);
+    let more = if (side == Side::After) == env.right_to_left { Key::Right } else { Key::Left };
+    stack()
+        .fixed()
+        .w(wide as f32)
+        .margin(0.0, over, 0.0, over)
+        .align(Align::Stretch)
+        .role(Role::Splitter)
+        .label(label)
+        .pointer(Pointer::ResizeX)
+        .range(width, least, most)
+        .step(10.0)
+        .on_set(move |w| exact(w.clamp(least, most)))
+        .on_drag(move |d| {
+            let by = if d.phase == Phase::Move { (d.part.x - 0.5) * wide * sign } else { 0.0 };
+            drag((width + by).clamp(least, most).round())
+        })
+        .on_key(move |k, mods| {
+            let by = if mods.shift { 1.0 } else { 10.0 };
+            let to = match k {
+                Key::Home => least,
+                Key::End => most,
+                Key::Left | Key::Right if *k == more => width + by,
+                Key::Left | Key::Right => width - by,
+                _ => return None,
+            };
+            Some(key(to.clamp(least, most)))
+        })
         .child(row().w(1.0).fill(t.border).align_self(Align::Center))
 }

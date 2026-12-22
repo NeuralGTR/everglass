@@ -58,10 +58,7 @@ impl<A: App> Runtime<A> {
                     a.set_active_descendant(NodeId(self.nodes[*o].id));
                 }
             }
-            if let Some(key) = &n.el.active
-                && let Some(on) = self.nodes.iter().position(|o| o.el.key.as_ref() == Some(key))
-                && self.up(on, |o| o.id == n.id).is_some()
-            {
+            if let Some(on) = self.active_in(i) {
                 a.set_active_descendant(NodeId(self.nodes[on].id));
             }
             if let Some(s) = n.el.step {

@@ -40,7 +40,7 @@ impl<A: App> Runtime<A> {
             let mut popup = (p.make)().layer();
             popup.key.get_or_insert_with(|| "popup".into());
             popup.role.get_or_insert(Role::Menu);
-            popup.anchor = Some(open.at.map_or(Anchor::Side(p.side), Anchor::At));
+            popup.anchor = Some(open.at.map_or(Anchor::Side(p.side, p.end), Anchor::At));
             children.push(popup);
         }
         if el.popup.is_none()
@@ -62,11 +62,11 @@ impl<A: App> Runtime<A> {
                 let own = list.style.max_size.height;
                 let own = if own.is_auto() { f32::MAX } else { own.into_raw().value() };
                 list.style.max_size.height = taffy::prelude::length(own.min(room.max(44.0) as f32));
-                (list.layer, list.beside, list.anchor) = (true, true, Some(Anchor::Side(Side::Below)));
+                (list.layer, list.beside, list.anchor) = (true, true, Some(Anchor::Side(Side::Below, false)));
                 children.push(list);
             }
         }
-        if let (Some(words), Some(_)) = (&el.tooltip, self.tip.filter(|t| t.shown && t.id == id)) {
+        if let (Some(words), Some(_)) = (&self.tip_words(el), self.tip.filter(|t| t.shown && t.id == id)) {
             let t = &self.env.theme;
             let mut tip = text(words.clone())
                 .key("tooltip")
@@ -80,9 +80,17 @@ impl<A: App> Runtime<A> {
                 .color(t.background);
             tip.passive = true;
             tip.style.max_size.width = taffy::prelude::length(280.0_f32);
-            tip.anchor = Some(Anchor::Side(Side::Below));
+            tip.anchor = Some(Anchor::Side(Side::Below, false));
             children.push(tip);
         }
+    }
+
+    /// What its tooltip says. A line that is cut has all of its words there; it only gets a tip while it is.
+    fn tip_words(&self, el: &El<A::Msg>) -> Option<String> {
+        el.tooltip.clone().or_else(|| match &el.kind {
+            Kind::Text(spans) if el.look.cut.is_some() && !el.secret => Some(spans.iter().map(|s| s.text.as_str()).collect()),
+            _ => None,
+        })
     }
 
     pub(crate) fn adopt_popup(&mut self, owner: usize, kids: &[usize]) {
@@ -106,7 +114,7 @@ impl<A: App> Runtime<A> {
                 let up = p.y + size.height > window.height - EDGE && p.y > window.height / 2.0;
                 (if left { p.x - size.width } else { p.x }, if up { p.y - size.height } else { p.y })
             }
-            Anchor::Side(side @ (Side::Below | Side::Above)) => {
+            Anchor::Side(side @ (Side::Below | Side::Above), end) => {
                 let (below, above) = (owner.y1 + GAP, owner.y0 - GAP - size.height);
                 let fits_below = below + size.height <= window.height - EDGE;
                 let y = match side {
@@ -116,17 +124,17 @@ impl<A: App> Runtime<A> {
                 };
                 let x = match () {
                     () if middle => owner.center().x - size.width / 2.0,
-                    () if rtl => owner.x1 - size.width,
+                    () if rtl != end => owner.x1 - size.width,
                     () => owner.x0,
                 };
                 (x, y)
             }
-            Anchor::Side(side) => {
+            Anchor::Side(side, end) => {
                 let (right, left) = (owner.x1 + GAP / 2.0, owner.x0 - GAP / 2.0 - size.width);
                 let wants_right = (side == Side::After) != rtl;
                 let fits_right = right + size.width <= window.width - EDGE;
                 let x = if wants_right && (fits_right || left < EDGE) || left < EDGE && fits_right { right } else { left };
-                (x, owner.y0)
+                (x, if end { owner.y1 - size.height } else { owner.y0 })
             }
         };
         x = x.min(window.width - EDGE - size.width).max(EDGE.min(window.width - size.width).max(0.0));
@@ -293,7 +301,9 @@ impl<A: App> Runtime<A> {
                 self.toggle_popup(id, None);
             }
         }
-        let tip = over.and_then(|i| self.up(i, |n| n.el.tooltip.is_some())).map(|i| self.nodes[i].id);
+        let tip = over
+            .and_then(|i| self.up(i, |n| n.el.tooltip.is_some()).or(Some(i).filter(|i| self.nodes[*i].short)))
+            .map(|i| self.nodes[i].id);
         self.wait_for_tip(tip.filter(|_| !self.env.touch));
         for m in told {
             self.send(m);

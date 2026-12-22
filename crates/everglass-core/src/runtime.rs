@@ -47,6 +47,8 @@ pub(crate) struct Node<M> {
     pub content: f64,
     /// How wide its content is, for boxes that scroll sideways.
     pub wide: f64,
+    /// Not all of its text is shown.
+    pub short: bool,
     pub shown: Option<Rc<TextLayout>>,
     /// The first row built, for lists.
     first: usize,
@@ -90,6 +92,8 @@ pub(crate) struct State {
     told: Option<std::ops::Range<usize>>,
     /// The row it was last scrolled to, and the rows it last told are in sight.
     followed: Option<usize>,
+    /// The part the arrow keys were on.
+    active: Option<String>,
     rows_told: Option<std::ops::Range<usize>>,
     motion: Option<Motion>,
     seen: bool,
@@ -142,6 +146,8 @@ pub struct NodeInfo {
     pub pressable: bool,
     /// Something was typed that the app is told when Enter is pressed or the keyboard leaves.
     pub unfinished: bool,
+    /// It isn't seen until the pointer or the keyboard comes near.
+    pub waits: bool,
     /// What is typed goes into it while it is focused.
     pub takes_text: bool,
     /// It can be picked up and let go somewhere else.
@@ -487,6 +493,7 @@ impl<A: App> Runtime<A> {
             self.follow_carets();
             self.tell_letters();
             self.follow_rows();
+            self.follow_active();
             self.tell_rows();
         }
     }
@@ -567,6 +574,43 @@ impl<A: App> Runtime<A> {
         for (i, row) in to {
             self.show_row(i, row);
         }
+    }
+
+    /// Keeps the part that the arrow keys are on in sight, for what scrolls sideways.
+    fn follow_active(&mut self) {
+        for i in 0..self.nodes.len() {
+            let n = &self.nodes[i];
+            let Some(s) = self.states.get_mut(&n.id).filter(|s| s.active != n.el.active) else { continue };
+            s.active.clone_from(&n.el.active);
+            let Some((x, _)) = self.scroll_x_of(i) else { continue };
+            let Some(on) = self.active_in(i) else { continue };
+            let (r, room) = (self.nodes[on].rect, inner(&self.nodes[i]));
+            if r.x0 < room.x0 {
+                self.scroll_x_to(i, x + r.x0 - room.x0);
+            } else if r.x1 > room.x1 {
+                self.scroll_x_to(i, x + r.x1 - room.x1);
+            }
+        }
+    }
+
+    /// The part of an element that its arrow keys are on.
+    pub(crate) fn active_in(&self, i: usize) -> Option<usize> {
+        let key = self.nodes[i].el.active.as_ref()?;
+        (0..self.nodes.len())
+            .find(|k| self.nodes[*k].el.key.as_ref() == Some(key) && *k != i && self.up(*k, |n| n.id == self.nodes[i].id).is_some())
+    }
+
+    /// Whether it is only seen when the pointer or the keyboard comes near, and isn't.
+    pub(crate) fn away(&self, i: usize) -> bool {
+        let n = &self.nodes[i];
+        if !n.el.shy || self.env.touch {
+            return false;
+        }
+        let Some(g) = n.parent.and_then(|p| self.up(p, |n| n.el.group)).or(n.parent) else { return false };
+        let within = |k: usize| self.up(k, |n| n.id == self.nodes[g].id).is_some();
+        let keyboard = self.focus_shown && self.focused.and_then(|f| self.index(f)).is_some_and(within);
+        let open = |k: usize| self.states.get(&self.nodes[k].id).is_some_and(|s| s.open.is_some()) && within(k);
+        !(self.hover_within(self.nodes[g].id) || keyboard || (0..self.nodes.len()).any(open))
     }
 
     /// Scrolls a list until a row is in sight.
@@ -880,6 +924,7 @@ impl<A: App> Runtime<A> {
             content,
             wide: 0.0,
             shown: None,
+            short: false,
             first,
             above,
             popup_of: None,
@@ -938,7 +983,7 @@ impl<A: App> Runtime<A> {
                     }
                     let ask = ask(node, env);
                     let one_line =
-                        node.el.look.truncate || node.el.look.cells || matches!(node.el.kind, Kind::Input { multiline: false, .. });
+                        node.el.look.cut.is_some() || node.el.look.cells || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
                         _ if one_line => None,
                         (Some(w), _) => Some(w),
@@ -1095,8 +1140,14 @@ impl<A: App> Runtime<A> {
             let text = &mut shared.borrow_mut().text;
             let node = &nodes[i];
             let width = inner(node).width() as f32;
+            let mut short = false;
             let shown = match &node.el.kind {
-                Kind::Text(_) if node.el.look.truncate => text.truncated(&ask(node, env), width),
+                Kind::Text(_) if node.el.look.cut.is_some() => {
+                    let ask = ask(node, env);
+                    let shown = text.truncated(&ask, width);
+                    short = !Rc::ptr_eq(&shown, &text.layout(&ask, None));
+                    shown
+                }
                 Kind::Text(_) => text.layout(&ask(node, env), (!node.el.look.cells).then_some(width)),
                 Kind::Input { value, multiline, .. } => {
                     let layout = text.layout(&ask(node, env), multiline.then_some(width));
@@ -1110,6 +1161,7 @@ impl<A: App> Runtime<A> {
                 _ => continue,
             };
             self.nodes[i].shown = Some(shown);
+            self.nodes[i].short = short;
         }
     }
 
@@ -1790,7 +1842,7 @@ impl<A: App> Runtime<A> {
         let mut o = r.origin();
         let Some(l) = &n.shown else { return o };
         let field = matches!(n.el.kind, Kind::Input { multiline: false, .. });
-        if self.env.right_to_left && (field || n.el.look.truncate && !n.el.look.cells) {
+        if self.env.right_to_left && (field || n.el.look.cut.is_some() && !n.el.look.cells) {
             // One line knows nothing of the room beside it.
             o.x += (r.width() - f64::from(l.full_width())).max(0.0);
         }
@@ -1806,6 +1858,9 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn paint_node(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
+        if self.away(i) {
+            return;
+        }
         let n = &self.nodes[i];
         let motion = self.states.get(&n.id).and_then(|s| s.motion.as_ref()).filter(|_| n.el.motion.is_some());
         let moved = moved + motion.map_or(Vec2::ZERO, |m| Vec2::new(m.x.x, m.y.x));
@@ -1975,7 +2030,10 @@ impl<A: App> Runtime<A> {
             let top = rect.y0 + (tall - thumb) * (y / most);
             fill_with(c, Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0), 2.0, bar);
         }
-        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| *most > 0.0) {
+        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| *most > 0.0).filter(|_| {
+            // It would lie over the names of tabs.
+            n.el.role != Some(Role::TabList) || self.hover_within(n.id)
+        }) {
             let wide = rect.width();
             let thumb = (wide * wide / n.wide).max(28.0).min(wide);
             let left = rect.x0 + (wide - thumb) * (x / most);
@@ -1988,7 +2046,12 @@ impl<A: App> Runtime<A> {
             let ring = |c: &mut Drawing, r: Rect, radius: RoundedRectRadii| {
                 c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent })
             };
-            if self.focused == Some(n.id) {
+            // Tabs have the keyboard as one, and show which of them is on.
+            let tabs = self.focused == Some(n.id) && n.el.role == Some(Role::TabList);
+            if let Some(on) = if tabs { self.active_in(i) } else { None } {
+                let on = &self.nodes[on];
+                ring(c, on.rect + moved, on.el.look.radii(self.env.right_to_left));
+            } else if self.focused == Some(n.id) {
                 ring(c, rect.inflate(3.0, 3.0), grown(radii, 3.0));
             }
             for r in n.links.iter().filter(|l| self.focused == Some(l.id)).flat_map(|l| &l.boxes) {
@@ -2101,7 +2164,11 @@ pub(crate) fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
         Kind::Text(s) => (Cow::Borrowed(s.as_slice()), n.color),
         Kind::Input { value, placeholder, .. } if value.is_empty() => (Cow::Owned(vec![Span::new(placeholder)]), env.theme.muted),
         Kind::Input { value, .. } if n.el.secret => (Cow::Owned(vec![Span::new(DOT.repeat(value.chars().count()))]), n.color),
-        Kind::Input { value, .. } => (Cow::Owned(vec![Span::new(value)]), n.color),
+        Kind::Input { value, .. } => {
+            let parts = n.el.parts.as_ref().map(|f| f(value));
+            let whole = |p: &Vec<Span>| p.iter().flat_map(|s| s.text.bytes()).eq(value.bytes());
+            (Cow::Owned(parts.filter(whole).unwrap_or_else(|| vec![Span::new(value)])), n.color)
+        }
         _ => (Cow::Borrowed(&[][..]), n.color),
     };
     Ask { spans, look: &n.el.look, color, scale: env.text_scale, link: env.theme.accent, right: env.right_to_left && !n.el.look.cells }

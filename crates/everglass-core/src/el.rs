@@ -41,14 +41,45 @@ pub struct Span {
     pub underline: bool,
     pub strike: bool,
     pub color: Option<Color>,
-    /// The fill and edge of a small box behind it, as code in a sentence has.
-    pub chip: Option<(Color, Color)>,
+    /// A small box behind it, as code in a sentence has.
+    pub chip: Option<Chip>,
     /// What is painted behind it, as tall as the line.
     pub behind: Option<Color>,
     /// A wavy line under it: a mistake.
     pub wavy: Option<Color>,
     /// Where pressing it leads.
     pub link: Option<String>,
+}
+
+/// A small box behind some words of a text. It is as tall as they are, not as their line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chip {
+    pub fill: Color,
+    pub edge: Option<Color>,
+    pub radius: f32,
+    /// How far it reaches past the words, sideways and up and down.
+    pub pad: (f32, f32),
+    /// How large the words in it are next to the others.
+    pub size: f32,
+}
+
+impl Chip {
+    pub fn new(fill: Color) -> Self {
+        Self { fill, edge: None, radius: 5.0, pad: (5.0, 1.5), size: 1.0 }
+    }
+}
+
+type Parts = Rc<dyn Fn(&str) -> Vec<Span>>;
+
+/// Where a line that doesn't fit is cut. All of it is still its name, and shown when the pointer rests on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cut {
+    /// `A long na…`
+    End,
+    /// `/home/…/notes.md`: both ends say something.
+    Middle,
+    /// `…/last/notes.md`
+    Start,
 }
 
 impl Span {
@@ -92,8 +123,12 @@ impl Span {
         self
     }
     /// Puts a small box behind it, and makes it a little smaller, as code in a sentence is shown.
-    pub fn chip(mut self, fill: Color, edge: Color) -> Self {
-        self.chip = Some((fill, edge));
+    pub fn chip(self, fill: Color, edge: Color) -> Self {
+        self.chip_like(Chip { edge: Some(edge), size: 0.875, ..Chip::new(fill) })
+    }
+    /// Puts a small box behind it that looks like this.
+    pub fn chip_like(mut self, chip: Chip) -> Self {
+        self.chip = Some(chip);
         self
     }
     /// Paints this behind it, as tall as its line: a marker, or the cursor of a terminal.
@@ -234,6 +269,8 @@ type OnKey<M> = Rc<dyn Fn(&Key, Mods) -> Option<M>>;
 
 pub(crate) struct Popup<M> {
     pub side: Side,
+    /// Its end is where the end of its owner is.
+    pub end: bool,
     /// Opened with the other mouse button, at the pointer.
     pub context: bool,
     pub make: Rc<dyn Fn() -> El<M>>,
@@ -242,7 +279,8 @@ pub(crate) struct Popup<M> {
 /// Where a layer is, when its layout doesn't say.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Anchor {
-    Side(Side),
+    /// Next to its owner; with true their ends line up, not their starts.
+    Side(Side, bool),
     At(Point),
 }
 
@@ -308,7 +346,7 @@ pub(crate) struct Look {
     /// Every letter in a column of its own.
     pub cells: bool,
     pub center_text: bool,
-    pub truncate: bool,
+    pub cut: Option<Cut>,
 }
 
 impl Look {
@@ -360,6 +398,9 @@ pub struct El<M> {
     /// The key of the part the keyboard is on.
     pub(crate) active: Option<String>,
     pub(crate) step: Option<f64>,
+    pub(crate) shy: bool,
+    pub(crate) group: bool,
+    pub(crate) parts: Option<Parts>,
     /// The frames, for a picture that moves, and whether it stands still.
     pub(crate) film: Option<Film>,
     pub(crate) paused: bool,
@@ -449,7 +490,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             mono: false,
             cells: false,
             center_text: false,
-            truncate: false,
+            cut: None,
         },
         role: None,
         label: None,
@@ -461,6 +502,9 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
         beside: false,
         active: None,
         step: None,
+        shy: false,
+        group: false,
+        parts: None,
         film: None,
         paused: false,
         act: None,
@@ -949,8 +993,14 @@ impl<M> El<M> {
     }
     /// One line, cut with an ellipsis when it doesn't fit.
     pub fn truncate(mut self) -> Self {
-        self.look.truncate = true;
+        self.look.cut = Some(Cut::End);
         self.style.min_size.width = length(0.0_f32);
+        self
+    }
+    /// One line, cut here with an ellipsis when it doesn't fit: paths say most at their end.
+    pub fn cut(mut self, at: Cut) -> Self {
+        self = self.truncate();
+        self.look.cut = Some(at);
         self
     }
 
@@ -1157,12 +1207,37 @@ impl<M> El<M> {
     /// Opens this next to it when it is pressed: a menu, a picker, a small form. It closes with Escape, with a press
     /// outside it, and when something in it sends a message. The app keeps no state for it.
     pub fn popup(mut self, side: Side, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side, context: false, make: Rc::new(make) });
+        self.popup = Some(Popup { side, end: false, context: false, make: Rc::new(make) });
+        self
+    }
+    /// The end of its [`popup`](Self::popup) is where its own end is: for a menu under a button at the end of a row.
+    pub fn popup_at_end(mut self) -> Self {
+        if let Some(p) = &mut self.popup {
+            p.end = true;
+        }
+        self
+    }
+    /// Seen only while the pointer is over the [`group`](Self::group) it is in, or the keyboard goes through that, or a
+    /// popup in it is open: the buttons of a row. It keeps its room, the keyboard and screen readers always find it, and
+    /// it is always seen on a touch screen.
+    pub fn on_approach(mut self) -> Self {
+        self.shy = true;
+        self
+    }
+    /// What the parts with [`on_approach`](Self::on_approach) in it go by. Without one it is what they are directly in.
+    pub fn group(mut self) -> Self {
+        self.group = true;
+        self
+    }
+    /// Shows the text of a field in parts that look different: names marked, a word underlined. It is asked for the
+    /// parts of what the field holds, and shown plain when they aren't that together. A secret field stays plain.
+    pub fn parts(mut self, f: impl Fn(&str) -> Vec<Span> + 'static) -> Self {
+        self.parts = Some(Rc::new(f));
         self
     }
     /// Opens this at the pointer when it is pressed with the other mouse button.
     pub fn context_menu(mut self, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side: Side::Below, context: true, make: Rc::new(make) });
+        self.popup = Some(Popup { side: Side::Below, end: false, context: true, make: Rc::new(make) });
         self
     }
     /// Messages from inside it don't close the popup it is in.
@@ -1423,7 +1498,12 @@ impl<M> El<M> {
         });
         let popup = self.popup.map(|p| {
             let f = f.clone();
-            Popup { side: p.side, context: p.context, make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>> }
+            Popup {
+                side: p.side,
+                end: p.end,
+                context: p.context,
+                make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,
+            }
         });
         El {
             kind,
@@ -1478,6 +1558,9 @@ impl<M> El<M> {
             beside: self.beside,
             active: self.active,
             step: self.step,
+            shy: self.shy,
+            group: self.group,
+            parts: self.parts,
             film: self.film,
             paused: self.paused,
             act: self.act,

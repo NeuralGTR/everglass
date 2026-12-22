@@ -12,6 +12,7 @@ pub mod drawing;
 pub mod editor;
 pub mod files;
 pub mod forms;
+pub mod rows;
 pub mod screen;
 
 const LEAF: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -81,6 +82,7 @@ pub struct Gallery {
     room: (usize, usize),
     pub board: board::Board,
     drawing: drawing::Drawing,
+    pub rows: rows::Rows,
     pub forms: forms::Forms,
     pub table: files::Files,
     source: Arc<str>,
@@ -114,6 +116,7 @@ pub enum Msg {
     Put(String, board::To),
     Table(files::Msg),
     Drawing(drawing::Msg),
+    Rows(rows::Msg),
     Forms(forms::Msg),
     Source(String),
     Find(String),
@@ -174,6 +177,7 @@ impl Default for Gallery {
             board: board::Board::default(),
             table: files::Files::default(),
             drawing: drawing::Drawing::default(),
+            rows: rows::Rows::default(),
             forms: forms::Forms::default(),
             source: editor::sample().into(),
             find: String::new(),
@@ -244,6 +248,7 @@ impl App for Gallery {
                 }
             }
             Msg::Forms(m) => self.forms.update(m, cx),
+            Msg::Rows(m) => self.rows.update(m),
             Msg::Drawing(m) => self.drawing.update(m),
             Msg::Source(s) => self.source = s.into(),
             Msg::Find(s) => self.find = s,
@@ -253,7 +258,7 @@ impl App for Gallery {
                 }
             }
             Msg::Caret(r) => self.caret = r,
-            Msg::Side(by) => self.side = (self.side + by).clamp(180.0, 420.0),
+            Msg::Side(w) => self.side = w,
             Msg::Settings(yes) => self.settings = yes,
             Msg::Follow(to) => self.followed = to,
             Msg::Pin(p) => self.pin = p,
@@ -301,8 +306,8 @@ impl App for Gallery {
             .child(text("Gallery").font_size(20.0).weight(700.0).role(Role::Heading))
             .child(spacer())
             .child(ui::tabs(
-                t,
-                &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Log"],
+                env,
+                &["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Rows", "Log"],
                 self.tab,
                 Msg::Tab,
             ));
@@ -317,6 +322,7 @@ impl App for Gallery {
             7 => self.table.view(env).map(Msg::Table),
             8 => self.drawing.view(env).map(Msg::Drawing),
             9 => self.forms.view(env).map(Msg::Forms),
+            10 => self.rows.view(env).map(Msg::Rows),
             _ => log(env),
         };
         let body = col().w_full().h_full().align(Align::Stretch).child(head).child(ui::divider(t)).child(page);
@@ -536,7 +542,12 @@ impl Gallery {
         if env.class() == SizeClass::Compact {
             return page;
         }
-        row().grow().align(Align::Stretch).child(side).child(ui::splitter(t, "Width of the side", Msg::Side).key("splitter")).child(page)
+        row()
+            .grow()
+            .align(Align::Stretch)
+            .child(side)
+            .child(ui::panel_edge(env, "Width of the side", Side::Before, self.side, (180.0, 420.0), Msg::Side).key("splitter"))
+            .child(page)
     }
 }
 

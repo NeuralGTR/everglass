@@ -36,9 +36,9 @@ pub use everglass_agent as agent;
 /// What most views use.
 pub mod prelude {
     pub use everglass_core::{
-        Align, App, Carried, Color, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Film, Fit, Icon, Image, Item, Justify, Key, Menu, Mods,
-        Pasted, Pen, Phase, Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Track, Tray, Window, canvas, code, col, feed, film,
-        grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph,
+        Align, App, Carried, Chip, Color, Cut, Cx, Drag, El, Enter, Env, FileAsk, FileKind, Film, Fit, Icon, Image, Item, Justify, Key,
+        Menu, Mods, Pasted, Pen, Phase, Pointer, Role, Rule, Side, SizeClass, Span, Spring, Theme, Track, Tray, Window, canvas, code, col,
+        feed, film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph,
     };
 }
 
