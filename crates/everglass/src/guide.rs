@@ -20,5 +20,6 @@ chapters! {
     agents "docs/guide/agents.md"
     desktop "docs/guide/desktop.md"
     web "docs/guide/web.md"
+    sound "docs/guide/sound.md"
     packaging "docs/guide/packaging.md"
 }

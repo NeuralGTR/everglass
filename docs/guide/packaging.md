@@ -34,11 +34,14 @@ id = "com.example.my-app"
 icon = "icon.png"
 links = ["my-app"]
 maker = "Your Name <you@example.com>"
+microphone = "To write down what you say."
 ```
 
 `maker` is who the `.deb` says to write to. That package asks for the C library of the system it was built on or a newer one, so build it on the oldest system you want to reach.
 
 `links` is for addresses such as `my-app://open/7`. On macOS and Linux the package says that the app opens them. Any web page can hold such a link, so check what it asks for.
+
+`microphone` is why the app listens. macOS shows it when it asks the user. Leave it out when the app doesn't [listen](sound.md).
 
 ## Signing on macOS
 

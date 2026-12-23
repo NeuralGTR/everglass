@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# The microphone and the loudspeaker.
+sound = ["dep:cpal", "everglass-macos/sound"]
 # Web pages inside windows.
 web = ["dep:gtk", "dep:url", "dep:wry", "everglass-macos/web"]
 
@@ -15,6 +17,7 @@ web = ["dep:gtk", "dep:url", "dep:wry", "everglass-macos/web"]
 everglass-core.workspace = true
 everglass-paint = { workspace = true, features = ["gpu"] }
 accesskit_winit.workspace = true
+cpal = { version = "0.18", optional = true }
 kurbo.workspace = true
 pollster = "1.0"
 sys-locale.workspace = true

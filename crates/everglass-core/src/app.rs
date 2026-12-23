@@ -308,6 +308,7 @@ pub(crate) enum Later<M> {
     Timer(Timer<M>),
     Work(String, Arc<AtomicBool>),
     Stop(String),
+    Sound(crate::sound::Ask<M>),
 }
 
 /// The work that goes on, by its key. It is told to stop when the app ends.
@@ -363,6 +364,7 @@ pub(crate) struct Shared<A: App> {
     pub running: Running,
     pub effects: Vec<Effect>,
     pub asks: VecDeque<Asked<A::Msg>>,
+    pub sounds: crate::sound::Sounds<A::Msg>,
     pub proxy: Proxy<A::Msg>,
     pub rx: Receiver<Sent<A::Msg>>,
     pub tasks: Arc<AtomicUsize>,
@@ -402,7 +404,7 @@ impl<M: Send + 'static> Cx<M> {
         let w = Work { proxy: self.proxy.clone(), stop };
         std::thread::spawn(move || work(&w));
     }
-    /// Stops the timer or the work with this key. Work finds out from [`Work::send`] or [`Work::stopped`].
+    /// Stops the timer, the work, the sound or the microphone with this key. Work finds out from [`Work::send`] or [`Work::stopped`].
     pub fn stop(&mut self, key: impl Into<String>) {
         self.later.push(Later::Stop(key.into()));
     }

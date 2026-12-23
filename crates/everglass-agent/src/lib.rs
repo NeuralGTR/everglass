@@ -14,8 +14,8 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Does, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size,
-    SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
+    Change, Does, Drive, Env, Finding, Heard, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size,
+    Sound, SoundDo, SoundTold, SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -43,6 +43,21 @@ pub struct Session {
     does: Vec<Does>,
     /// What the app told its web views.
     pages: Vec<WebDo>,
+    /// The user allows the microphone.
+    microphone: bool,
+    /// What the app played, and with which key.
+    played: Vec<(String, Sound)>,
+    playing: Vec<Playing>,
+    listening: Vec<(u64, String)>,
+    /// When sounds were last let go on.
+    sounded: f64,
+}
+
+/// A piece that isn't over.
+struct Playing {
+    id: u64,
+    key: String,
+    left: f64,
 }
 
 /// What a word should have been, or none when it is right.
@@ -77,6 +92,11 @@ impl Session {
             ended: false,
             does: Vec::new(),
             pages: Vec::new(),
+            microphone: true,
+            played: Vec::new(),
+            playing: Vec::new(),
+            listening: Vec::new(),
+            sounded: 0.0,
         };
         s.settle();
         s.seen = s.app().nodes();
@@ -153,6 +173,90 @@ impl Session {
         self.app().web_views().into_iter().find(|w| w.id == id).ok_or_else(|| format!("{selector} is no web view."))
     }
 
+    /// Everything the app played, with the key of each. Nothing is ever heard without a window. A piece is over once the
+    /// app's clock went on for as long as it is, as with [`wait`](Self::wait).
+    pub fn played(&self) -> &[(String, Sound)] {
+        &self.played
+    }
+
+    /// Whether the user allows the microphone from now on. Without this it is allowed.
+    pub fn microphone(&mut self, allowed: bool) {
+        self.microphone = allowed;
+    }
+
+    /// Lets the app hear a sound where it listens with this key. The real microphone is never used without a window.
+    pub fn hear(&mut self, key: &str, sound: &Sound) -> Result<(), String> {
+        let id = self.listening.iter().find(|l| l.1 == key).map(|l| l.0);
+        let id = id.ok_or_else(|| format!("The app doesn't listen with the key {key:?}."))?;
+        let sound = sound.mono(sound.rate());
+        // In pieces, as a microphone gives it.
+        for part in sound.samples().chunks((sound.rate() as usize / 20).max(1)) {
+            let part = Sound::new(sound.rate(), 1, part);
+            self.app().sound_told(id, SoundTold::Heard(Heard::Sound(part)));
+            self.effects();
+        }
+        self.settle();
+        Ok(())
+    }
+
+    /// What plays goes on with the app's clock, and what the app asks for is noted.
+    fn follow_sounds(&mut self) {
+        let now = self.app().now();
+        let mut by = (now - std::mem::replace(&mut self.sounded, now)).max(0.0);
+        loop {
+            let held: Vec<String> = self.app().sounds().into_iter().filter(|s| s.paused).map(|s| s.key).collect();
+            let mut keys: Vec<String> = held;
+            let mut over = Vec::new();
+            let mut spent: Vec<(String, f64)> = Vec::new();
+            for p in &mut self.playing {
+                if keys.contains(&p.key) {
+                    continue;
+                }
+                // What one left of the time is for the next with its key.
+                let at = spent.iter().position(|s| s.0 == p.key).unwrap_or_else(|| {
+                    spent.push((p.key.clone(), by));
+                    spent.len() - 1
+                });
+                let used = p.left.min(spent[at].1);
+                (p.left, spent[at].1) = (p.left - used, spent[at].1 - used);
+                if p.left > 1e-9 {
+                    keys.push(p.key.clone());
+                } else {
+                    over.push(p.id);
+                }
+            }
+            by = 0.0;
+            self.playing.retain(|p| !over.contains(&p.id));
+            for id in &over {
+                self.app().sound_told(*id, SoundTold::Played);
+            }
+            let asked = self.app().take_sounds();
+            if asked.is_empty() && over.is_empty() {
+                return;
+            }
+            for what in asked {
+                match what {
+                    SoundDo::Play(id, key, sound) => {
+                        self.playing.push(Playing { id, key: key.clone(), left: sound.seconds().max(1e-6) });
+                        self.played.push((key, sound));
+                    }
+                    SoundDo::Listen(id, key) => {
+                        let heard = if self.microphone { Heard::Started } else { Heard::Refused };
+                        if self.microphone {
+                            self.listening.push((id, key));
+                        }
+                        self.app().sound_told(id, SoundTold::Heard(heard));
+                    }
+                    SoundDo::Stop(key) => {
+                        self.playing.retain(|p| p.key != key);
+                        self.listening.retain(|l| l.1 != key);
+                    }
+                    SoundDo::Pause(..) => {}
+                }
+            }
+        }
+    }
+
     /// The first window comes to the front, and the app is told when it was hidden.
     fn come(&mut self) {
         self.on = 0;
@@ -211,6 +315,7 @@ impl Session {
                 }
             }
         }
+        self.follow_sounds();
         self.look_up();
         self.follow_windows();
     }
@@ -526,6 +631,11 @@ impl Session {
                 let bytes = std::fs::read(file).map_err(|e| format!("Can't read {file}: {e}."))?;
                 self.paste(Pasted::Picture(Image::decode(&bytes)?))?;
             }
+            Step::Hear(key, file) => {
+                let bytes = std::fs::read(file).map_err(|e| format!("Can't read {file}: {e}."))?;
+                let sound = Sound::wav(&bytes).ok_or_else(|| format!("{file} is no WAV file, or a compressed one."))?;
+                self.hear(key, &sound)?;
+            }
             Step::Files(files) => {
                 if self.app().asked_files().is_none() {
                     return Err("The app isn't asking for files.".into());
@@ -727,6 +837,10 @@ impl Session {
         }
         if let Some(a) = self.app().asked_files() {
             out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));
+        }
+        for s in self.app().sounds() {
+            let what = if s.listens { "listens" } else { "plays a sound" };
+            out.push_str(&format!("the app {what}{}: {}\n", if s.paused { ", held" } else { "" }, s.key));
         }
         let menus = self.app().menus();
         if !menus.is_empty() {

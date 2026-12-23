@@ -27,7 +27,7 @@ pub fn bundle(p: &Package) -> Result<(), String> {
     match std::env::consts::OS {
         "macos" => {
             // Signed for this computer only when no one is named: then others have to allow the app by hand.
-            sign(&made, var("EVERGLASS_SIGN").as_deref())?;
+            sign(&made, var("EVERGLASS_SIGN").as_deref(), microphone(p).is_some(), &out)?;
             let image = disk_image(&made, name, &p.version, &out)?;
             if let Some(profile) = var("EVERGLASS_NOTARY") {
                 run("xcrun", &["notarytool", "submit", &image.to_string_lossy(), "--keychain-profile", &profile, "--wait"])?;
@@ -59,13 +59,36 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
     Err(format!("{program} {} failed:\n{said}", args.first().unwrap_or(&"")))
 }
 
-fn sign(app: &Path, who: Option<&str>) -> Result<(), String> {
+/// Why the app listens, in the words the system shows when it asks the user.
+fn microphone(p: &Package) -> Option<&str> {
+    p.ours["microphone"].as_str().filter(|w| !w.trim().is_empty())
+}
+
+/// What an app that is signed for others may do besides what every app may.
+const LISTENS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  \
+                       <key>com.apple.security.device.audio-input</key><true/>\n</dict></plist>\n";
+
+fn sign(app: &Path, who: Option<&str>, listens: bool, out: &Path) -> Result<(), String> {
     let app = app.to_string_lossy();
+    let rights = out.join("rights.plist");
+    let said = rights.to_string_lossy();
+    let mut args = vec!["--force"];
+    if listens {
+        fs::write(&rights, LISTENS).map_err(|e| format!("The bundle could not be written: {e}"))?;
+        args.extend(["--entitlements", &said]);
+    }
     match who {
         // What Apple asks of an app before it is notarized.
-        Some(who) => run("codesign", &["--force", "--timestamp", "--options", "runtime", "--sign", who, &app]),
-        None => run("codesign", &["--force", "--sign", "-", &app]),
-    }?;
+        Some(who) => args.extend(["--timestamp", "--options", "runtime", "--sign", who]),
+        None => args.extend(["--sign", "-"]),
+    }
+    args.push(&app);
+    let signed = run("codesign", &args);
+    if listens {
+        // It is in the signature now.
+        let _ = fs::remove_file(&rights);
+    }
+    signed?;
     run("codesign", &["--verify", "--strict", &app])
 }
 
@@ -105,9 +128,13 @@ fn debian(p: &Package, root: &Path, name: &str, out: &Path) -> Result<PathBuf, S
     let libc = String::from_utf8_lossy(&libc.stdout).split_whitespace().last().unwrap_or("2.31").to_owned();
     let stage = out.join("debian");
     fs::create_dir_all(&stage).map_err(failed)?;
-    let size: u64 = fs::metadata(root.join("bin").join(&p.binary)).map_err(failed)?.len() / 1024;
+    let program = fs::read(root.join("bin").join(&p.binary)).map_err(failed)?;
+    let size = program.len() as u64 / 1024;
+    // Only one with sound loads this. Its name changed with Ubuntu 24.04 and Debian 13.
+    let sound = if has(&program, b"libasound.so.2") { ", libasound2 | libasound2t64" } else { "" };
+    let needs = format!("libc6 (>= {libc}), {NEEDS}{sound}");
     let maker = p.ours["maker"].as_str().unwrap_or(name);
-    let about = control(&p.name, &p.version, kind, maker, size, &libc, if p.description.is_empty() { name } else { &p.description });
+    let about = control(&p.name, &p.version, kind, maker, size, &needs, if p.description.is_empty() { name } else { &p.description });
     fs::write(stage.join("control"), about).map_err(failed)?;
     let pack = |file: &str, folder: &Path, more: &[&str]| {
         let to = stage.join(file);
@@ -133,10 +160,10 @@ fn debian_name(name: &str) -> String {
     name.to_lowercase().replace('_', "-")
 }
 
-fn control(name: &str, version: &str, kind: &str, maker: &str, size: u64, libc: &str, about: &str) -> String {
+fn control(name: &str, version: &str, kind: &str, maker: &str, size: u64, needs: &str, about: &str) -> String {
     let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
-        "Package: {}\nVersion: {}\nArchitecture: {kind}\nMaintainer: {}\nInstalled-Size: {size}\nDepends: libc6 (>= {libc}), {NEEDS}\n\
+        "Package: {}\nVersion: {}\nArchitecture: {kind}\nMaintainer: {}\nInstalled-Size: {size}\nDepends: {needs}\n\
          Section: misc\nPriority: optional\nDescription: {}\n",
         debian_name(name),
         // A version before the real one has to come before it.
@@ -144,6 +171,10 @@ fn control(name: &str, version: &str, kind: &str, maker: &str, size: u64, libc: 
         line(maker),
         line(about),
     )
+}
+
+fn has(all: &[u8], part: &[u8]) -> bool {
+    all.windows(part.len()).any(|w| w == part)
 }
 
 /// Files one after the other, each after a line about it: the old `ar` format that Debian's packages are in.
@@ -196,6 +227,9 @@ fn mac(p: &Package, program: &Path, name: &str, id: &str, icon: Option<&Path>, o
         copy(i, &app.join("Contents/Resources/icon.icns"))?;
         keys.push(("CFBundleIconFile", "icon"));
     }
+    if let Some(why) = microphone(p) {
+        keys.push(("NSMicrophoneUsageDescription", why));
+    }
     let keys: String = keys.iter().map(|(k, v)| format!("  <key>{k}</key><string>{}</string>\n", escaped(v))).collect();
     let plist = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n{keys}{}  <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n",
@@ -233,7 +267,15 @@ mod tests {
 
     #[test]
     fn a_debian_package_says_what_it_is() {
-        let about = control("My_App", "1.2.0-beta.1", "amd64", "A Maker <a@example.com>", 12, "2.39", "Two\nlines");
+        let about = control(
+            "My_App",
+            "1.2.0-beta.1",
+            "amd64",
+            "A Maker <a@example.com>",
+            12,
+            "libc6 (>= 2.39), libfontconfig1, more",
+            "Two\nlines",
+        );
         assert!(about.starts_with("Package: my-app\nVersion: 1.2.0~beta.1\nArchitecture: amd64\n"), "{about}");
         assert!(about.contains("\nDepends: libc6 (>= 2.39), libfontconfig1, "), "{about}");
         assert!(about.ends_with("\nDescription: Two lines\n"), "{about}");

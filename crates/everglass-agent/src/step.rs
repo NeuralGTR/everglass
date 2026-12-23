@@ -56,6 +56,8 @@ pub enum Step {
     PasteFiles(Vec<String>),
     /// Pastes the picture in this file, as if it was copied in another app.
     PastePicture(String),
+    /// Lets the app hear a WAV file where it listens with this key.
+    Hear(String, String),
     /// Answers the app's question for files; none cancels.
     Files(Vec<String>),
     /// Chooses from the menu bar: `File > Save`.
@@ -100,7 +102,7 @@ fn paths(s: &str) -> Vec<String> {
 impl Step {
     /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `point #chart 120 40`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
-    /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
+    /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `hear voice = a.wav`, `files a.png`,
     /// `choose File > Save`, `tray Settings…`, `window settings`, `show`, `alt`, `close` or `quit`.
     pub fn parse(line: &str) -> Result<Step, String> {
         let line = line.trim();
@@ -180,13 +182,17 @@ impl Step {
             },
             "paste-files" => Step::PasteFiles(paths(rest)),
             "paste-picture" => Step::PastePicture(rest.into()),
+            "hear" => match rest.split_once('=') {
+                Some((key, file)) => Step::Hear(key.trim().into(), file.trim().into()),
+                None => return bad("write hear voice = hello.wav, with the key the app listens with"),
+            },
             "choose" => Step::Choose(rest.into()),
             "tray" => Step::Tray(rest.into()),
             "global" => Step::Global(rest.into()),
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -237,6 +243,7 @@ impl std::fmt::Display for Step {
             Step::Over(s) => write!(f, "over {}", s.as_deref().unwrap_or_default()),
             Step::PasteFiles(p) => write!(f, "paste-files {}", p.join(", ")),
             Step::PastePicture(p) => write!(f, "paste-picture {p}"),
+            Step::Hear(k, p) => write!(f, "hear {k} = {p}"),
             Step::Files(p) => write!(f, "files {}", p.join(", ")),
             Step::Choose(p) => write!(f, "choose {p}"),
             Step::Global(k) => write!(f, "global {k}"),

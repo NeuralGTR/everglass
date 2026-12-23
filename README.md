@@ -44,7 +44,7 @@ everglass new my-app
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, a `.deb` and an archive on Linux, a plain program on Windows.
 
-The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, web pages in a window, and packaging.
+The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, web pages in a window, sound, and packaging.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -155,7 +155,8 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
 | Web pages in a window, `web`, with the feature `web`: every step of a page is allowed by the app or refused | macOS: loading, going back, refusing, downloads, profiles and messages tried with real pages, and seen cut off, hidden behind a menu and back; clicks and keys not yet tried by hand. Windows and Linux with X11: a page is opened in a real window in CI, not yet used by hand. Not on Wayland and phones. Building it on Linux needs WebKitGTK. See [the guide](docs/guide/web.md) |
-| Video, sound, custom shaders, running in a browser, changing code without a restart | not there |
+| Sound, `cx.play` and `cx.listen`, with the feature `sound`: pieces that follow without a gap, pausing, and the microphone, asked for only when the app starts it | tested without a window. macOS: playing tried on a real loudspeaker, the microphone only compiled. Linux: playing and the microphone tried by CI through PulseAudio. Windows: only compiled. Phones: playing only compiled, no microphone. Building it on Linux needs ALSA. See [the guide](docs/guide/sound.md) |
+| Video, custom shaders, running in a browser, changing code without a restart | not there |
 | Contrast of text over a picture | not measured by the audit |
 
 ## Crates

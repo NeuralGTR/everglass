@@ -37,6 +37,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `over #photos` | holds files over it without letting go; `over` alone takes them away |
 | `paste-files a.png, b.png` | pastes files, as if copied in the system's file window |
 | `paste-picture a.png` | pastes the picture in this file, as if copied in another app |
+| `hear voice = hello.wav` | lets the app hear a WAV file where it listens with the key `voice`. No real microphone or loudspeaker is ever used without a window |
 | `files a.png` | answers the app's question for files; `files` alone cancels it |
 | `choose File > Save` | chooses from the menu bar |
 | `tray Open` | chooses from the menu of the tray icon |

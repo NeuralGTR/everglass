@@ -25,6 +25,9 @@ agent = ["dep:everglass-agent"]
 # Web pages inside windows, with `web`, in the system's own web view. On Linux building it needs libwebkit2gtk-4.1-dev.
 web = ["window", "everglass-window/web"]
 
+# The microphone and the loudspeaker, with `cx.listen` and `cx.play`. On Linux building it needs libasound2-dev.
+sound = ["window", "everglass-window/sound"]
+
 [dependencies]
 everglass-core.workspace = true
 everglass-agent = { workspace = true, optional = true }

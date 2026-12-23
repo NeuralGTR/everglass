@@ -3,11 +3,13 @@
 ## Not yet published
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+- **Sound**, with the feature `sound`: `cx.play`, `cx.pause` and `cx.listen`, and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
 - **A drawing in a line of text**, `Span::drawn`, for formulas and small pictures. It wraps with the words, and its label is read out and copied.
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests.
 - **A press outside** an element that leaves the keyboard where it is, `on_press_outside`.
 - **Words of any weight** in a drawing, `Pen::weight`.
 - **Code that is only read** shows no caret once it is pressed. It still does for who goes there by keyboard.
+- **Timers started after a quiet while** no longer go off too early: the app's clock is set before each press, key and message of a task.
 - **Pressing plain words in a popup** no longer presses the button that opened it.
 - **A test no longer goes on before the last message of a task has come**: `Session::settle` could miss one that ended at the wrong moment.
 

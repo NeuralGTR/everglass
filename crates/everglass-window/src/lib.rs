@@ -4,6 +4,11 @@
 mod desktop;
 mod gpu;
 mod one;
+#[cfg(feature = "sound")]
+mod sound;
+#[cfg(not(feature = "sound"))]
+#[path = "no_sound.rs"]
+mod sound;
 mod spelling;
 mod system;
 mod title_bar;
@@ -157,6 +162,11 @@ fn start(
         waiting: Some(app),
         desktop: Desktop::new(proxy.clone()),
         speller: spelling::Speller::new(proxy.clone()),
+        sounds: sound::Sounds::new({
+            let proxy = proxy.clone();
+            // No one is left to wake when the app is closing.
+            move || drop(proxy.send_event(Event::Wake))
+        }),
         proxy,
         open: Vec::new(),
         mods: ModifiersState::empty(),
@@ -242,6 +252,7 @@ struct Shell {
     /// The app, until its first window is open.
     waiting: Option<Box<dyn Drive>>,
     speller: spelling::Speller,
+    sounds: sound::Sounds,
     proxy: EventLoopProxy<Event>,
     started: Instant,
     /// The first is the app's main window.
@@ -568,6 +579,7 @@ impl Shell {
         }
         let front = self.open.iter().position(|o| o.window.has_focus()).unwrap_or(0);
         let Some(o) = self.open.get_mut(front) else { return };
+        self.sounds.follow(&mut *o.app);
         if let Some(t) = o.app.take_copied() {
             self.clipboard.set(t);
         }
@@ -719,6 +731,9 @@ impl ApplicationHandler<Event> for Shell {
     }
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
+        // What comes now may start a timer.
+        let now = self.now();
+        self.open.iter_mut().for_each(|o| o.app.tick(now));
         match event {
             Event::Wake => {
                 if let Some(o) = self.open.first_mut() {
@@ -800,6 +815,8 @@ impl ApplicationHandler<Event> for Shell {
             self.alt = false;
         }
         let o = &mut self.open[i];
+        // After a while without a frame its clock is behind, and what comes now may start a timer.
+        o.app.tick(now);
         o.access.process_event(&o.window, &event);
         let scale = o.app.env().scale;
         match event {

@@ -3,6 +3,10 @@
 #![cfg(target_os = "macos")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "sound")]
+mod microphone;
+#[cfg(feature = "sound")]
+pub use microphone::ask_microphone;
 #[cfg(feature = "web")]
 mod room;
 #[cfg(feature = "web")]

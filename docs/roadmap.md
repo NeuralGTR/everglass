@@ -17,7 +17,8 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
 8. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
 9. **Apps that run in a browser.**
-10. **Video, sound and custom shaders.**
+10. **Video and custom shaders.**
+11. **More of sound:** choosing a device, taking echo out, the microphone on phones.
 
 ## Done since this list was made
 
@@ -28,6 +29,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Tables**, `ui::Table`, and **trees**, `ui::tree`. One row or several can be chosen, `ui::Chosen`.
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
 - **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, `ui::DateField` with a calendar, `ui::time` and `ui::color`. Behind them, for any field: `on_commit` and `suggests`.
+- **Sound**, `cx.play`, `cx.pause` and `cx.listen`, with a `voice` example, and the step `hear`.
 - **A drawing in a line of text**, `Span::drawn`, for a formula in a sentence.
 - **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.
 - **Work that goes on**: `cx.work` sends many messages and can be stopped, `cx.every` comes back until it is stopped, `cx.after_quiet` waits for a pause. The step `until` waits for what they bring.

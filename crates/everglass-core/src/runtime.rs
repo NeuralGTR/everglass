@@ -403,6 +403,12 @@ pub trait Drive {
     fn take_web(&mut self) -> Vec<(u64, crate::WebDo)>;
     /// Something happened in a web view.
     fn web_told(&mut self, id: u64, event: crate::WebEvent);
+    /// What the app wants of the microphone and the loudspeaker, once each.
+    fn take_sounds(&mut self) -> Vec<crate::SoundDo>;
+    /// What became of the piece or the listening with this number.
+    fn sound_told(&mut self, id: u64, told: crate::SoundTold);
+    /// What plays and listens now.
+    fn sounds(&self) -> Vec<crate::SoundNow>;
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
     fn ask_quit(&mut self) -> bool;
     /// Tells the app that its first window is back after it hid it.
@@ -523,6 +529,7 @@ impl<A: App> Runtime<A> {
             running: Running::default(),
             effects: Vec::new(),
             asks: VecDeque::new(),
+            sounds: Default::default(),
             proxy: Proxy { tx, waker: Arc::default() },
             rx,
             tasks: Arc::default(),
@@ -631,9 +638,11 @@ impl<A: App> Runtime<A> {
             match l {
                 Later::Timer(t) => s.timers.push(t),
                 Later::Work(key, stop) => s.running.begin(key, stop),
+                Later::Sound(ask) => s.sounds.ask(ask),
                 Later::Stop(key) => {
                     s.timers.retain(|t| t.key.as_deref() != Some(&key));
                     s.running.stop(&key);
+                    s.sounds.stop(&key);
                 }
             }
         }
@@ -3120,6 +3129,15 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn web_told(&mut self, id: u64, event: crate::WebEvent) {
         self.web_event(id, event);
+    }
+    fn take_sounds(&mut self) -> Vec<crate::SoundDo> {
+        self.sound_orders()
+    }
+    fn sound_told(&mut self, id: u64, told: crate::SoundTold) {
+        self.sound_event(id, told);
+    }
+    fn sounds(&self) -> Vec<crate::SoundNow> {
+        self.sounds_now()
     }
 
     fn take_opened(&mut self) -> Vec<String> {
