@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "everglass"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "everglass-agent",
  "everglass-core",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "everglass-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "everglass-core",
@@ -1046,14 +1046,14 @@ dependencies = [
 
 [[package]]
 name = "everglass-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "everglass-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "epaint_default_fonts",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "everglass-macos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "everglass-paint"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "everglass-core",
  "glifo",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "everglass-window"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit_winit",
  "arboard",

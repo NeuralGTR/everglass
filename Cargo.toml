@@ -3,19 +3,19 @@ resolver = "3"
 members = ["crates/*", "examples/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NeuralGTR/everglass"
 
 [workspace.dependencies]
-everglass = { path = "crates/everglass", version = "0.1.0" }
-everglass-core = { path = "crates/everglass-core", version = "0.1.0" }
-everglass-agent = { path = "crates/everglass-agent", version = "0.1.0" }
-everglass-macos = { path = "crates/everglass-macos", version = "0.1.0" }
-everglass-paint = { path = "crates/everglass-paint", version = "0.1.0" }
-everglass-window = { path = "crates/everglass-window", version = "0.1.0" }
+everglass = { path = "crates/everglass", version = "0.2.0" }
+everglass-core = { path = "crates/everglass-core", version = "0.2.0" }
+everglass-agent = { path = "crates/everglass-agent", version = "0.2.0" }
+everglass-macos = { path = "crates/everglass-macos", version = "0.2.0" }
+everglass-paint = { path = "crates/everglass-paint", version = "0.2.0" }
+everglass-window = { path = "crates/everglass-window", version = "0.2.0" }
 accesskit = "0.25"
 accesskit_winit = "0.34"
 arboard = { version = "3", default-features = false }

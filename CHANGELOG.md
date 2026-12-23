@@ -1,0 +1,23 @@
+# Changes
+
+## 0.2.0, 2026-12-23
+
+An app written for 0.1.0 may need small changes: matches on `Item`, `Input` and `Step` have more cases, and `Tray` is made with `Tray::new`.
+
+- **Text**: an editor for code, a terminal's lines of letters, Markdown, differences between two texts, long fields that stay fast, misspelled words marked on macOS and Linux.
+- **Lists and data**: tables, trees, tabs that close and are carried, charts, and lists that can be told where to go.
+- **Fields** for numbers, dates, times, colors and choices found by typing.
+- **Pictures**: SVG, pictures that move, drawing of an app's own, copying pictures.
+- **Moving things**: carried by pointer, finger, keyboard, screen reader or agent.
+- **Windows**: size, title, full screen, a question before closing, going on without a window, coming back to the front.
+- **Menus**: the app's own items and words in the Mac's app menu, items for what every app can do, a drawn bar that can wait for Alt, letters on the Dock icon.
+- **The system**: one running copy, links on macOS and Linux, keys that work everywhere.
+- **Work that goes on**, timers that repeat, and apps in several languages.
+- **Speed**: what didn't change is kept, and [it is measured](docs/speed.md).
+- **Agents and tests**: more steps, one picture of a screen in every situation, clips of what steps do.
+- **Shipping**: signed disk images on macOS, archives and a `.deb` on Linux.
+- **A guide**, whose examples run as tests, and documentation for every public item.
+
+## 0.1.0, 2026-12-22
+
+The first version.
