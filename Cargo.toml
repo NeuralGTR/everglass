@@ -13,6 +13,7 @@ repository = "https://github.com/NeuralGTR/everglass"
 everglass = { path = "crates/everglass", version = "0.1.0" }
 everglass-core = { path = "crates/everglass-core", version = "0.1.0" }
 everglass-agent = { path = "crates/everglass-agent", version = "0.1.0" }
+everglass-macos = { path = "crates/everglass-macos", version = "0.1.0" }
 everglass-paint = { path = "crates/everglass-paint", version = "0.1.0" }
 everglass-window = { path = "crates/everglass-window", version = "0.1.0" }
 accesskit = "0.25"

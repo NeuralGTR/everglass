@@ -143,6 +143,12 @@ fn start(
         // The loop is gone once the app is closing, and then there is no one to wake.
         let _ = wake.send_event(Event::Wake);
     }));
+    #[cfg(target_os = "macos")]
+    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+        let to = proxy.clone();
+        // No one is left to tell when the app is closing.
+        everglass_macos::on_link(main, move |link| drop(to.send_event(Event::Opened(vec![link]))));
+    }
     let mut shell = Shell {
         name: name.to_owned(),
         // Its clock goes on from where it is.

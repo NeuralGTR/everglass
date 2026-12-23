@@ -46,7 +46,7 @@ jobs:
           # The version it asks for may not be published yet, so it gets this one.
           here="$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates"
           printf '\n[patch.crates-io]\n' >> Cargo.toml
-          for c in everglass everglass-core everglass-paint everglass-window everglass-agent; do
+          for c in everglass everglass-core everglass-paint everglass-window everglass-macos everglass-agent; do
             printf '%s = { path = "%s/%s" }\n' "$c" "$here" "$c" >> Cargo.toml
           done
           cp "$root/Cargo.lock" .

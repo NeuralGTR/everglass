@@ -1,0 +1,99 @@
+//! What macOS only offers through calls that Rust can't check. All of Everglass's `unsafe` is in this crate, and there is
+//! as little of it as possible. On other systems it is empty.
+#![cfg(target_os = "macos")]
+#![warn(missing_docs)]
+
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
+use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
+
+/// Four letters as the system counts them.
+const fn code(letters: [u8; 4]) -> u32 {
+    u32::from_be_bytes(letters)
+}
+
+/// "Get URL", as the kind of event and as the event.
+const GET_URL: u32 = code(*b"GURL");
+/// What an event is about.
+const DIRECT: u32 = code(*b"----");
+
+struct Told {
+    link: Box<dyn Fn(String)>,
+}
+
+#[allow(unsafe_code)]
+mod listener {
+    use super::*;
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop.
+        #[unsafe(super(NSObject))]
+        #[name = "EverglassLinks"]
+        #[ivars = Told]
+        pub(super) struct Links;
+
+        impl Links {
+            // SAFETY: The system calls this with the event and its reply, both descriptors, and expects nothing back.
+            #[unsafe(method(open:reply:))]
+            fn open(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+                if let Some(link) = event.paramDescriptorForKeyword(DIRECT).and_then(|d| d.stringValue()) {
+                    (self.ivars().link)(link.to_string());
+                }
+            }
+        }
+    );
+
+    impl Links {
+        pub(super) fn new(told: Told) -> Retained<Self> {
+            let this = Self::alloc().set_ivars(told);
+            // SAFETY: This is how an NSObject is made ready.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    pub(super) fn listen(links: Retained<Links>) {
+        let events = NSAppleEventManager::sharedAppleEventManager();
+        // The manager doesn't keep it, so it is never given back: it listens as long as the app runs.
+        let links: &'static Links = Box::leak(Box::new(links));
+        // SAFETY: `open:reply:` is a method of this class that takes the two descriptors, and the object lives on.
+        unsafe { events.setEventHandler_andSelector_forEventClass_andEventID(links, sel!(open:reply:), GET_URL, GET_URL) };
+    }
+}
+
+/// Tells about every link of the app's own kind that macOS opens with this app. The one that started it comes too, when
+/// this is called before the app runs. The latest call counts.
+pub fn on_link(_: MainThreadMarker, link: impl Fn(String) + 'static) {
+    listener::listen(listener::Links::new(Told { link: Box::new(link) }));
+}
+
+#[cfg(test)]
+#[allow(unsafe_code)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use objc2_foundation::NSString;
+
+    use super::*;
+
+    #[test]
+    fn a_link_is_told_and_nothing_else() {
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let to = got.clone();
+        let links = listener::Links::new(Told { link: Box::new(move |l| to.borrow_mut().push(l)) });
+        let event = || {
+            NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(GET_URL, GET_URL, None, -1, 0)
+        };
+        let open = |event: &NSAppleEventDescriptor| {
+            // SAFETY: The method takes two descriptors and gives nothing back.
+            let _: () = unsafe { msg_send![&*links, open: event, reply: &*NSAppleEventDescriptor::nullDescriptor()] };
+        };
+        open(&event());
+        assert!(got.borrow().is_empty(), "an event about nothing");
+        let about = event();
+        about.setParamDescriptor_forKeyword(&NSAppleEventDescriptor::descriptorWithString(&NSString::from_str("notes://a/ü?b=1")), DIRECT);
+        open(&about);
+        assert_eq!(*got.borrow(), ["notes://a/ü?b=1"]);
+    }
+}

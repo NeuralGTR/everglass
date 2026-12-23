@@ -27,6 +27,7 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "w
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+everglass-macos.workspace = true
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpellChecker", "NSToolbar", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSGeometry", "NSRange", "NSString"] }

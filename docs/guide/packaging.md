@@ -38,7 +38,7 @@ maker = "Your Name <you@example.com>"
 
 `maker` is who the `.deb` says to write to. That package asks for the C library of the system it was built on or a newer one, so build it on the oldest system you want to reach.
 
-`links` is for addresses such as `my-app://open/7`. On Linux the desktop entry says that the app opens them.
+`links` is for addresses such as `my-app://open/7`. On macOS and Linux the package says that the app opens them. Any web page can hold such a link, so check what it asks for.
 
 ## Signing on macOS
 
@@ -81,4 +81,4 @@ s.step("open notes.txt").unwrap();
 assert!(s.find("label \"notes.txt\"").is_ok());
 ```
 
-The first copy finds its own files and links in `std::env::args`. On macOS the system hands over links and files in another way, which doesn't reach the app yet.
+The first copy finds its own files and links in `std::env::args`. On macOS a link always comes through `App::opened`, also the one that started the app, and also without `one_copy`. Files that macOS opens with the app don't reach it yet.

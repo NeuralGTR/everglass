@@ -8,7 +8,7 @@ An item is done when it has a test that can fail, an example in the gallery wher
 
 Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first what an app on a computer needs to be shipped and used every day.
 
-1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
+1. **Files that macOS opens with an app**, by a double click or on its icon in the Dock. Links are there.
 2. **Shipping.** An installer for Windows, an `.rpm` for Linux, a new version fetched by the app.
 3. **Spell checking** on Windows and phones, and in the editor. In fields on macOS and Linux it is there.
 4. **Text.** Wrapped lines in the editor.
@@ -46,6 +46,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
 - **Going on without a window**: `cx.hide` and `cx.show`, and `App::leaving` for quitting beside `closing`.
 - **Menus like the system's own**: `App::app_menu` for the one with the app's name, `Does` for what every app can do, a drawn bar that waits for Alt, `App::badge`, and a tray icon that is only a shape.
+- **Links on macOS**, through a small crate of its own that holds the only `unsafe`.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.
 - **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.

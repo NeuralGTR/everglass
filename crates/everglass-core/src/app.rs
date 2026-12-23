@@ -64,7 +64,7 @@ pub trait App: Sized + 'static {
         None
     }
     /// The app was started again while it runs: with a file, a link, or nothing. Its window comes to the front. What the
-    /// first copy was started with is in `std::env::args`.
+    /// first copy was started with is in `std::env::args`. A link that macOS opens with the app always comes here.
     fn opened(&self, _words: &[String]) -> Option<Self::Msg> {
         None
     }

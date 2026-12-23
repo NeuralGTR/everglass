@@ -169,6 +169,18 @@ fn escaped(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Tells macOS which links open the app.
+fn link_types<'a>(id: &str, links: impl Iterator<Item = &'a str>) -> String {
+    let links: String = links.map(|l| format!("<string>{l}</string>")).collect();
+    if links.is_empty() {
+        return links;
+    }
+    let id = escaped(id);
+    format!(
+        "  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>{id}</string><key>CFBundleURLSchemes</key><array>{links}</array></dict></array>\n"
+    )
+}
+
 fn mac(p: &Package, program: &Path, name: &str, id: &str, icon: Option<&Path>, out: &Path) -> std::io::Result<PathBuf> {
     let app = out.join(format!("{name}.app"));
     copy(program, &app.join("Contents/MacOS").join(&p.binary))?;
@@ -186,7 +198,8 @@ fn mac(p: &Package, program: &Path, name: &str, id: &str, icon: Option<&Path>, o
     }
     let keys: String = keys.iter().map(|(k, v)| format!("  <key>{k}</key><string>{}</string>\n", escaped(v))).collect();
     let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n{keys}  <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n{keys}{}  <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n",
+        link_types(id, p.links())
     );
     fs::write(app.join("Contents/Info.plist"), plist)?;
     Ok(app)
@@ -225,6 +238,13 @@ mod tests {
         assert!(about.contains("\nDepends: libc6 (>= 2.39), libfontconfig1, "), "{about}");
         assert!(about.ends_with("\nDescription: Two lines\n"), "{about}");
         assert!(about.lines().all(|l| l.contains(": ")), "{about}");
+    }
+
+    #[test]
+    fn macos_is_told_which_links_open_the_app() {
+        assert_eq!(link_types("com.example.notes", [].into_iter()), "");
+        let said = link_types("com.example.notes", ["notes", "notes-dev"].into_iter());
+        assert!(said.contains("<key>CFBundleURLSchemes</key><array><string>notes</string><string>notes-dev</string></array>"), "{said}");
     }
 
     #[test]

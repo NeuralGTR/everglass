@@ -121,7 +121,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Pictures (PNG, JPEG, WebP, GIF) and drawn icons | works |
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
-| One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. A link that macOS opens doesn't reach the app yet |
+| One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. Links that macOS opens, tried with a real app, while it runs and to start it. Files that macOS opens with the app don't reach it yet |
 | What changed between two texts, line by line, `ui::Diff` | tested without a window; not yet tried by hand. In one column, or side by side, `side_by_side`, where long lines wrap |
 | Fields for a time and for a color, chosen on a plane or with sliders; parts of a page that open and close | tested without a window; not yet tried by hand |
 | Keys that work while another app is in front | the system on macOS takes them, not yet pressed by hand; on Linux they need X11 |
@@ -165,6 +165,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | `everglass-core` | the app, layout, text, input, motion and audit; knows no window |
 | `everglass-paint` | drawing, on the processor or the graphics card |
 | `everglass-window` | windows, touch, clipboard and screen readers |
+| `everglass-macos` | the few calls to macOS that safe Rust can't make, the only `unsafe` here |
 | `everglass-agent` | use without a screen, and the MCP server |
 | `everglass-cli` | the `everglass` command: new, dev, check, bundle |
 
