@@ -72,8 +72,8 @@ fn tools() -> Value {
         },
         {
             "name": "picture",
-            "description": "A picture of the screen. Anything secret is covered. Use look for text and places, and this for how it looks.",
-            "inputSchema": none,
+            "description": "A picture of the screen. Anything secret is covered. Use look for text and places, and this for how it looks. With everywhere it is one picture of the screen on phone, tablet and computer sizes, each also dark, with large text, translated and right to left, with the number of problems found in each.",
+            "inputSchema": { "type": "object", "properties": { "everywhere": { "type": "boolean" } } },
         },
         {
             "name": "audit",
@@ -116,7 +116,10 @@ fn call(s: &mut Session, name: &str, args: &Value) -> Result<Vec<Value>, String>
             }
         }
         "picture" => {
-            let data = base64::engine::general_purpose::STANDARD.encode(s.png());
+            let data = base64::engine::general_purpose::STANDARD.encode(match args["everywhere"].as_bool() {
+                Some(true) => crate::png(&s.overview()),
+                _ => s.png(),
+            });
             Ok(vec![json!({ "type": "image", "data": data, "mimeType": "image/png" })])
         }
         "audit" => {

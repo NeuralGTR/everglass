@@ -86,6 +86,7 @@ mod command {
   --agent              serve an AI agent over the Model Context Protocol, on standard input and output
   --look               print the screen as text
   --picture FILE       save a picture of it as a PNG
+  --overview FILE      one picture of it on phone, tablet and computer sizes, dark, with large text, translated, right to left
   --clip FILE          save what the steps do as a PNG that moves
   --audit              print problems on it; the program fails when there are any
   --audit-everywhere   the same on phone, tablet and computer sizes, dark, with large text, translated, right to left
@@ -160,6 +161,7 @@ With a window:
     enum Then {
         Look,
         Picture(String),
+        Overview(String),
         Audit,
         Everywhere,
     }
@@ -176,6 +178,7 @@ With a window:
                 "--agent" => agent = true,
                 "--look" => then.push(Then::Look),
                 "--picture" => then.push(Then::Picture(value()?)),
+                "--overview" => then.push(Then::Overview(value()?)),
                 "--clip" => clip = Some(value()?),
                 "--audit" => then.push(Then::Audit),
                 "--audit-everywhere" => then.push(Then::Everywhere),
@@ -199,7 +202,7 @@ With a window:
             return Ok(Some(app));
         }
         if !agent && then.is_empty() && replay.is_none() && clip.is_none() {
-            return Err(format!("Say what to do with it: --look, --picture, --clip, --audit or --agent.\n\n{HELP}").into());
+            return Err(format!("Say what to do with it: --look, --picture, --overview, --clip, --audit or --agent.\n\n{HELP}").into());
         }
         let mut s = Session::new(Runtime::new(app, env, fonts));
         if clip.is_some() {
@@ -220,6 +223,9 @@ With a window:
             match t {
                 Then::Look => print!("{}", s.look()),
                 Then::Picture(file) => std::fs::write(&file, s.png()).map_err(|e| format!("{file}: {e}"))?,
+                Then::Overview(file) => {
+                    std::fs::write(&file, everglass_agent::png(&s.overview())).map_err(|e| format!("{file}: {e}"))?;
+                }
                 Then::Audit => {
                     let found = s.audit();
                     problems += found.len();

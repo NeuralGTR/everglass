@@ -58,6 +58,7 @@ Any app that starts with `everglass::run` takes these. `--help-agent` lists them
 | `--look` | prints the screen as text |
 | `--picture FILE` | saves a PNG |
 | `--clip FILE` | saves what the steps do as a PNG that moves (APNG), 20 pictures a second, with a ring for the pointer; browsers show it |
+| `--overview FILE` | one picture of the screen on every size and setting that `--audit-everywhere` checks, with the number of problems in each |
 | `--audit`, `--audit-everywhere` | prints problems, and fails when there are any |
 | `--set`, `--do` | go before these, in any number; situations first, then steps in order |
 | `--replay FILE` | does the steps of a recording |
@@ -80,7 +81,7 @@ To leave this out of a release, turn off the `agent` feature.
 | --- | --- |
 | `look` | the screen as text |
 | `do` | takes steps, and says what changed |
-| `picture` | a PNG with secrets covered |
+| `picture` | a PNG with secrets covered; with `everywhere` one of every size and setting, side by side |
 | `audit` | problems, here or everywhere, with the line of code |
 | `source` | what is at a point, or an element, and the code that made it |
 | `as_test` | the steps so far as a Rust test |

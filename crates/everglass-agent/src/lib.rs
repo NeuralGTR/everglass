@@ -8,6 +8,7 @@
 mod clip;
 mod mcp;
 mod record;
+mod sheet;
 mod step;
 
 use std::time::{Duration, Instant};
@@ -618,8 +619,40 @@ impl Session {
     /// Problems on this screen on a phone, a tablet and a computer, each also dark, with large text, translated, and
     /// written right to left. The app is then put back as it was.
     pub fn audit_everywhere(&mut self) -> Vec<Everywhere> {
-        let was = self.app().env().clone();
         let mut out: Vec<Everywhere> = Vec::new();
+        self.everywhere(|s, _, name| {
+            for finding in s.app().audit() {
+                match out.iter_mut().find(|e| e.finding.rule == finding.rule && e.finding.source == finding.source) {
+                    Some(e) if e.situations.iter().any(|s| s == name) => {}
+                    Some(e) => e.situations.push(name.to_owned()),
+                    None => out.push(Everywhere { finding, situations: vec![name.to_owned()] }),
+                }
+            }
+        });
+        out
+    }
+
+    /// One picture of this screen in every situation that [`audit_everywhere`](Self::audit_everywhere) looks at, side by
+    /// side at half their size, each with how many problems were found there. Secrets are covered. The app is then put
+    /// back as it was.
+    pub fn overview(&mut self) -> Picture {
+        let mut rows: Vec<Vec<sheet::Shot>> = Vec::new();
+        let scale = self.app().env().scale;
+        self.everywhere(|s, first, name| {
+            // What moves because of the change has arrived.
+            s.settle();
+            if first {
+                rows.push(Vec::new());
+            }
+            let shot = sheet::Shot { name: name.to_owned(), problems: s.app().audit().len(), picture: s.picture() };
+            rows.last_mut().expect("the first of a device made a row").push(shot);
+        });
+        sheet::sheet(rows, scale)
+    }
+
+    /// Puts the app into one situation after the other. `see` is told whether a situation is the first of its device.
+    fn everywhere(&mut self, mut see: impl FnMut(&mut Self, bool, &str)) {
+        let was = self.app().env().clone();
         for (place, size, touch) in
             [("phone", (375.0, 812.0), true), ("tablet", (820.0, 1180.0), true), ("computer", (1280.0, 800.0), false)]
         {
@@ -635,19 +668,11 @@ impl Session {
                 };
                 let env = if how.is_empty() { plain } else { situation(&plain, how).expect("a situation from the list above") };
                 self.app().set_env(env);
-                let name = if how.is_empty() { place.to_owned() } else { format!("{place} {how}") };
-                for finding in self.app().audit() {
-                    match out.iter_mut().find(|e| e.finding.rule == finding.rule && e.finding.source == finding.source) {
-                        Some(e) if e.situations.contains(&name) => {}
-                        Some(e) => e.situations.push(name.clone()),
-                        None => out.push(Everywhere { finding, situations: vec![name.clone()] }),
-                    }
-                }
+                see(self, how.is_empty(), &if how.is_empty() { place.to_owned() } else { format!("{place} {how}") });
             }
         }
         self.app().set_env(was);
         self.settle();
-        out
     }
 
     /// What is at a point of the picture, from the front back, with the code that made it.

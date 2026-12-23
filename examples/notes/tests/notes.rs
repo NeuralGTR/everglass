@@ -149,3 +149,21 @@ fn assistive_tools_can_press_and_write() {
     ask(&mut s, "#add", Action::Click, None);
     assert!(s.find("check-box \"Buy milk\"").is_ok());
 }
+
+#[test]
+fn one_picture_shows_every_situation_and_no_secret() {
+    let mut s = app();
+    let was = s.app().env().clone();
+    let with = |s: &mut Session, field: &str, words: &str| {
+        s.fill(field, words).unwrap();
+        s.overview()
+    };
+    let one = with(&mut s, "#pin", "1111");
+    assert_eq!(*s.app().env(), was, "the app is as it was");
+    // The corner of the first screen, and of the dark one beside it.
+    let at = |x: usize, y: usize| one.rgba[(y * usize::from(one.width) + x) * 4];
+    assert!(at(30, 440) > 200, "a phone");
+    assert!(at(24 + 188 + 24 + 6, 440) < 60, "a dark phone");
+    assert!(with(&mut s, "#pin", "7777") == one, "what is secret is covered");
+    assert!(with(&mut s, "#draft", "Milk") != one, "what isn't can be seen");
+}

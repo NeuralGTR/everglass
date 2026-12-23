@@ -34,7 +34,7 @@ An element is found by its key (`#count`), its name (`"More"`), or its role and 
 
 ## Situations
 
-`set` changes the screen: `size 375x812`, `dark`, `touch`, `text 1.5`, `language tr`, `rtl`. `audit_everywhere` goes through many of them and should find nothing.
+`set` changes the screen: `size 375x812`, `dark`, `touch`, `text 1.5`, `language tr`, `rtl`. `audit_everywhere` goes through many of them and should find nothing. `overview` gives one picture of the screen in all of them, side by side; from the shell it is `--overview screens.png`.
 
 ## Pictures
 
