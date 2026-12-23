@@ -150,7 +150,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Letters on the Dock icon, and a tray icon that is only a shape | macOS; the letters checked in a real app, the shape only compiled. Elsewhere there are no letters, and the icon is shown as it is |
 | Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
-| Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS: also tried in real windows by a program, on one screen. Windows and Linux: only compiled. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
+| Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS, Windows and X11: also tried in real windows by a program, on one screen, and on X11 without a window manager. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
