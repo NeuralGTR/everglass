@@ -395,6 +395,8 @@ pub trait Drive {
     fn learn_spelling(&mut self, ask: SpellAsk, answer: Vec<String>);
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
     fn ask_quit(&mut self) -> bool;
+    /// Tells the app that its first window is back after it hid it.
+    fn came_back(&mut self);
     /// Shows what is under the pointer: its box, its name and the code that made it.
     fn set_inspect(&mut self, on: bool);
     /// Whether what is under the pointer is shown.
@@ -3184,6 +3186,10 @@ impl<A: App> Drive for Runtime<A> {
         let ends = m.is_none();
         m.into_iter().for_each(|m| self.send(m));
         ends
+    }
+    fn came_back(&mut self) {
+        let m = self.shared.borrow().app.came_back();
+        m.into_iter().for_each(|m| self.send(m));
     }
     fn ask_quit(&mut self) -> bool {
         let m = self.shared.borrow().app.leaving();

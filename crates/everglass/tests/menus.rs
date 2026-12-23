@@ -11,6 +11,7 @@ struct Mail {
     asks: bool,
     settings: bool,
     waits: bool,
+    back: usize,
 }
 
 #[derive(Clone)]
@@ -21,6 +22,7 @@ enum Msg {
     Hide,
     Show,
     AskQuit,
+    Back,
     Settings(bool),
 }
 
@@ -33,6 +35,7 @@ impl App for Mail {
             Msg::Came => self.unread += 1,
             Msg::Hide => cx.hide(),
             Msg::Show => cx.show(),
+            Msg::Back => self.back += 1,
             Msg::AskQuit => self.asks = true,
             Msg::Settings(yes) => self.settings = yes,
         }
@@ -42,6 +45,12 @@ impl App for Mail {
     }
     fn leaving(&self) -> Option<Msg> {
         (self.unread > 0).then_some(Msg::AskQuit)
+    }
+    fn came_back(&self) -> Option<Msg> {
+        Some(Msg::Back)
+    }
+    fn one_copy(&self) -> Option<String> {
+        Some("com.example.mail".into())
     }
     fn badge(&self) -> Option<String> {
         (self.unread > 0).then(|| self.unread.to_string())
@@ -82,7 +91,13 @@ impl App for Mail {
         }
         let t = &env.theme;
         let field = input(self.words.clone()).key("answer").label("Answer").on_input(Msg::Words).p(8.0).border(1.0, t.muted);
-        col().p(20.0).gap(8.0).child(field).child(ui::button(t, "Listen", Msg::Listen)).child(text(format!("{} new", self.unread)))
+        col()
+            .p(20.0)
+            .gap(8.0)
+            .child(field)
+            .child(ui::button(t, "Listen", Msg::Listen))
+            .child(text(format!("{} new", self.unread)))
+            .child(text(format!("back {}", self.back)))
     }
 }
 
@@ -106,6 +121,18 @@ fn closing_hides_and_the_app_goes_on() {
     s.step("close").unwrap();
     s.step("show").unwrap();
     assert!(!s.hidden() && s.step("show").is_err());
+}
+
+#[test]
+fn the_app_is_told_when_its_window_is_back() {
+    let mut s = everglass::test(Mail::default());
+    s.step("tray Open").unwrap();
+    assert!(s.find("\"back 0\"").is_ok(), "it wasn't away");
+    for (n, way) in ["show", "tray Open", "open mail://1"].into_iter().enumerate() {
+        s.step("close").unwrap();
+        s.step(way).unwrap();
+        assert!(!s.hidden() && s.find(&format!("\"back {}\"", n + 1)).is_ok(), "{way}");
+    }
 }
 
 #[test]

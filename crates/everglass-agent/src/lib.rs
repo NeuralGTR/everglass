@@ -122,6 +122,14 @@ impl Session {
         &self.does
     }
 
+    /// The first window comes to the front, and the app is told when it was hidden.
+    fn come(&mut self) {
+        self.on = 0;
+        if std::mem::take(&mut self.hidden) {
+            self.app().came_back();
+        }
+    }
+
     /// The user closes the window in front. False when that ends the app.
     fn close(&mut self) -> bool {
         let key = self.windows[self.on].0.clone();
@@ -148,9 +156,10 @@ impl Session {
         self.opened.extend(opened);
         self.notices.extend(notices);
         if let Some(shown) = self.app().take_shown() {
-            self.hidden = !shown;
             if shown {
-                self.on = 0;
+                self.come();
+            } else {
+                self.hidden = true;
             }
         }
         for what in self.app().take_does() {
@@ -496,7 +505,7 @@ impl Session {
                 if !self.hidden {
                     return Err("The window isn't hidden.".into());
                 }
-                (self.hidden, self.on) = (false, 0);
+                self.come();
             }
             Step::Alt => self.app().handle(Input::Alt),
             Step::Quit => {
@@ -566,6 +575,7 @@ impl Session {
                     return Err("Another copy of this app would run beside it.".into());
                 }
                 self.app().handle(Input::Opened(words.clone()));
+                self.come();
             }
             Step::Wait(s) => self.wait(*s),
             Step::Zoom(s, by) => {

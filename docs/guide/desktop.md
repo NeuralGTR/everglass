@@ -75,6 +75,8 @@ After `cx.hide()` messages, timers, menus and the tray go on, and nothing is dra
 
 Wayland can neither hide a window nor bring one to the front: there `cx.hide()` minimizes it, and the user brings it back.
 
+`App::came_back` tells the app that the window is back, whoever brought it.
+
 An app that calls `cx.hide()` in `App::start` begins without a window.
 
 `App::badge` puts a few letters on the icon in the Dock. A tray icon with `shape()` is drawn by macOS in black or white, as the menu bar needs it. Both do nothing elsewhere.

@@ -198,7 +198,9 @@ struct Open {
     ime: bool,
     /// Nothing of the window can be seen, so nothing is drawn until it can.
     covered: bool,
-    /// The app hid it.
+    /// The app hid it, and hasn't been told that it is back.
+    hid: bool,
+    /// It is hidden, so nothing is drawn.
     away: bool,
     /// How far hiding the app is, when that comes after hiding this window.
     dock: Option<Dock>,
@@ -283,6 +285,7 @@ impl Open {
             window,
             ime: false,
             covered: false,
+            hid: false,
             away: false,
             dock: None,
             coming: false,
@@ -306,6 +309,7 @@ impl Open {
         if hides && open.window.is_visible().is_some() {
             // It starts without a window.
             open.away = true;
+            open.hid = true;
             open.dock = Some(Dock::Later(Instant::now() + STARTING));
         } else {
             open.window.set_visible(true);
@@ -318,6 +322,7 @@ impl Open {
 
     /// Hides the window, and with it the app when it has no other.
     fn hide(&mut self, only: bool) {
+        self.hid = true;
         if self.window.is_visible().is_none() {
             // Wayland and phones can't, so it goes to the task bar where there is one, and is drawn as long as it is seen.
             return self.window.set_minimized(true);
@@ -360,6 +365,9 @@ impl Open {
         if std::mem::take(&mut self.away) {
             self.owed = true;
             self.shown.clear();
+        }
+        if std::mem::take(&mut self.hid) {
+            self.app.came_back();
         }
     }
 

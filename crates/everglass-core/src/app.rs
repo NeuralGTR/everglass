@@ -83,6 +83,12 @@ pub trait App: Sized + 'static {
         self.closing()
     }
 
+    /// The first window is back after [`Cx::hide`], whoever brought it: [`Cx::show`], a click in the Dock or the task bar, or
+    /// the app being started again.
+    fn came_back(&self) -> Option<Self::Msg> {
+        None
+    }
+
     /// The languages the app has words in, the one it was written in first. The system's own is chosen from them, and
     /// sets [`Env::language`] and which way it is read. Without any it is `en`.
     fn languages(&self) -> Vec<String> {
