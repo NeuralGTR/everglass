@@ -9,11 +9,11 @@ An item is done when it has a test that can fail, an example in the gallery wher
 Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first what an app on a computer needs to be shipped and used every day.
 
 1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
-2. **Shipping.** An installer for Windows, packages for Linux systems, a new version fetched by the app.
+2. **Shipping.** An installer for Windows, an `.rpm` for Linux, a new version fetched by the app.
 3. **Spell checking** in fields and in the editor.
 4. **Text.** Wrapped lines in the editor.
-5. **Controls.** Two texts compared side by side, a color picked from a plane, pies and zoom in charts.
-6. **A preview**: every control or screen of an app side by side, in every situation.
+5. **Zoom in charts.**
+6. **A preview in a window** that follows the code. In a picture it is there: `--overview`.
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
 8. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
 9. **The web.**
@@ -45,7 +45,10 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Speed**: the layout and the shaped text of what didn't change are kept, fonts and the graphics card are made ready beside the window, and [all of it is measured](speed.md).
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
-- **What changed between two texts**, `ui::Diff`.
+- **What changed between two texts**, `ui::Diff`, in one column or side by side.
+- **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.
+- **One picture of a screen in every situation**, `--overview`, also for agents.
+- **A `.deb`** from `everglass bundle`, installed and started in CI.
 - **Parts that open and close**, `ui::section`.
 - **Clips of what steps do**, `--clip` and `Session::film`.
 - **A guide** in `docs/guide`, whose examples run as tests, and documentation for every public item.

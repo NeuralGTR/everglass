@@ -39,6 +39,7 @@ pub fn bundle(p: &Package) -> Result<(), String> {
             let file = out.join(format!("{}-{}.tar.gz", p.name, p.version));
             run("tar", &["-czf", &file.to_string_lossy(), "-C", &out.to_string_lossy(), &p.name])?;
             println!("{}", file.display());
+            println!("{}", debian(p, &made, name, &out)?.display());
         }
         _ => {}
     }
@@ -85,6 +86,77 @@ fn disk_image(app: &Path, name: &str, version: &str, out: &Path) -> Result<PathB
     run("hdiutil", &["create", "-quiet", "-ov", "-format", "UDZO", "-volname", name, "-srcfolder", &folder, &image.to_string_lossy()])?;
     fs::remove_dir_all(&stage).map_err(failed)?;
     Ok(image)
+}
+
+/// What a program for a window loads when it starts, by the names Debian and Ubuntu give it.
+const NEEDS: &str = "libfontconfig1, libvulkan1, libwayland-client0, libwayland-cursor0, libx11-6, libxcursor1, libxi6, \
+                     libxkbcommon0, libxkbcommon-x11-0";
+
+/// A package for Debian, Ubuntu and what is made from them. `root` is what goes into `/usr`.
+fn debian(p: &Package, root: &Path, name: &str, out: &Path) -> Result<PathBuf, String> {
+    let failed = |e: std::io::Error| format!("The package could not be written: {e}");
+    let kind = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => return Err(format!("There is no Debian package for {other} yet.")),
+    };
+    // It runs with the C library it was built with, or a newer one.
+    let libc = Command::new("getconf").arg("GNU_LIBC_VERSION").output().map_err(failed)?;
+    let libc = String::from_utf8_lossy(&libc.stdout).split_whitespace().last().unwrap_or("2.31").to_owned();
+    let stage = out.join("debian");
+    fs::create_dir_all(&stage).map_err(failed)?;
+    let size: u64 = fs::metadata(root.join("bin").join(&p.binary)).map_err(failed)?.len() / 1024;
+    let maker = p.ours["maker"].as_str().unwrap_or(name);
+    let about = control(&p.name, &p.version, kind, maker, size, &libc, if p.description.is_empty() { name } else { &p.description });
+    fs::write(stage.join("control"), about).map_err(failed)?;
+    let pack = |file: &str, folder: &Path, more: &[&str]| {
+        let to = stage.join(file);
+        let (to_said, folder) = (to.to_string_lossy(), folder.to_string_lossy());
+        // Everything belongs to root, and anyone can read it.
+        let mut args = vec!["--owner=0", "--group=0", "--numeric-owner", "--mode=u=rwX,go=rX", "-czf", &to_said, "-C", &folder];
+        args.extend(more);
+        run("tar", &args)?;
+        fs::read(&to).map_err(failed)
+    };
+    let parts = [
+        ("debian-binary", b"2.0\n".to_vec()),
+        ("control.tar.gz", pack("control.tar.gz", &stage, &["./control"])?),
+        ("data.tar.gz", pack("data.tar.gz", root, &["--transform=s,^\\.,./usr,", "."])?),
+    ];
+    let file = out.join(format!("{}_{}_{kind}.deb", debian_name(&p.name), p.version.replacen('-', "~", 1)));
+    fs::write(&file, archive(&parts)).map_err(failed)?;
+    fs::remove_dir_all(&stage).map_err(failed)?;
+    Ok(file)
+}
+
+fn debian_name(name: &str) -> String {
+    name.to_lowercase().replace('_', "-")
+}
+
+fn control(name: &str, version: &str, kind: &str, maker: &str, size: u64, libc: &str, about: &str) -> String {
+    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "Package: {}\nVersion: {}\nArchitecture: {kind}\nMaintainer: {}\nInstalled-Size: {size}\nDepends: libc6 (>= {libc}), {NEEDS}\n\
+         Section: misc\nPriority: optional\nDescription: {}\n",
+        debian_name(name),
+        // A version before the real one has to come before it.
+        version.replacen('-', "~", 1),
+        line(maker),
+        line(about),
+    )
+}
+
+/// Files one after the other, each after a line about it: the old `ar` format that Debian's packages are in.
+fn archive(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut out = b"!<arch>\n".to_vec();
+    for (name, bytes) in files {
+        out.extend(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 100_644, bytes.len()).bytes());
+        out.extend(bytes);
+        if bytes.len() % 2 == 1 {
+            out.push(b'\n');
+        }
+    }
+    out
 }
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<PathBuf> {
@@ -140,4 +212,27 @@ fn linux(p: &Package, program: &Path, name: &str, id: &str, icon: Option<&Path>,
     fs::create_dir_all(desktop.parent().unwrap_or(&root))?;
     fs::write(desktop, entry)?;
     Ok(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_debian_package_says_what_it_is() {
+        let about = control("My_App", "1.2.0-beta.1", "amd64", "A Maker <a@example.com>", 12, "2.39", "Two\nlines");
+        assert!(about.starts_with("Package: my-app\nVersion: 1.2.0~beta.1\nArchitecture: amd64\n"), "{about}");
+        assert!(about.contains("\nDepends: libc6 (>= 2.39), libfontconfig1, "), "{about}");
+        assert!(about.ends_with("\nDescription: Two lines\n"), "{about}");
+        assert!(about.lines().all(|l| l.contains(": ")), "{about}");
+    }
+
+    #[test]
+    fn an_archive_has_each_file_at_an_even_place() {
+        let bytes = archive(&[("odd", b"abc".to_vec()), ("even", b"de".to_vec())]);
+        assert_eq!(bytes.len(), 8 + 60 + 4 + 60 + 2);
+        let head = std::str::from_utf8(&bytes[8..68]).unwrap();
+        assert_eq!((head[..16].trim(), head[40..48].trim(), head[48..58].trim(), &head[58..]), ("odd", "100644", "3", "`\n"));
+        assert!(bytes[72..].starts_with(b"even "));
+    }
 }

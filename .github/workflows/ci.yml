@@ -48,6 +48,17 @@ jobs:
           cp "$root/Cargo.lock" .
           cargo test
           "$root/target/debug/everglass" check
+          if [ "$RUNNER_OS" = Linux ]; then
+            # The package installs, brings what it needs, and what is in it runs.
+            printf '\n[package.metadata.everglass]\nid = "com.example.my-app"\nlinks = ["my-app"]\n' >> Cargo.toml
+            "$root/target/debug/everglass" bundle
+            sudo apt-get update -qq
+            sudo apt-get install -y "$CARGO_TARGET_DIR"/bundle/my-app_*.deb
+            test "$(command -v my-app)" = /usr/bin/my-app
+            my-app --look
+            test "$(stat -c %U:%a /usr/bin/my-app)" = root:755
+            grep x-scheme-handler/my-app /usr/share/applications/com.example.my-app.desktop
+          fi
   phones:
     strategy:
       fail-fast: false

@@ -10,8 +10,8 @@ use std::process::Command;
 const HELP: &str = "everglass new NAME      start an app in a new folder, with a test
 everglass dev           run the app, and build and restart it when a file changes, back on the screen it was on
 everglass check         audit it on phone, tablet and computer sizes, dark, with large text, translated, right to left
-everglass bundle        a release build: an .app in a disk image on macOS, a folder with a desktop entry and
-                        an archive of it on Linux, an .exe on Windows. On macOS EVERGLASS_SIGN names who signs it
+everglass bundle        a release build: an .app in a disk image on macOS, a folder with a desktop entry, an
+                        archive of it and a .deb on Linux, an .exe on Windows. On macOS EVERGLASS_SIGN names who signs it
                         (the name of a Developer ID certificate), and EVERGLASS_NOTARY the notarytool profile that sends
                         it to Apple
 
@@ -75,7 +75,7 @@ struct Package {
     folder: PathBuf,
     target: PathBuf,
     binary: String,
-    /// `[package.metadata.everglass]`: `name`, `id`, `icon` and `links`.
+    /// `[package.metadata.everglass]`: `name`, `id`, `icon`, `links` and `maker`.
     ours: serde_json::Value,
 }
 

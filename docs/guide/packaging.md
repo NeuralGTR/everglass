@@ -9,10 +9,10 @@ This makes a release build in `target/bundle`:
 | on | makes |
 |---|---|
 | macOS | an app, and a disk image with it |
-| Linux | a folder with the program, icon and desktop entry, and an archive of it |
+| Linux | a folder with the program, icon and desktop entry, an archive of it, and a `.deb` for Debian, Ubuntu and their relatives |
 | Windows | the program |
 
-Each system makes its own package, so build on all three, for example in CI. There is no installer for Windows yet, no package for Linux systems such as `.deb`, and an app can't fetch a new version of itself.
+Each system makes its own package, so build on all three, for example in CI. There is no installer for Windows yet, no `.rpm`, and an app can't fetch a new version of itself.
 
 An app from `everglass new` is told to come out small, which makes this build slower. In an older one, add it to `Cargo.toml`:
 
@@ -33,7 +33,10 @@ name = "My App"
 id = "com.example.my-app"
 icon = "icon.png"
 links = ["my-app"]
+maker = "Your Name <you@example.com>"
 ```
+
+`maker` is who the `.deb` says to write to. That package asks for the C library of the system it was built on or a newer one, so build it on the oldest system you want to reach.
 
 `links` is for addresses such as `my-app://open/7`. On Linux the desktop entry says that the app opens them.
 

@@ -42,7 +42,7 @@ cargo install everglass-cli
 everglass new my-app
 ```
 
-Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, an archive with a desktop entry on Linux, a plain program on Windows.
+Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, a `.deb` and an archive on Linux, a plain program on Windows.
 
 The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents and packaging.
 
@@ -51,6 +51,7 @@ To use it in a project you already have, run `cargo add everglass`. While the AP
 ## Why Everglass
 
 - **One audit for every screen your users have.** `--audit-everywhere` checks a screen on phone, tablet and computer sizes, each also dark, with large text, with longer (translated) words and right to left. It finds cut-off text, low contrast, small targets, missing names, overlaps and things out of the window, and gives the line of code for each.
+- **Every situation in one picture.** `--overview` saves a screen on all of those sizes and settings side by side, with the number of problems found in each.
 - **Agents need nothing added.** Start any app with `--agent` and it serves the Model Context Protocol, with no window and no graphics card: read the screen, press, type, take a picture, ask what changed.
 - **An agent can't press what a person couldn't.** Steps go through the same hit test as a mouse, so a covered button is reported as covered, and by what.
 - **What was tried becomes a test.** The steps an agent took can be written out as a Rust test. `--record` writes down what a person does in the real window, and `--replay` does it again without one.
@@ -121,8 +122,8 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | SVG files, sharp in every size, and pictures that move (GIF, WebP, PNG) | tested without a window. No words in an SVG |
 | Text written in Markdown | works; no HTML and no pictures in it |
 | One running copy, which gets the files and links that another was started with | tried between two programs on macOS; tested on all three. A link that macOS opens doesn't reach the app yet |
-| What changed between two texts, line by line, `ui::Diff` | tested without a window; not yet tried by hand. Two columns side by side aren't there yet |
-| Fields for a time and for a color; parts of a page that open and close | tested without a window; not yet tried by hand |
+| What changed between two texts, line by line, `ui::Diff` | tested without a window; not yet tried by hand. In one column, or side by side, `side_by_side`, where long lines wrap |
+| Fields for a time and for a color, chosen on a plane or with sliders; parts of a page that open and close | tested without a window; not yet tried by hand |
 | Keys that work while another app is in front | the system on macOS takes them, not yet pressed by hand; on Linux they need X11 |
 | Tabs that scroll, close and are carried, edges of panels that are dragged, buttons seen when the pointer is near | tested without a window; not yet tried by hand |
 | Boxes behind words in a text or a field, and lines cut at their start or in the middle | tested without a window |
@@ -134,7 +135,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
-| Drawing of an app's own, and charts: lines, areas and bars over one scale, each point named for screen readers and agents | tested without a window. No pies, no zooming |
+| Drawing of an app's own, and charts: lines, areas and bars over one scale, and the parts of a whole as a ring, `ui::pie`, each point named for screen readers and agents | tested without a window. No zooming into a chart |
 | Work on other threads that sends many messages and can be stopped, and messages that come every so often | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
 | Lists that go to a row and tell which ones are seen; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row or several can be chosen |
