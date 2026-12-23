@@ -4,12 +4,12 @@
 //! A page is a stranger. Everything it asks for is refused unless the app allows it, no window opens by itself, and it can
 //! only send text when the app wants that.
 
-#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows"))))]
+#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
 pub use none::Webs;
-#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub use real::Webs;
 
-#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows"))))]
+#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
 mod none {
     use everglass_core::{Drive, WebEvent};
     use winit::window::Window;
@@ -36,10 +36,18 @@ mod none {
             }
             !new.is_empty()
         }
+
+        /// Nothing takes the keyboard here.
+        pub fn pressed(&mut self) {}
+
+        /// Nothing has to be looked after.
+        pub fn busy(&self) -> bool {
+            false
+        }
     }
 }
 
-#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod real {
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -47,6 +55,8 @@ mod real {
 
     use everglass_core::{Drive, Page, Profile, Rect, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
     use winit::window::Window;
+    #[cfg(not(target_os = "macos"))]
+    use wry::WebContext;
     use wry::dpi::{LogicalPosition, LogicalSize};
     use wry::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder};
 
@@ -56,6 +66,10 @@ mod real {
         /// The address the app gave last, as browsers write it.
         given: Option<String>,
         told: Vec<WebEvent>,
+        /// HTML of the app's own is on its way. On Windows it comes as an address with all of it inside.
+        own: bool,
+        /// It was not allowed to go somewhere. Windows says that such a page is there all the same.
+        stopped: bool,
         loading: bool,
         /// Where each download goes, by where it comes from.
         downloads: Vec<(String, PathBuf)>,
@@ -98,10 +112,17 @@ mod real {
 
     /// Whether a page may go to an address. The app's own pages are at `about:blank`.
     fn goes(n: u64, url: String) -> bool {
+        at_desk(n, |d| {
+            if url.starts_with("data:text/html") && std::mem::take(&mut d.own) {
+                d.given = Some(url.clone());
+            }
+        });
         if matches!(url.as_str(), "about:blank" | "about:srcdoc") || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
             return true;
         }
-        ask(n, WebAsk::Go(url))
+        let yes = ask(n, WebAsk::Go(url));
+        at_desk(n, |d| d.stopped = cfg!(windows) && !yes);
+        yes
     }
 
     /// Where a download goes: into the folder for them, whatever name the page gave it, and never over another file.
@@ -130,7 +151,6 @@ mod real {
     }
 
     /// Sixteen bytes that stand for a name, the same every time.
-    #[cfg(target_os = "macos")]
     pub(super) fn number(name: &str) -> [u8; 16] {
         // FNV-1a, which is written down and won't change as the one in the standard library may.
         let hash = name.bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| {
@@ -178,6 +198,8 @@ mod real {
     impl Webs {
         /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
         pub fn follow(&mut self, app: &mut dyn Drive, window: &Window) -> bool {
+            #[cfg(target_os = "linux")]
+            linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
             // Another profile, or messages, only come with another view.
@@ -191,7 +213,9 @@ mod real {
                     Some(s) => s.become_like(w),
                     None => match Shown::new(w, window) {
                         Ok(mut s) => {
+                            // Placed first, so that the page finds itself in its size.
                             s.become_like(w);
+                            s.load();
                             self.shown.push(s);
                         }
                         Err(why) => {
@@ -212,6 +236,20 @@ mod real {
             }
             told
         }
+
+        /// The user pressed on what the app draws, so the keyboard is the app's again. macOS sees to that itself.
+        pub fn pressed(&mut self) {
+            #[cfg(not(target_os = "macos"))]
+            for s in &mut self.shown {
+                _ = s.view.focus_parent();
+                s.keyboard.1 = false;
+            }
+        }
+
+        /// Whether the pages need a look every few milliseconds: on Linux they have a loop of their own.
+        pub fn busy(&self) -> bool {
+            cfg!(target_os = "linux") && !self.shown.is_empty()
+        }
     }
 
     impl Shown {
@@ -219,15 +257,31 @@ mod real {
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             let web = &w.web;
-            let desk = Desk { web: web.clone(), given: None, told: Vec::new(), loading: false, downloads: Vec::new() };
+            let desk =
+                Desk { web: web.clone(), given: None, told: Vec::new(), own: false, stopped: false, loading: false, downloads: Vec::new() };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
             Self::make(w, window, n).inspect_err(|_| {
                 DESKS.with_borrow_mut(|d| d.remove(&n));
             })
         }
 
+        #[cfg(target_os = "macos")]
         fn make(w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
-            let builder = WebViewBuilder::new()
+            Self::build(WebViewBuilder::new(), w, window, n)
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn make(w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+            #[cfg(target_os = "linux")]
+            linux::start(window)?;
+            KEPT.with_borrow_mut(|kept| {
+                let context = kept.entry(w.web.profile.clone()).or_insert_with(|| WebContext::new(folder(&w.web.profile)));
+                Self::build(WebViewBuilder::new_with_web_context(context), w, window, n)
+            })
+        }
+
+        fn build(builder: WebViewBuilder<'_>, w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+            let builder = builder
                 .with_visible(false)
                 .with_focused(false)
                 .with_devtools(false)
@@ -267,7 +321,7 @@ mod real {
                 .with_on_page_load_handler(move |event, _| {
                     at_desk(n, |d| {
                         d.loading = matches!(event, PageLoadEvent::Started);
-                        if !d.loading {
+                        if !d.loading && !std::mem::take(&mut d.stopped) {
                             d.told.push(WebEvent::Loaded);
                         }
                     });
@@ -289,7 +343,7 @@ mod real {
             #[cfg(not(target_os = "macos"))]
             let view = builder.build_as_child(window);
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
-            let shown = Self {
+            Ok(Self {
                 id: w.id,
                 n,
                 view,
@@ -301,15 +355,14 @@ mod real {
                 placed: None,
                 visible: false,
                 keyboard: (false, false),
-            };
-            shown.load();
-            Ok(shown)
+            })
         }
 
         fn load(&self) {
             match &self.page {
                 Page::Url(url) => self.go(url),
                 Page::Html(html) => {
+                    at_desk(self.n, |d| d.own = cfg!(windows));
                     if let Err(e) = self.view.load_html(html) {
                         tell(self.n, WebEvent::Failed(e.to_string()));
                     }
@@ -319,7 +372,7 @@ mod real {
 
         fn go(&self, url: &str) {
             let gone = address(url).and_then(|url| {
-                at_desk(self.n, |d| (d.given, d.loading) = (Some(url.clone()), true));
+                at_desk(self.n, |d| (d.given, d.own, d.loading) = (Some(url.clone()), false, true));
                 self.view.load_url(&url).map_err(|e| e.to_string())
             });
             if let Err(why) = gone {
@@ -348,6 +401,10 @@ mod real {
                 #[cfg(target_os = "macos")]
                 self.room.show(visible);
                 _ = self.view.set_visible(visible);
+                #[cfg(target_os = "linux")]
+                if visible {
+                    self.put(place, seen);
+                }
             }
         }
 
@@ -360,6 +417,9 @@ mod real {
         /// Without a box that cuts it off, the page gets the part that can be seen.
         #[cfg(not(target_os = "macos"))]
         fn put(&self, _: Rect, seen: Rect) {
+            // GTK lays the page out again when it is shown, in the size it asks for.
+            #[cfg(target_os = "linux")]
+            gtk::prelude::WidgetExt::set_size_request(&wry::WebViewExtUnix::webview(&self.view), seen.width() as i32, seen.height() as i32);
             _ = self.view.set_bounds(bounds(seen));
         }
 
@@ -453,6 +513,10 @@ mod real {
 
     /// Where the page keeps its data.
     fn keep<'a>(builder: WebViewBuilder<'a>, profile: &Profile) -> WebViewBuilder<'a> {
+        #[cfg(not(target_os = "macos"))]
+        if matches!(profile, Profile::Named(_)) && folder(profile).is_some() {
+            return builder;
+        }
         #[cfg(target_os = "macos")]
         if let Profile::Named(name) = profile
             // Older ones have no profiles of their own, and would put it with all others.
@@ -465,7 +529,72 @@ mod real {
         builder.with_incognito(true)
     }
 
-    /// Copies, pastes and so on in the page. On Windows the web view has these keys itself.
+    #[cfg(not(target_os = "macos"))]
+    thread_local! {
+        /// What the views of a profile share, for as long as the app runs.
+        static KEPT: RefCell<HashMap<Profile, WebContext>> = RefCell::default();
+    }
+
+    /// The folder of a profile, by the name of the program. Windows would put it beside the program, where an installed app
+    /// may not write.
+    #[cfg(not(target_os = "macos"))]
+    fn folder(profile: &Profile) -> Option<PathBuf> {
+        let all = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        } else {
+            let own = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+            own.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?
+        };
+        let program = std::env::current_exe().ok()?.file_stem()?.to_owned();
+        let name = match profile {
+            Profile::Throwaway => "throwaway".to_owned(),
+            Profile::Named(name) => number(name).iter().map(|b| format!("{b:02x}")).collect(),
+        };
+        Some(all.join(program).join("web").join(name))
+    }
+
+    /// GTK, which the web view of Linux is made with, beside the app's own loop.
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use std::cell::Cell;
+
+        use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+        use winit::window::Window;
+
+        thread_local!(static STARTED: Cell<bool> = const { Cell::new(false) });
+
+        pub fn start(window: &Window) -> Result<(), String> {
+            let handle = window.display_handle().map_err(|e| e.to_string())?.as_raw();
+            let RawDisplayHandle::Xlib(display) = handle else {
+                return Err("Web pages in a window need X11. Start the app without WAYLAND_DISPLAY to use it through XWayland.".into());
+            };
+            if STARTED.replace(true) {
+                return Ok(());
+            }
+            gtk::gdk::set_allowed_backends("x11");
+            gtk::init().map_err(|e| format!("GTK could not be started: {e}."))?;
+            // GTK has a connection of its own to the screen. What goes wrong there isn't for winit, which would stop the app.
+            let own = display.display.map_or(0, |d| d.as_ptr() as usize);
+            winit::platform::x11::register_xlib_error_hook(Box::new(move |from, _| from as usize != own));
+            Ok(())
+        }
+
+        /// Lets GTK do what is waiting.
+        pub fn turn(any: bool) {
+            if !any {
+                return;
+            }
+            // A busy page must not keep the app from its own work.
+            for _ in 0..100 {
+                if !gtk::events_pending() {
+                    break;
+                }
+                gtk::main_iteration_do(false);
+            }
+        }
+    }
+
+    /// Copies, pastes and so on in the page. On Windows and Linux the web view has these keys itself.
     fn edit(what: everglass_core::Does) {
         #[cfg(target_os = "macos")]
         {
@@ -489,7 +618,7 @@ mod real {
     }
 }
 
-#[cfg(all(test, feature = "web", any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(test, all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
 mod tests {
     use std::path::Path;
 
@@ -517,7 +646,6 @@ mod tests {
         assert_eq!(quoted("a\"</script>\\\n\u{2028}ü"), r#""a\u0022\u003c/script>\u005c\u000a\u2028ü""#);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_profile_keeps_its_number() {
         assert_eq!(number("work"), number("work"));

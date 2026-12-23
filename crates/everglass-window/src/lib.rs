@@ -234,6 +234,9 @@ const PULSE: Duration = Duration::from_millis(50);
 /// Between two looks at where held files are.
 const HOLD: Duration = Duration::from_millis(50);
 
+/// Between two looks at pages that have a loop of their own.
+const PAGES: Duration = Duration::from_millis(10);
+
 struct Shell {
     name: String,
     /// The app, until its first window is open.
@@ -606,8 +609,9 @@ impl Shell {
         let timer = o.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
         let held = self.open.iter().any(|o| o.held).then(|| Instant::now() + HOLD);
         let dock = self.open.first().and_then(|o| if let Some(Dock::Later(at)) = o.dock { Some(at) } else { None });
+        let pages = self.open.iter().any(|o| o.webs.busy()).then(|| Instant::now() + PAGES);
         let retries = self.open.iter_mut().filter_map(Open::wake);
-        let again = retries.chain(timer).chain(held).chain(dock).min();
+        let again = retries.chain(timer).chain(held).chain(dock).chain(pages).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -845,6 +849,9 @@ impl ApplicationHandler<Event> for Shell {
             }
             WindowEvent::CursorLeft { .. } => self.handle(i, Input::Leave),
             WindowEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Pressed {
+                    o.webs.pressed();
+                }
                 let at = o.pointer;
                 if state == ElementState::Pressed && button == MouseButton::Left && !mods.ctrl && o.app.moves_window(at) {
                     if o.clicks() == 2 {

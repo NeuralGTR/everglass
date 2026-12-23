@@ -6,6 +6,13 @@
 everglass = { version = "0.2", features = ["web"] }
 ```
 
+On Linux building it then needs WebKitGTK: `sudo apt install libwebkit2gtk-4.1-dev`. To leave it out there, turn the feature on for the other systems alone:
+
+```toml
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+everglass = { version = "0.2", features = ["web"] }
+```
+
 ```rust
 use everglass::prelude::*;
 
@@ -50,13 +57,13 @@ Give it a key, so that it stays the same view while the screen around it changes
 
 `Web::url` shows an address that begins with `https://` or `http://`. `Web::html` shows HTML of the app's own. When the view gives another one, that is loaded. `cx.web(key, …)` goes to an address, back, forward, or loads again.
 
-`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. A page that can't be reached stops loading, and no `Loaded` comes.
+`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. A page that can't be reached stops loading, and no `Loaded` comes. On Windows it does come, for the page that says what went wrong.
 
 ## What a page may do
 
 A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, unless `allow` says yes:
 
-- going to another address, in the page or in a frame of it. Redirects are asked about too: allow what the site needs, such as its address with `www`
+- going to another address, in the page or in a frame of it. Redirects are asked about too: allow what the site needs, such as its address with `www`. On Windows frames are not asked about: `frame-src` in a `Content-Security-Policy` keeps them out of HTML of your own
 - downloads. An allowed one goes into the folder for downloads and never replaces a file
 - the camera and the microphone. The system then asks the user as well
 
@@ -72,7 +79,7 @@ Pictures, scripts and requests of a page are not asked about. HTML of the app's 
 
 ## Cookies
 
-Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. This works on macOS 14 and later. Elsewhere a named profile forgets too.
+Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. On macOS 13 and before a named profile forgets too. On Windows and Linux the data is in the user's folder for app data, under the name of the program. The page of a throwaway one leaves nothing there but what the web view itself needs.
 
 ## Messages
 
@@ -91,7 +98,7 @@ The app gets `WebEvent::Message` and answers with `cx.web(key, WebDo::Say(text))
 
 The system draws the page in front of everything the app draws. While something of the app is over it, such as a menu or a dialog, the page goes away, and its address is seen on a plain surface. It comes back as it was. A page nobody can see goes on running: take it off the screen when it should stop.
 
-On macOS the page is cut off where it scrolls out of its box. On Windows it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
+On macOS the page is cut off where it scrolls out of its box. On Windows and Linux it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
 
 ## Agents, pictures and tests
 
@@ -102,8 +109,8 @@ They get the label and the address, not what is on the page, and no page is load
 | | |
 | --- | --- |
 | macOS | WebKit, part of the system. An app in a bundle may only load `http://` addresses when its `Info.plist` allows it |
-| Windows | WebView2, part of Windows 11. Only compiled, never run |
-| Linux | not there: WebKitGTK needs GTK's own windows, and can't be put into another app's window on Wayland |
+| Windows | WebView2, part of Windows 11. A page is opened in a real window in CI: messages, refusals, its size, going away and coming back. Not yet used by hand. HTML of the app's own can be 2 MB at most |
+| Linux | WebKitGTK, with X11. The same check in CI. On Wayland the app gets `WebEvent::Failed`, unless it was started without `WAYLAND_DISPLAY`: then it runs through XWayland. While a page is on screen, the app looks after it a hundred times a second |
 | iOS, Android | not there |
 
 Where there is none, or without the feature, the app gets `WebEvent::Failed`, and the address is seen in its place.
@@ -114,4 +121,4 @@ The web views come through [wry](https://github.com/tauri-apps/wry), under MIT o
 
 It makes a release of the example 0.7 MB larger, 22.4 MB instead of 21.7 on macOS, measured on 2026-12-23. Without the feature nothing of it is built. All it brings is under MIT, Apache-2.0 or licenses as free, but for one small package under MPL-2.0, `option-ext`, on macOS. That license covers only its own files.
 
-[`examples/browser`](../../examples/browser/src/lib.rs) is a small browser made with it.
+[`examples/browser`](../../examples/browser/src/lib.rs) is a small browser made with it: `cargo run -p browser`, on Linux with `--features web`.

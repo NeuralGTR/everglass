@@ -47,7 +47,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Going on without a window**: `cx.hide` and `cx.show`, and `App::leaving` for quitting beside `closing`.
 - **Menus like the system's own**: `App::app_menu` for the one with the app's name, `Does` for what every app can do, a drawn bar that waits for Alt, `App::badge`, and a tray icon that is only a shape.
 - **Links on macOS**, through a small crate of its own that holds the only `unsafe`.
-- **Web pages in a window**, `web`, on macOS, with a `browser` example. Windows is only compiled, and Linux has none.
+- **Web pages in a window**, `web`, on macOS, Windows and Linux with X11, with a `browser` example.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.
 - **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.

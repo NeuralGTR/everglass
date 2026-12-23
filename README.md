@@ -154,7 +154,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
-| Web pages in a window, `web`, with the feature `web`: every step of a page is allowed by the app or refused | macOS: loading, going back, refusing, downloads, profiles and messages tried with real pages, and seen cut off, hidden behind a menu and back; clicks and keys not yet tried by hand. Windows: only compiled. Not on Linux and phones. See [the guide](docs/guide/web.md) |
+| Web pages in a window, `web`, with the feature `web`: every step of a page is allowed by the app or refused | macOS: loading, going back, refusing, downloads, profiles and messages tried with real pages, and seen cut off, hidden behind a menu and back; clicks and keys not yet tried by hand. Windows and Linux with X11: a page is opened in a real window in CI, not yet used by hand. Not on Wayland and phones. Building it on Linux needs WebKitGTK. See [the guide](docs/guide/web.md) |
 | Video, sound, custom shaders, running in a browser, changing code without a restart | not there |
 | Contrast of text over a picture | not measured by the audit |
 

@@ -22,7 +22,7 @@ svg = ["everglass-core/svg"]
 window = ["dep:everglass-window"]
 # Lets an app be used without a screen: --agent, --look, --picture, --audit and --do.
 agent = ["dep:everglass-agent"]
-# Web pages inside windows, with `web`, in the system's own web view.
+# Web pages inside windows, with `web`, in the system's own web view. On Linux building it needs libwebkit2gtk-4.1-dev.
 web = ["window", "everglass-window/web"]
 
 [dependencies]

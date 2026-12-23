@@ -4,9 +4,18 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 publish = false
+default-run = "browser"
 
 [dependencies]
+everglass.workspace = true
+
+# Pages on Linux need WebKitGTK to build, so there they are asked for with a feature.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 everglass = { workspace = true, features = ["web"] }
+
+[features]
+# Pages on Linux too: install libwebkit2gtk-4.1-dev first.
+web = ["everglass/web"]
 
 [lints]
 workspace = true

@@ -38,7 +38,7 @@ pub enum Page {
 }
 
 /// Where a page keeps its cookies and data.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Profile {
     /// For this view alone, and gone with it.
     #[default]

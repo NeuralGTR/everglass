@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Web pages inside windows.
-web = ["dep:url", "dep:wry", "everglass-macos/web"]
+web = ["dep:gtk", "dep:url", "dep:wry", "everglass-macos/web"]
 
 [dependencies]
 everglass-core.workspace = true
@@ -29,11 +29,16 @@ notify-rust = "4"
 # The desktop's own file window, over D-Bus on Linux, so nothing has to be installed to build.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
-
-# Shows web pages in the system's web view. Without its default features it brings no GTK.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 url = { version = "2.5", optional = true }
+
+# Shows web pages in the system's web view.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry = { version = "0.58", default-features = false, optional = true }
+
+# There it only builds with WebKitGTK installed.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.19", optional = true }
+wry = { version = "0.58", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 everglass-macos.workspace = true
