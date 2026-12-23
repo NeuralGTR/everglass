@@ -2,7 +2,7 @@
 
 use everglass::kurbo::BezPath;
 use everglass::prelude::*;
-use everglass::ui::{Plot, Series, chart};
+use everglass::ui::{Plot, Series, chart, pie};
 use everglass::{Point, Vec2};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +58,10 @@ impl Drawing {
             titled(
                 "Up and down",
                 chart(env, "Change by month", Plot::Bars, &MONTHS[..6], &[Series::new("Change", [4.0, -2.0, 3.5, -1.0, 0.0, 5.0])]),
+            ),
+            titled(
+                "Where visits come from",
+                pie(env, "Visits by way", &[("Search", 5200.0), ("Links", 1800.0), ("Letters", 900.0), ("Other", 310.0)]),
             ),
             titled("Sales", chart(env, "Sales by month", Plot::Area, &MONTHS[..6], &[Series::new("Sales", bought)])),
         ];

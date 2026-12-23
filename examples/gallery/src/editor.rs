@@ -62,7 +62,7 @@ fn colours(line: &str, find: &str, t: &Theme) -> Vec<Span> {
     out
 }
 
-pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>, changes: Option<&ui::Diff>) -> El<Msg> {
+pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>, changes: Option<(&ui::Diff, bool)>) -> El<Msg> {
     let t = env.theme;
     let (line, column) = {
         let before = &source[..source.floor_char_boundary(caret.end)];
@@ -94,9 +94,11 @@ pub fn editor(env: &Env, source: &Arc<str>, find: &str, caret: &Range<usize>, ch
         .child(search)
         .child(ui::button(&t, "Next", Msg::FindNext))
         .child(text(place).key("place").color(t.muted))
-        .child(ui::switch(&t, changes.is_some(), "Changes", Msg::Changes(changes.is_none())));
+        .child(ui::switch(&t, changes.is_some(), "Changes", Msg::Changes(changes.is_none())))
+        .maybe(changes.map(|(_, beside)| ui::switch(&t, beside, "Side by side", Msg::Beside(!beside))));
     let page = match changes {
-        Some(d) => d.view(env, "What changed").key("changes"),
+        Some((d, true)) => d.side_by_side(env, "What changed").key("changes"),
+        Some((d, false)) => d.view(env, "What changed").key("changes"),
         None => code(source.clone())
             .key("code")
             .label("The program")

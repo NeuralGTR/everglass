@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use accesskit::Role;
-use kurbo::{BezPath, Circle, Line, Point, Rect, RoundedRect};
+use kurbo::{BezPath, Circle, CircleSegment, Line, Point, Rect, RoundedRect};
 use peniko::Color;
 
 use crate::app::Env;
-use crate::el::{Align, El, canvas, col, row, stack, text};
+use crate::el::{Align, El, Justify, canvas, col, row, stack, text};
 use crate::pen::Pen;
 use crate::theme::Theme;
 use crate::ui::quiet;
@@ -152,6 +152,54 @@ pub fn chart<M: 'static>(env: &Env, label: impl Into<String>, plot: Plot, names:
         }))
     });
     col().role(Role::GraphicsDocument).label(label).align(Align::Stretch).gap(8.0).min_h(140.0).maybe(legend).child(drawn)
+}
+
+/// The parts of a whole, as a ring with what each is beside it: its name, its number and how much of the whole that is.
+/// Screen readers and agents read the same. A number below nothing, or one that isn't finite, counts as nothing.
+///
+/// Few parts are easy to compare, many aren't: put the small ones together, or show them as [`Plot::Bars`].
+#[track_caller]
+pub fn pie<M: 'static>(env: &Env, label: impl Into<String>, parts: &[(impl AsRef<str>, f64)]) -> El<M> {
+    let t = env.theme;
+    let sizes: Vec<f64> = parts.iter().map(|p| if p.1.is_finite() { p.1.max(0.0) } else { 0.0 }).collect();
+    let all: f64 = sizes.iter().sum();
+    let part = move |v: f64| if all > 0.0 { v / all } else { 0.0 };
+    let said = parts.iter().zip(&sizes).enumerate().map(|(i, ((name, _), v))| {
+        let (name, number) = (name.as_ref(), short_number(*v));
+        let share = format!("{:.1} %", part(*v) * 100.0);
+        row()
+            .key(format!("part-{i}"))
+            .gap(8.0)
+            .role(Role::GraphicsSymbol)
+            .label(format!("{name}: {number}, {share}"))
+            .child(row().fixed().size(10.0, 10.0).radius(3.0).fill(series_color(&t, i)))
+            .child(text(name).grow())
+            .child(text(number).fixed())
+            .child(row().fixed().min_w(52.0).justify(Justify::End).child(text(share).color(t.muted)))
+    });
+    let said = col().grow().min_w(150.0).align(Align::Stretch).gap(6.0).children(said);
+    let ring = canvas(move |pen| {
+        let middle = Point::new(pen.size.width / 2.0, pen.size.height / 2.0);
+        let outer = middle.x.min(middle.y);
+        let inner = outer * 0.62;
+        // Two pixels between two parts, unless there is only one.
+        let gap = if sizes.iter().filter(|v| **v > 0.0).count() > 1 { 2.0 / outer.max(1.0) } else { 0.0 };
+        if all <= 0.0 {
+            pen.stroke(&Circle::new(middle, (outer + inner) / 2.0), outer - inner, pen.theme.border);
+        }
+        let mut from = -std::f64::consts::FRAC_PI_2;
+        for (i, v) in sizes.iter().enumerate() {
+            let wide = part(*v) * std::f64::consts::TAU;
+            // However small it is, it can be seen.
+            let seen = (wide - gap).max(if *v > 0.0 { 1.0 / outer.max(1.0) } else { 0.0 });
+            if seen > 0.0 {
+                pen.fill(&CircleSegment::new(middle, outer, inner, from + gap / 2.0, seen), series_color(&t, i));
+            }
+            from += wide;
+        }
+    });
+    let ring = ring.key("ring").fixed().size(132.0, 132.0);
+    row().role(Role::GraphicsDocument).label(label).wrap().gap(20.0).child(ring).child(said)
 }
 
 impl Chart {

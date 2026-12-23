@@ -3,10 +3,12 @@
 use std::rc::Rc;
 
 use accesskit::Role;
+use kurbo::{Circle, Point};
 use peniko::Color;
 
 use crate::app::Env;
-use crate::el::{Align, El, Side, col, icon, input, row, text};
+use crate::draw::Paint;
+use crate::el::{Align, El, Pointer, Side, canvas, col, icon, input, row, text};
 use crate::input::Key;
 use crate::ui::{Glyph, icon_button, menu, quiet, slider};
 
@@ -125,7 +127,77 @@ fn read_time(s: &str) -> Option<u16> {
     (m < 60).then_some(h * 60 + m)
 }
 
-/// A colour, typed as `#2563eb` or chosen with sliders for red, green and blue that open below it.
+/// The least strength and lightness of a colour from the plane. It can't be told from none, and the hue isn't lost.
+const FAINT: f64 = 0.0001;
+
+/// Hue from 0 to 360, strength and lightness from 0 to 1.
+fn hsv(c: Color) -> (f64, f64, f64) {
+    let [r, g, b, _] = c.components.map(f64::from);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let wide = most - least;
+    let sixth = match most {
+        _ if wide <= 0.0 => 0.0,
+        m if m == r => ((g - b) / wide).rem_euclid(6.0),
+        m if m == g => (b - r) / wide + 2.0,
+        _ => (r - g) / wide + 4.0,
+    };
+    (sixth * 60.0, if most > 0.0 { wide / most } else { 0.0 }, most)
+}
+
+fn from_hsv(hue: f64, strong: f64, light: f64) -> Color {
+    let part = |n: f64| {
+        let k = (n + hue / 60.0).rem_euclid(6.0);
+        (light - light * strong * k.min(4.0 - k).clamp(0.0, 1.0)) as f32
+    };
+    Color::new([part(5.0), part(3.0), part(1.0), 1.0])
+}
+
+/// Every strength and lightness of one hue: stronger towards the end of a line, darker towards the bottom.
+fn plane<M: 'static>(value: Color, set: impl Fn(Color) -> M + Clone + 'static) -> El<M> {
+    let (hue, strong, light) = hsv(value);
+    let to = move |s: f64, l: f64| set(from_hsv(hue, s.clamp(FAINT, 1.0), l.clamp(FAINT, 1.0)));
+    let key = to.clone();
+    canvas(move |pen| {
+        let all = pen.size.to_rect();
+        let across = if pen.right_to_left { 180.0 } else { 0.0 };
+        let fade = |angle, from: Color, to: Color| Paint::Linear { angle, stops: vec![(0.0, from), (1.0, to)] };
+        pen.fill_box(all, 8.0, Paint::Solid(from_hsv(hue, 1.0, 1.0)));
+        pen.fill_box(all, 8.0, fade(across, Color::WHITE, Color::WHITE.with_alpha(0.0)));
+        pen.fill_box(all, 8.0, fade(90.0, Color::BLACK.with_alpha(0.0), Color::BLACK));
+        let x = if pen.right_to_left { 1.0 - strong } else { strong };
+        let room = pen.size;
+        // All of the ring stays inside.
+        let at = Point::new((x * room.width).clamp(8.0, room.width - 8.0), ((1.0 - light) * room.height).clamp(8.0, room.height - 8.0));
+        pen.fill(&Circle::new(at, 6.0), value.with_alpha(1.0));
+        pen.stroke(&Circle::new(at, 7.0), 2.0, Color::WHITE);
+        pen.stroke(&Circle::new(at, 8.5), 1.0, Color::BLACK.with_alpha(0.5));
+    })
+    .key("plane")
+    .fixed()
+    .w_full()
+    .h(140.0)
+    .target()
+    .role(Role::ColorWell)
+    .label(format!("Strength {:.0} %, lightness {:.0} %", strong * 100.0, light * 100.0))
+    .focusable(true)
+    .pointer(Pointer::Hand)
+    .on_drag(move |d| to(d.part.x, 1.0 - d.part.y))
+    .on_key(move |k, _| {
+        let (s, l) = match k {
+            Key::Right => (strong + 0.05, light),
+            Key::Left => (strong - 0.05, light),
+            Key::Up => (strong, light + 0.05),
+            Key::Down => (strong, light - 0.05),
+            _ => return None,
+        };
+        Some(key(s, l))
+    })
+}
+
+/// A colour, typed as `#2563eb`, or chosen below it: on a plane of how strong and how light it is, with a slider for its
+/// hue, or with sliders for red, green and blue.
+///
+/// Keep the colour as it is given. Rounded to a hex number, a grey forgets which hue the plane was showing.
 #[track_caller]
 pub fn color<M: Clone + 'static>(env: &Env, label: impl Into<String>, value: Color, set: impl Fn(Color) -> M + Clone + 'static) -> El<M> {
     let label = label.into();
@@ -153,6 +225,17 @@ pub fn color<M: Clone + 'static>(env: &Env, label: impl Into<String>, value: Col
         .child(row().fixed().size(20.0, 20.0).radius(6.0).fill(value.with_alpha(1.0)).border(1.0, env.theme.border))
         .popup(Side::Below, move || {
             let t = &inner.theme;
+            let (hue, strong, light) = hsv(value);
+            let turn = set.clone();
+            let turn = move |h: f64| turn(from_hsv(h, strong.max(FAINT), light.max(FAINT)));
+            let hue = [
+                plane(value, set.clone()),
+                row()
+                    .gap(10.0)
+                    .child(text("Hue").fixed().min_w(48.0))
+                    .child(slider(t, "Hue", hue.round(), (0.0, 359.0), 1.0, turn).grow().min_h(32.0))
+                    .child(text(format!("{hue:.0}°")).fixed().min_w(30.0)),
+            ];
             let parts = [("Red", rgba.r), ("Green", rgba.g), ("Blue", rgba.b)];
             let lines = parts.into_iter().enumerate().map(|(i, (name, now))| {
                 let set = set.clone();
@@ -167,7 +250,16 @@ pub fn color<M: Clone + 'static>(env: &Env, label: impl Into<String>, value: Col
                     .child(slider(t, name, f64::from(now), (0.0, 255.0), 1.0, to).grow().min_h(32.0))
                     .child(text(now.to_string()).fixed().min_w(30.0))
             });
-            menu(t).role(Role::Dialog).label(label.clone()).stays_open().w(280.0).p(12.0).gap(4.0).align(Align::Stretch).children(lines)
+            menu(t)
+                .role(Role::Dialog)
+                .label(label.clone())
+                .stays_open()
+                .w(280.0)
+                .p(12.0)
+                .gap(4.0)
+                .align(Align::Stretch)
+                .children(hue)
+                .children(lines)
         });
     boxed(env, row()).pe(2.0).child(field).child(open)
 }

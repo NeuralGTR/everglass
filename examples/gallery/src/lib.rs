@@ -87,6 +87,8 @@ pub struct Gallery {
     pub table: files::Files,
     source: Arc<str>,
     changes: Option<ui::Diff>,
+    /// Whether what changed is shown in two columns.
+    beside: bool,
     find: String,
     /// What is selected in the source.
     caret: Range<usize>,
@@ -124,6 +126,7 @@ pub enum Msg {
     FindNext,
     /// Shows what changed in the source, or the source again.
     Changes(bool),
+    Beside(bool),
     Caret(Range<usize>),
     Side(f64),
     Settings(bool),
@@ -185,6 +188,7 @@ impl Default for Gallery {
             forms: forms::Forms::default(),
             source: editor::sample().into(),
             changes: None,
+            beside: false,
             find: String::new(),
             caret: 0..0,
         }
@@ -257,6 +261,7 @@ impl App for Gallery {
             Msg::Drawing(m) => self.drawing.update(m),
             Msg::Source(s) => self.source = s.into(),
             Msg::Find(s) => self.find = s,
+            Msg::Beside(on) => self.beside = on,
             Msg::Changes(on) => self.changes = on.then(|| ui::Diff::new(&editor::sample(), &self.source, Some(3))),
             Msg::FindNext => {
                 if let Some(at) = editor::next(&self.source, &self.find, self.caret.end) {
@@ -331,7 +336,7 @@ impl App for Gallery {
             2 => self.words(env),
             3 => self.keys(env),
             4 => self.screen(env),
-            5 => editor::editor(env, &self.source, &self.find, &self.caret, self.changes.as_ref()),
+            5 => editor::editor(env, &self.source, &self.find, &self.caret, self.changes.as_ref().map(|d| (d, self.beside))),
             6 => board::view(env, &self.board, Msg::Put),
             7 => self.table.view(env).map(Msg::Table),
             8 => self.drawing.view(env).map(Msg::Drawing),

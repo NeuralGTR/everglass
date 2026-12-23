@@ -693,6 +693,17 @@ fn charts_say_what_they_show() {
     let mut s = tab("Charts");
     let point = s.find("graphics-symbol \"Jun: Visits 1,620, Sales 330\"").unwrap();
     assert!(s.find("graphics-symbol \"Apr: Degrees 12, Rain –\"").is_ok(), "a gap is said too");
+    assert!(s.find("graphics-symbol \"Search: 5,200, 63.3 %\"").is_ok(), "a part of a whole says how much it is");
+    // The largest part begins at the top and goes on past the right side, and the middle of the ring is empty.
+    let ring = s.find("graphics-document \"Visits by way\"").unwrap().rect;
+    let shot = s.picture();
+    let on = |x: f64, y: f64| {
+        let k = ((ring.y0 + y) as usize * usize::from(shot.width) + (ring.x0 + x) as usize) * 4;
+        shot.rgba[k..k + 3].to_vec()
+    };
+    assert_eq!(on(118.0, 66.0), [0x25, 0x7d, 0xe0], "Search");
+    assert_ne!(on(66.0, 66.0), [0x25, 0x7d, 0xe0], "the middle");
+    assert_eq!(on(14.0, 66.0), [0xf4, 0x72, 0x30], "Links");
     // The highest bar is where its words are.
     let at = Point::new(point.rect.center().x - 6.0, point.rect.y1 - 6.0);
     let picture = s.picture();
@@ -1078,6 +1089,20 @@ fn a_time_a_colour_and_a_part_that_opens() {
     s.step("put slider \"Blue\" = 128").unwrap();
     assert_eq!(value(&mut s, "Color"), "#ff8880");
     assert!(s.find("slider \"Red\"").is_ok(), "it stays open while a colour is looked for");
+    // On the plane: all the way to grey and back, and the hue is still known.
+    let hue = |s: &mut Session| s.find("slider \"Hue\"").unwrap().range.unwrap().value;
+    s.step("put slider \"Hue\" = 120").unwrap();
+    assert_eq!(value(&mut s, "Color"), "#80ff80");
+    s.step("click #plane").unwrap();
+    let plane = s.find("#plane").unwrap();
+    s.step(&format!("drag #plane {} 10", -plane.rect.width())).unwrap();
+    let grey = value(&mut s, "Color");
+    assert_eq!((&grey[1..3], &grey[3..5]), (&grey[3..5], &grey[5..7]), "{grey}");
+    assert_eq!(hue(&mut s), 120.0);
+    s.step(&format!("drag #plane {} {}", plane.rect.width(), -plane.rect.height())).unwrap();
+    assert_eq!(value(&mut s, "Color"), "#00ff00");
+    s.key("down").unwrap();
+    assert_eq!(value(&mut s, "Color"), "#00f200");
     let found = s.audit_everywhere();
     assert!(found.is_empty(), "{found:#?}");
     s.key("escape").unwrap();
@@ -1102,6 +1127,13 @@ fn what_changed_in_the_program_is_shown() {
     assert_eq!(lines[4], "-         return None;", "{shown}");
     assert_eq!(lines[5], "+         return Some(0);", "{shown}");
     assert!(lines[0].starts_with('⋯') && lines.len() == 10, "{shown}");
+    let found = s.audit_everywhere();
+    assert!(found.is_empty(), "{found:#?}");
+    // Side by side, the line that went stands at the height of the one that came.
+    s.click("switch \"Side by side\"").unwrap();
+    let old = s.find("\"        return None;\"").unwrap().rect;
+    let new = s.find("\"        return Some(0);\"").unwrap().rect;
+    assert!(old.y0 == new.y0 && old.x1 <= new.x0, "{old:?} {new:?}");
     let found = s.audit_everywhere();
     assert!(found.is_empty(), "{found:#?}");
     s.click("switch \"Changes\"").unwrap();

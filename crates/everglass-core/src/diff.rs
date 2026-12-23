@@ -3,8 +3,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use peniko::Color;
+
 use crate::app::Env;
-use crate::el::{El, Span, code};
+use crate::el::{Align, El, Span, code, col, feed, rich, row, text};
+use crate::theme::Theme;
 
 /// More changes than this are not looked at one by one: what is between the first and the last is then shown as replaced.
 const MOST: usize = 1500;
@@ -40,6 +43,18 @@ pub struct Diff {
     /// As it is shown and copied: each line after a sign and a space.
     shown: Arc<str>,
     lines: Arc<[Line]>,
+    /// Which lines stand beside each other: of the old text and of the new.
+    pairs: Arc<[[Option<usize>; 2]]>,
+}
+
+/// The colour of what was added or removed.
+fn color(t: &Theme, how: Changed) -> Option<Color> {
+    match how {
+        Changed::Added if t.dark => Some(Color::from_rgb8(63, 185, 80)),
+        Changed::Added => Some(Color::from_rgb8(26, 127, 55)),
+        Changed::Removed => Some(t.danger),
+        _ => None,
+    }
 }
 
 impl Diff {
@@ -78,7 +93,8 @@ impl Diff {
             lines.push(Line { how, old: old + 1, new: new + 1, at: start..shown.len(), part: 0..0 });
         }
         parts(&shown, &mut lines);
-        Self { shown: shown.into(), lines: lines.into() }
+        let pairs = beside(&lines).into();
+        Self { shown: shown.into(), lines: lines.into(), pairs }
     }
 
     /// What each line is, and its words.
@@ -96,12 +112,7 @@ impl Diff {
     #[track_caller]
     pub fn view<M: 'static>(&self, env: &Env, label: impl Into<String>) -> El<M> {
         let t = env.theme;
-        let green = if t.dark { peniko::Color::from_rgb8(63, 185, 80) } else { peniko::Color::from_rgb8(26, 127, 55) };
-        let color = move |how| match how {
-            Changed::Added => Some(green),
-            Changed::Removed => Some(t.danger),
-            _ => None,
-        };
+        let color = move |how| color(&t, how);
         let wide = self.lines.last().map_or(1, |l| l.old.max(l.new)).to_string().len();
         let (numbers, fills, words) = (self.lines.clone(), self.lines.clone(), self.lines.clone());
         code(self.shown.clone())
@@ -129,6 +140,71 @@ impl Diff {
                 }
             })
     }
+
+    /// The old text at the start and the new one beside it, each line next to the one that took its place. Long lines wrap,
+    /// and both scroll as one in the room they are given. Where that is narrow, [`view`](Self::view) is easier to read.
+    #[track_caller]
+    pub fn side_by_side<M: 'static>(&self, env: &Env, label: impl Into<String>) -> El<M> {
+        let (t, diff) = (env.theme, self.clone());
+        let wide = self.lines.last().map_or(1, |l| l.old.max(l.new)).to_string().len();
+        let size = 13.0;
+        feed(self.pairs.len(), size * 1.5 * env.text_scale, move |i| {
+            let pair = diff.pairs[i];
+            if let [Some(at), _] = pair
+                && matches!(diff.lines[at].how, Changed::Skipped(_))
+            {
+                return row().w_full().px(10.0).child(
+                    text(&diff.shown[diff.lines[at].at.start - "⋯ ".len()..diff.lines[at].at.end]).mono().font_size(size).color(t.muted),
+                );
+            }
+            let half = |side: usize| {
+                let half = row().share(1.0).align(Align::Stretch).px(10.0).gap(8.0);
+                // Where the other text has a line and this one has none.
+                let Some(at) = pair[side] else { return half.fill(t.text.with_alpha(0.04)) };
+                let l = &diff.lines[at];
+                let (number, sign) = match l.how {
+                    Changed::Removed => (l.old, '-'),
+                    Changed::Added => (l.new, '+'),
+                    _ => (if side == 0 { l.old } else { l.new }, ' '),
+                };
+                let words = &diff.shown[l.at.clone()];
+                let (before, rest) = words.split_at(l.part.start);
+                let (changed, after) = rest.split_at(l.part.len());
+                let color = color(&t, l.how);
+                let spans = match color {
+                    Some(c) if !changed.is_empty() => {
+                        vec![Span::new(before), Span::new(changed).behind(c.with_alpha(0.25)), Span::new(after)]
+                    }
+                    _ => vec![Span::new(words)],
+                };
+                let number = text(format!("{number:>wide$} {sign}")).mono().font_size(size).fixed().no_wrap().color(t.muted);
+                let half = half.child(number).child(rich(spans).mono().font_size(size).grow());
+                match color {
+                    Some(c) => half.fill(c.with_alpha(0.12)),
+                    None => half,
+                }
+            };
+            row().w_full().align(Align::Stretch).child(half(0)).child(col().fixed().w(1.0).fill(t.border)).child(half(1))
+        })
+        .label(label)
+    }
+}
+
+/// Puts the lines of the old text beside those of the new one.
+fn beside(lines: &[Line]) -> Vec<[Option<usize>; 2]> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let run = |from: usize, how| lines[from..].iter().take_while(|l| l.how == how).count();
+        let removed = run(i, Changed::Removed);
+        let added = run(i + removed, Changed::Added);
+        if removed + added == 0 {
+            out.push([Some(i), Some(i)]);
+        }
+        out.extend((0..removed.max(added)).map(|k| [(k < removed).then_some(i + k), (k < added).then_some(i + removed + k)]));
+        i += (removed + added).max(1);
+    }
+    out
 }
 
 /// The pairs of lines that both have, in order: the most there can be, after E. Myers, "An O(ND) Difference Algorithm and
