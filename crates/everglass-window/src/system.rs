@@ -106,6 +106,13 @@ pub(crate) fn hide_app() -> bool {
     true
 }
 
+/// Whether the system has hidden the app by now.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_hidden() -> bool {
+    let main = objc2_foundation::MainThreadMarker::new();
+    main.is_some_and(|m| objc2_app_kit::NSApplication::sharedApplication(m).isHidden())
+}
+
 /// Brings the app back from where [`hide_app`] or the user put it.
 #[cfg(target_os = "macos")]
 pub(crate) fn show_app() {
@@ -115,13 +122,6 @@ pub(crate) fn show_app() {
             app.unhide(None);
         }
     }
-}
-
-/// Whether the user is in this app. Only asked on macOS.
-#[cfg(target_os = "macos")]
-pub(crate) fn app_in_front() -> bool {
-    let main = objc2_foundation::MainThreadMarker::new();
-    main.is_some_and(|m| objc2_app_kit::NSApplication::sharedApplication(m).isActive())
 }
 
 /// False where a system has nothing like it.
@@ -150,7 +150,7 @@ pub(crate) fn hide_app() -> bool {
 pub(crate) fn show_app() {}
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn app_in_front() -> bool {
+pub(crate) fn app_hidden() -> bool {
     false
 }
 

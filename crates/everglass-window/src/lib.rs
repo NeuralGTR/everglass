@@ -167,8 +167,17 @@ fn start(
 const RETRY: Duration = Duration::from_millis(100);
 const REST: Duration = Duration::from_secs(3);
 
-/// How long the system may take to bring an app to the front that it starts.
+/// How long the system may take to bring an app to the front that it starts. Doing so shows a hidden app again.
 const STARTING: Duration = Duration::from_secs(2);
+
+/// Hiding the app after its window.
+enum Dock {
+    /// From then on.
+    Later(Instant),
+    /// The system takes a moment.
+    Asked,
+    Hidden,
+}
 
 /// One window.
 struct Open {
@@ -185,8 +194,8 @@ struct Open {
     covered: bool,
     /// The app hid it.
     away: bool,
-    /// It started hidden, then, and the system hasn't brought the app to the front yet.
-    begun: Option<Instant>,
+    /// How far hiding the app is, when that comes after hiding this window.
+    dock: Option<Dock>,
     /// It was told to come to the front, which only works once the system shows it.
     coming: bool,
     /// Something changed since the last frame that was shown.
@@ -269,7 +278,7 @@ impl Open {
             ime: false,
             covered: false,
             away: false,
-            begun: None,
+            dock: None,
             coming: false,
             owed: true,
             missed: false,
@@ -291,7 +300,7 @@ impl Open {
         if hides && open.window.is_visible().is_some() {
             // It starts without a window.
             open.away = true;
-            open.begun = Some(Instant::now());
+            open.dock = Some(Dock::Later(Instant::now() + STARTING));
         } else {
             open.window.set_visible(true);
             if hides {
@@ -314,24 +323,20 @@ impl Open {
         }
     }
 
-    /// Hides the app too, for a window that is hidden already.
-    fn hide_app(&mut self) {
-        if system::hide_app() {
-            // Among the windows of the hidden app again, to come back with it.
-            self.window.set_visible(true);
-        }
-    }
-
-    /// The system brings an app to the front when it starts it. Only then can the app be hidden with its window. When that
-    /// comes later it is the user, who wants to see it.
-    fn begin_hidden(&mut self) {
-        let Some(begun) = self.begun.filter(|_| system::app_in_front()) else { return };
-        self.begun = None;
-        match self.away {
-            true if begun.elapsed() < STARTING => self.hide_app(),
-            true => self.come(),
-            false => {}
-        }
+    /// Hides the app too, for a window that is hidden already. Once the system shows the app again, the user has asked for it
+    /// with a click in the Dock, and the window comes too.
+    fn follow_dock(&mut self) {
+        let hidden = system::app_hidden;
+        self.dock = match self.dock.take() {
+            _ if !self.away => None,
+            Some(Dock::Later(at)) if at <= Instant::now() => system::hide_app().then_some(Dock::Asked),
+            Some(Dock::Asked) if hidden() => Some(Dock::Hidden),
+            Some(Dock::Hidden) if !hidden() => {
+                self.come();
+                None
+            }
+            as_it_is => as_it_is,
+        };
     }
 
     /// Shows the window in front of all others.
@@ -513,7 +518,7 @@ impl Shell {
         let many = self.open.len() > 1;
         self.open.retain(|o| o.key.is_empty() || wanted.iter().any(|w| w.key == o.key));
         if many && wanted.is_empty() && self.open[0].away {
-            self.open[0].hide_app();
+            self.open[0].dock = Some(Dock::Later(Instant::now()));
         }
         let now = self.now();
         for w in wanted {
@@ -582,8 +587,9 @@ impl Shell {
         }
         let timer = o.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
         let held = self.open.iter().any(|o| o.held).then(|| Instant::now() + HOLD);
+        let dock = self.open.first().and_then(|o| if let Some(Dock::Later(at)) = o.dock { Some(at) } else { None });
         let retries = self.open.iter_mut().filter_map(Open::wake);
-        let again = retries.chain(timer).chain(held).min();
+        let again = retries.chain(timer).chain(held).chain(dock).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -741,7 +747,7 @@ impl ApplicationHandler<Event> for Shell {
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if let Some(o) = self.open.first_mut() {
-            o.begin_hidden();
+            o.follow_dock();
         }
         for i in 0..self.open.len() {
             let files = std::mem::take(&mut self.open[i].dropped);
