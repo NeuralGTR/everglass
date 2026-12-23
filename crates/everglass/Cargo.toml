@@ -22,6 +22,8 @@ svg = ["everglass-core/svg"]
 window = ["dep:everglass-window"]
 # Lets an app be used without a screen: --agent, --look, --picture, --audit and --do.
 agent = ["dep:everglass-agent"]
+# Web pages inside windows, with `web`, in the system's own web view.
+web = ["window", "everglass-window/web"]
 
 [dependencies]
 everglass-core.workspace = true

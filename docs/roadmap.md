@@ -16,7 +16,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 6. **A preview in a window** that follows the code. In a picture it is there: `--overview`.
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
 8. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
-9. **The web.**
+9. **Apps that run in a browser.**
 10. **Video, sound and custom shaders.**
 
 ## Done since this list was made
@@ -47,6 +47,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Going on without a window**: `cx.hide` and `cx.show`, and `App::leaving` for quitting beside `closing`.
 - **Menus like the system's own**: `App::app_menu` for the one with the app's name, `Does` for what every app can do, a drawn bar that waits for Alt, `App::badge`, and a tray icon that is only a shape.
 - **Links on macOS**, through a small crate of its own that holds the only `unsafe`.
+- **Web pages in a window**, `web`, on macOS, with a `browser` example. Windows is only compiled, and Linux has none.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.
 - **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.

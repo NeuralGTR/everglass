@@ -8,6 +8,7 @@ mod spelling;
 mod system;
 mod title_bar;
 mod touch;
+mod web;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -194,6 +195,8 @@ struct Open {
     /// Dropped before the window it draws on. None while a phone has the app in the background.
     gpu: Option<Gpu>,
     access: Adapter,
+    /// Dropped before the window they are in.
+    webs: web::Webs,
     window: Arc<Window>,
     ime: bool,
     /// Nothing of the window can be seen, so nothing is drawn until it can.
@@ -282,6 +285,7 @@ impl Open {
             app,
             gpu: Some(gpu),
             access,
+            webs: web::Webs::default(),
             window,
             ime: false,
             covered: false,
@@ -771,6 +775,14 @@ impl ApplicationHandler<Event> for Shell {
                 self.handle(i, Input::Drop { at, files });
                 self.follow(events);
             }
+        }
+        // Pages live beside the window's events: whatever they did, this comes next.
+        let mut told = false;
+        for o in &mut self.open {
+            told |= o.webs.follow(&mut *o.app, &o.window);
+        }
+        if told {
+            self.follow(events);
         }
     }
 

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use everglass_core::{
     Change, Does, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size,
-    SpellAsk, Vec2, WheelUnit, spelled_words,
+    SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -41,6 +41,8 @@ pub struct Session {
     /// The menus did what ends the app.
     ended: bool,
     does: Vec<Does>,
+    /// What the app told its web views.
+    pages: Vec<WebDo>,
 }
 
 /// What a word should have been, or none when it is right.
@@ -74,6 +76,7 @@ impl Session {
             hidden: false,
             ended: false,
             does: Vec::new(),
+            pages: Vec::new(),
         };
         s.settle();
         s.seen = s.app().nodes();
@@ -122,6 +125,34 @@ impl Session {
         &self.does
     }
 
+    /// What the app told its web views to do. No page is ever loaded without a window.
+    pub fn pages(&self) -> &[WebDo] {
+        &self.pages
+    }
+
+    /// Plays the page in a web view: tells the app that this happened there.
+    pub fn page(&mut self, selector: &str, event: WebEvent) -> Result<(), String> {
+        let id = self.web(selector)?.id;
+        self.app().web_told(id, event);
+        self.settle();
+        Ok(())
+    }
+
+    /// Plays the page in a web view that wants something. Gives the app's answer, and tells the app when it was no, as a
+    /// window does.
+    pub fn page_asks(&mut self, selector: &str, ask: WebAsk) -> Result<bool, String> {
+        let yes = self.web(selector)?.web.allows(&ask);
+        if !yes {
+            self.page(selector, WebEvent::Refused(ask))?;
+        }
+        Ok(yes)
+    }
+
+    fn web(&mut self, selector: &str) -> Result<WebView, String> {
+        let id = self.find(selector)?.id;
+        self.app().web_views().into_iter().find(|w| w.id == id).ok_or_else(|| format!("{selector} is no web view."))
+    }
+
     /// The first window comes to the front, and the app is told when it was hidden.
     fn come(&mut self) {
         self.on = 0;
@@ -162,6 +193,8 @@ impl Session {
                 self.hidden = true;
             }
         }
+        let told = self.app().take_web();
+        self.pages.extend(told.into_iter().map(|(_, what)| what));
         for what in self.app().take_does() {
             match what {
                 Does::CloseWindow => self.ended |= !self.close(),

@@ -1,0 +1,109 @@
+//! A box in a window that cuts off what is in it, for a view of the system's.
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly, sel};
+use objc2_app_kit::{NSApplication, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_web_kit::WKWebView;
+use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+
+/// A box in a window. A view put into it is cut off at its edge. It leaves the window when it is dropped.
+pub struct Room {
+    view: Retained<NSView>,
+    /// The window's own view, which has the keyboard otherwise.
+    around: Retained<NSView>,
+}
+
+impl Room {
+    /// An empty box in this window. None when it is no window of macOS.
+    #[allow(unsafe_code)]
+    pub fn new(main: MainThreadMarker, window: &impl HasWindowHandle) -> Option<Self> {
+        let handle = window.window_handle().ok()?;
+        let RawWindowHandle::AppKit(raw) = handle.as_raw() else { return None };
+        // SAFETY: The handle is borrowed from the window, so its pointer is to an NSView that lives, and this is the main
+        // thread, where views are used. From here on it is kept alive by counting this use of it.
+        let around = unsafe { Retained::retain(raw.ns_view.as_ptr().cast::<NSView>()) }?;
+        let view = NSView::initWithFrame(NSView::alloc(main), NSRect::ZERO);
+        view.setClipsToBounds(true);
+        around.addSubview(&view);
+        Some(Self { view, around })
+    }
+
+    /// Moves it to here, from the window's upper left corner.
+    pub fn place(&self, x: f64, y: f64, width: f64, height: f64) {
+        let y = if self.around.isFlipped() { y } else { self.around.frame().size.height - y - height };
+        self.view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)));
+    }
+
+    /// Shows or hides it with what is in it.
+    pub fn show(&self, yes: bool) {
+        self.view.setHidden(!yes);
+    }
+
+    /// Whether a web view in it is loading. It also ends when the page can't be reached.
+    #[allow(unsafe_code)]
+    pub fn loading(&self) -> bool {
+        self.view.subviews().iter().filter_map(|v| v.downcast::<WKWebView>().ok()).any(|v| {
+            // SAFETY: This only reads a property, on the main thread, where views are.
+            unsafe { v.isLoading() }
+        })
+    }
+
+    /// Whether the keyboard is on something in it.
+    pub fn has_keyboard(&self) -> bool {
+        let first = self.view.window().and_then(|w| w.firstResponder());
+        first.and_then(|r| r.downcast::<NSView>().ok()).is_some_and(|v| v.isDescendantOf(&self.view))
+    }
+
+    /// Gives the keyboard back to the window.
+    pub fn give_back(&self) {
+        if let Some(w) = self.view.window() {
+            w.makeFirstResponder(Some(&self.around));
+        }
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        if self.has_keyboard() {
+            self.give_back();
+        }
+        self.view.removeFromSuperview();
+    }
+}
+
+impl HasWindowHandle for Room {
+    #[allow(unsafe_code)]
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let raw = AppKitWindowHandle::new(std::ptr::NonNull::from(&*self.view).cast());
+        // SAFETY: The pointer is to the view of this box, which lives as long as the box this borrows from.
+        Ok(unsafe { WindowHandle::borrow_raw(raw.into()) })
+    }
+}
+
+/// What the system's own views do to a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// Tells whatever the keyboard is on to do this, as the system's own menu would. False when it can't.
+#[allow(unsafe_code)]
+pub fn edit(main: MainThreadMarker, what: Edit) -> bool {
+    let action = match what {
+        Edit::Undo => sel!(undo:),
+        Edit::Redo => sel!(redo:),
+        Edit::Cut => sel!(cut:),
+        Edit::Copy => sel!(copy:),
+        Edit::Paste => sel!(paste:),
+        Edit::SelectAll => sel!(selectAll:),
+    };
+    // SAFETY: These are the system's own actions. They take who sends them, which may be no one.
+    unsafe { NSApplication::sharedApplication(main).sendAction_to_from(action, None, None) }
+}

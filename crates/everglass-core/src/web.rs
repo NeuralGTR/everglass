@@ -1,0 +1,294 @@
+//! Web pages inside a window, in the system's own web view. The core only knows where a page is and what the app lets it do:
+//! what is on the page is drawn by the system, and seen in windows alone.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use kurbo::Rect;
+
+use crate::app::{App, Cx, Effect};
+use crate::el::Kind;
+use crate::menu::Does;
+use crate::runtime::Runtime;
+
+/// What decides about a page.
+pub type Allow = Rc<dyn Fn(&WebAsk) -> bool>;
+
+/// A web page for [`web`](crate::web), and what it may do. Whatever isn't allowed is refused: a page that comes from
+/// somewhere else is nothing the app can trust.
+#[derive(Clone)]
+pub struct Web {
+    /// What it shows first.
+    pub page: Page,
+    /// Where cookies and what else a page keeps are kept.
+    pub profile: Profile,
+    /// Whether the page and the app can send each other text.
+    pub messages: bool,
+    /// Decides about everything the page wants. Without it all of it is refused.
+    pub allow: Option<Allow>,
+}
+
+/// What a web view shows first. Another one is loaded as soon as the view says so.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    /// An address that begins with `https://` or `http://`.
+    Url(String),
+    /// HTML of the app's own. Its address is `about:blank`.
+    Html(Arc<str>),
+}
+
+/// Where a page keeps its cookies and data.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    /// For this view alone, and gone with it.
+    #[default]
+    Throwaway,
+    /// On disk under this name, for every view that has the same. Where the system can't, it is a throwaway one.
+    Named(String),
+}
+
+/// Something a page wants to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebAsk {
+    /// Go to this address, in the page or in a frame of it. Redirects are asked about one by one. The address the app gave
+    /// is not asked about.
+    Go(String),
+    /// Download this address.
+    Download(String),
+    /// Use the camera.
+    Camera,
+    /// Use the microphone.
+    Microphone,
+    /// Something else that needs a permission, in the system's words.
+    Other(String),
+}
+
+/// What happened in a web view, for [`El::on_web`](crate::El::on_web).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebEvent {
+    /// The page went somewhere, or began or ended loading.
+    At(WebAt),
+    /// The page is there. One that can't be reached stops loading without this.
+    Loaded,
+    /// What the page calls itself. It may say anything.
+    Title(String),
+    /// The page sent text, with `window.ipc.postMessage(text)`. Only with [`Web::messages`].
+    Message {
+        /// The address of the page or frame it comes from. Check it.
+        from: String,
+        /// The text. It may be anything.
+        text: String,
+    },
+    /// The page wants a new window for this address. None is opened: show it where it fits, or not at all.
+    Window(String),
+    /// The page wanted this, and it was refused.
+    Refused(WebAsk),
+    /// A download ended.
+    Downloaded {
+        /// Where it came from.
+        from: String,
+        /// Where it is now.
+        to: std::path::PathBuf,
+        /// Whether all of it is there.
+        worked: bool,
+    },
+    /// The page can't be shown, and why. Also where there are no web views.
+    Failed(String),
+}
+
+/// Where a web view is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebAt {
+    /// The address of the page. While it loads, where it is going: the page before it may still be seen.
+    pub url: String,
+    /// It is loading.
+    pub loading: bool,
+    /// There is a page to go back to.
+    pub back: bool,
+    /// There is a page to go forward to.
+    pub forward: bool,
+}
+
+/// What an app tells a web view with [`Cx::web`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebDo {
+    /// Goes to this address.
+    Go(String),
+    /// Goes back.
+    Back,
+    /// Goes forward.
+    Forward,
+    /// Loads the page again.
+    Reload,
+    /// Sends the page text. It gets an event: `addEventListener("everglass", e => e.detail)`. Only with [`Web::messages`].
+    Say(String),
+    /// Copies, pastes and so on in the page. Its keys and the menus do this by themselves.
+    Edit(Does),
+}
+
+/// A web view that should be on screen, for whoever shows it.
+#[derive(Clone)]
+pub struct WebView {
+    /// The element.
+    pub id: u64,
+    /// What it shows.
+    pub web: Web,
+    /// Where it is in the window.
+    pub place: Rect,
+    /// The part of that which can be seen.
+    pub seen: Rect,
+    /// Something is in front of it. The system's view would hide that, so it has to go for as long.
+    pub covered: bool,
+    /// The keyboard is on it.
+    pub focused: bool,
+}
+
+impl Web {
+    /// The page at an address that begins with `https://` or `http://`.
+    pub fn url(url: impl Into<String>) -> Self {
+        Self::new(Page::Url(url.into()))
+    }
+    /// A page of the app's own. It can still load pictures and scripts from the web, unless it forbids that itself with a
+    /// `Content-Security-Policy`.
+    pub fn html(html: impl Into<Arc<str>>) -> Self {
+        Self::new(Page::Html(html.into()))
+    }
+    fn new(page: Page) -> Self {
+        Self { page, profile: Profile::Throwaway, messages: false, allow: None }
+    }
+    /// Keeps cookies and data on disk, under this name.
+    pub fn profile(mut self, name: impl Into<String>) -> Self {
+        self.profile = Profile::Named(name.into());
+        self
+    }
+    /// Lets the page and the app send each other text. Frames in the page can send too.
+    pub fn messages(mut self) -> Self {
+        self.messages = true;
+        self
+    }
+    /// Decides about everything the page wants, at once: true allows it. The latest view's answer counts.
+    pub fn allow(mut self, f: impl Fn(&WebAsk) -> bool + 'static) -> Self {
+        self.allow = Some(Rc::new(f));
+        self
+    }
+    /// Whether the page may do this.
+    pub fn allows(&self, ask: &WebAsk) -> bool {
+        self.allow.as_ref().is_some_and(|f| f(ask))
+    }
+}
+
+impl<M> Cx<M> {
+    /// Tells the web view with this key what to do.
+    pub fn web(&mut self, key: impl Into<String>, what: WebDo) {
+        self.effects.push(Effect::Web(key.into(), what));
+    }
+}
+
+/// What a key does to a text.
+fn edits(c: char, shift: bool) -> Option<Does> {
+    Some(match c {
+        'c' => Does::Copy,
+        'x' => Does::Cut,
+        'v' => Does::Paste,
+        'a' => Does::SelectAll,
+        'z' if shift => Does::Redo,
+        'z' => Does::Undo,
+        _ => return None,
+    })
+}
+
+impl<A: App> Runtime<A> {
+    /// The address of the page in a web view: the one it went to, or the one it was given.
+    pub(crate) fn web_address(&self, i: usize) -> Option<String> {
+        let n = &self.nodes[i];
+        let Kind::Web(web) = &n.el.kind else { return None };
+        if n.secret {
+            return Some(crate::snapshot::HIDDEN.to_owned());
+        }
+        let went = self.states.get(&n.id).and_then(|s| s.web.as_ref()).map(|at| at.url.clone());
+        Some(went.filter(|u| !u.is_empty()).unwrap_or_else(|| match &web.page {
+            Page::Url(u) => u.clone(),
+            Page::Html(_) => "about:blank".into(),
+        }))
+    }
+
+    /// A key that copies, pastes and so on, while the keyboard is on a web view. True when it was one.
+    pub(crate) fn key_in_web(&mut self, key: &crate::Key, mods: crate::Mods) -> bool {
+        let Some(i) = self.focused.and_then(|id| self.index(id)).filter(|i| matches!(self.nodes[*i].el.kind, Kind::Web(_))) else {
+            return false;
+        };
+        let crate::Key::Char(c) = key else { return false };
+        let Some(what) = edits(*c, mods.shift).filter(|_| (mods.meta || mods.ctrl) && !mods.alt) else { return false };
+        let id = self.nodes[i].id;
+        self.web_edits.push((id, WebDo::Edit(what)));
+        true
+    }
+
+    pub(crate) fn webs(&mut self) -> Vec<WebView> {
+        self.refresh();
+        if !self.nodes.iter().any(|n| matches!(n.el.kind, Kind::Web(_))) {
+            return Vec::new();
+        }
+        let window = Rect::from_origin_size((0.0, 0.0), self.env.size);
+        let seen = |i: usize| self.nodes[i].rect.intersect(self.nodes[i].clip).intersect(window);
+        let order = self.order();
+        let mut out = Vec::new();
+        for (at, i) in order.iter().enumerate() {
+            let n = &self.nodes[*i];
+            let Kind::Web(web) = &n.el.kind else { continue };
+            let covered = order[at + 1..].iter().any(|j| {
+                let both = seen(*j).intersect(seen(*i));
+                both.width() > 0.5 && both.height() > 0.5 && self.shows_something(*j)
+            });
+            out.push(WebView {
+                id: n.id,
+                web: (**web).clone(),
+                place: crate::runtime::inner(n),
+                seen: crate::runtime::inner(n).intersect(seen(*i)),
+                covered,
+                focused: self.focused == Some(n.id),
+            });
+        }
+        out
+    }
+
+    /// Whether anything is drawn for this element itself.
+    fn shows_something(&self, i: usize) -> bool {
+        let el = &self.nodes[i].el;
+        !matches!(el.kind, Kind::Box | Kind::List { .. }) || el.look.fill.is_some() || el.look.paint.is_some() || el.look.border.is_some()
+    }
+
+    pub(crate) fn web_orders(&mut self) -> Vec<(u64, WebDo)> {
+        self.refresh();
+        let mut out = std::mem::take(&mut self.web_edits);
+        let here: Vec<(String, u64)> =
+            self.nodes.iter().filter(|n| matches!(n.el.kind, Kind::Web(_))).filter_map(|n| Some((n.el.key.clone()?, n.id))).collect();
+        // One for a view that is nowhere would be done much later, when it comes.
+        let last = self.env.window.is_empty() && self.shared.borrow().app.windows().is_empty();
+        let found = self.take_effects(|e| match e {
+            Effect::Web(key, what) => match here.iter().find(|(k, _)| *k == key) {
+                Some((_, id)) => Ok(Some((*id, what))),
+                None if last => Ok(None),
+                None => Err(Effect::Web(key, what)),
+            },
+            e => Err(e),
+        });
+        out.extend(found.into_iter().flatten());
+        out
+    }
+
+    pub(crate) fn web_event(&mut self, id: u64, event: WebEvent) {
+        self.refresh();
+        let Some(i) = self.index(id) else { return };
+        if !matches!(self.nodes[i].el.kind, Kind::Web(_)) {
+            return;
+        }
+        if let WebEvent::At(at) = &event {
+            self.states.entry(id).or_default().web = Some(at.clone());
+            (self.dirty, self.redraw) = (true, true);
+        }
+        if let Some(f) = self.nodes[i].el.on_web.clone() {
+            self.send(f(event));
+        }
+    }
+}

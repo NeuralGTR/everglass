@@ -44,7 +44,7 @@ everglass new my-app
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, a `.deb` and an archive on Linux, a plain program on Windows.
 
-The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, and packaging.
+The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, web pages in a window, and packaging.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -154,7 +154,8 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
-| Video, sound, spell checking, custom shaders, the web, changing code without a restart | not there |
+| Web pages in a window, `web`, with the feature `web`: every step of a page is allowed by the app or refused | macOS: loading, going back, refusing, downloads, profiles and messages tried with real pages; how it looks, clicks and keys not yet. Windows: only compiled. Not on Linux and phones. See [the guide](docs/guide/web.md) |
+| Video, sound, custom shaders, running in a browser, changing code without a restart | not there |
 | Contrast of text over a picture | not measured by the audit |
 
 ## Crates
@@ -169,7 +170,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | `everglass-agent` | use without a screen, and the MCP server |
 | `everglass-cli` | the `everglass` command: new, dev, check, bundle |
 
-It stands on [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley), [Vello](https://github.com/linebender/vello), [winit](https://github.com/rust-windowing/winit), [wgpu](https://github.com/gfx-rs/wgpu) and [AccessKit](https://github.com/AccessKit/accesskit).
+It stands on [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley), [Vello](https://github.com/linebender/vello), [winit](https://github.com/rust-windowing/winit), [wgpu](https://github.com/gfx-rs/wgpu), [wry](https://github.com/tauri-apps/wry) for web pages, and [AccessKit](https://github.com/AccessKit/accesskit).
 
 ## Contributing
 

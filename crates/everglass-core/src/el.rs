@@ -214,6 +214,8 @@ pub enum Kind<M> {
     },
     /// Drawn by the app.
     Canvas(Draws),
+    /// A web page, shown by the system.
+    Web(Box<crate::Web>),
     /// A shape in one colour.
     Icon {
         /// The shape.
@@ -572,6 +574,7 @@ impl<M> More<M> {
         on_carry: None,
         on_files_over: None,
         on_paste: None,
+        on_web: None,
         on_text: None,
         on_letters: None,
         on_select: None,
@@ -670,6 +673,7 @@ pub struct More<M> {
     pub(crate) on_carry: Option<OnCarry<M>>,
     pub(crate) on_files_over: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_paste: Option<Rc<dyn Fn(Pasted) -> M>>,
+    pub(crate) on_web: Option<Rc<dyn Fn(crate::WebEvent) -> M>>,
     pub(crate) on_text: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) on_letters: Option<Rc<dyn Fn(usize, usize) -> M>>,
     pub(crate) on_select: Option<OnSelect<M>>,
@@ -858,6 +862,16 @@ pub fn film<M>(f: &Film) -> El<M> {
 #[track_caller]
 pub fn canvas<M>(draw: impl Fn(&mut Pen<'_>) + 'static) -> El<M> {
     make(Kind::Canvas(Rc::new(draw)), FlexDirection::Row)
+}
+
+/// A web page inside the window, in the system's own web view. Give it a key, so that it stays the same view, and a label.
+///
+/// It needs the `web` feature. The page is on top of everything the app draws, so it goes away for as long as something of
+/// the app is in front of it. Screen readers read it as part of the window. Agents and pictures get its label and address,
+/// not what is on the page.
+#[track_caller]
+pub fn web<M>(web: crate::Web) -> El<M> {
+    make(Kind::Web(Box::new(web)), FlexDirection::Row)
 }
 
 /// Takes the space that is left.
@@ -1663,6 +1677,11 @@ impl<M> El<M> {
         self.on_paste = Some(Rc::new(f));
         self
     }
+    /// What happens in a [`web`] view: where it is, its title, what it wanted and was refused.
+    pub fn on_web(mut self, f: impl Fn(crate::WebEvent) -> M + 'static) -> Self {
+        self.on_web = Some(Rc::new(f));
+        self
+    }
     /// Takes the keyboard, and what is typed and pasted, for something that isn't a field: a terminal, a game. Keys that
     /// write nothing go to [`on_key`](Self::on_key).
     pub fn on_text(mut self, f: impl Fn(String) -> M + 'static) -> Self {
@@ -1746,6 +1765,7 @@ impl<M> El<M> {
             }
             Kind::Image { image, fit } => Kind::Image { image, fit },
             Kind::Canvas(draw) => Kind::Canvas(draw),
+            Kind::Web(w) => Kind::Web(w),
             Kind::Icon { path, view, line } => Kind::Icon { path, view, line },
         };
         let on_input = made.input.map(|g| {
@@ -1801,6 +1821,10 @@ impl<M> El<M> {
             let on_paste = m.on_paste.map(|g| {
                 let f = f.clone();
                 Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Pasted) -> N>
+            });
+            let on_web = m.on_web.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(crate::WebEvent) -> N>
             });
             let on_text = m.on_text.map(|g| {
                 let f = f.clone();
@@ -1866,6 +1890,7 @@ impl<M> El<M> {
                 on_carry,
                 on_files_over,
                 on_paste,
+                on_web,
                 on_text,
                 on_letters,
                 on_select,

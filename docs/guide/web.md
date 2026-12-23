@@ -1,0 +1,117 @@
+# Web pages in a window
+
+`web` puts a web page into the layout, in the system's own web view. It needs the `web` feature, which is off by default:
+
+```toml
+everglass = { version = "0.2", features = ["web"] }
+```
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Help {
+    note: String,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Back,
+    Page(WebEvent),
+}
+
+impl App for Help {
+    type Msg = Msg;
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        match m {
+            Msg::Back => cx.web("help", WebDo::Back),
+            Msg::Page(WebEvent::Refused(ask)) => self.note = format!("Refused: {ask:?}"),
+            Msg::Page(_) => {}
+        }
+    }
+    fn view(&self, env: &Env) -> El<Msg> {
+        let page = Web::url("https://docs.example.com/")
+            .allow(|ask| matches!(ask, WebAsk::Go(url) if url.starts_with("https://docs.example.com/")));
+        col()
+            .child(ui::button(&env.theme, "Back", Msg::Back))
+            .child(web(page).key("help").label("Help").grow().on_web(Msg::Page))
+            .child(text(&self.note))
+    }
+}
+
+let mut s = everglass::test(Help::default());
+assert!(s.page_asks("#help", WebAsk::Go("https://docs.example.com/start".into())).unwrap());
+assert!(!s.page_asks("#help", WebAsk::Go("https://elsewhere.example/".into())).unwrap());
+s.click("button \"Back\"").unwrap();
+assert_eq!(s.pages(), [WebDo::Back]);
+```
+
+Give it a key, so that it stays the same view while the screen around it changes. When it leaves the screen, the page is gone.
+
+`Web::url` shows an address that begins with `https://` or `http://`. `Web::html` shows HTML of the app's own. When the view gives another one, that is loaded. `cx.web(key, …)` goes to an address, back, forward, or loads again.
+
+`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. A page that can't be reached stops loading, and no `Loaded` comes.
+
+## What a page may do
+
+A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, unless `allow` says yes:
+
+- going to another address, in the page or in a frame of it. Redirects are asked about too: allow what the site needs, such as its address with `www`
+- downloads. An allowed one goes into the folder for downloads and never replaces a file
+- the camera and the microphone. The system then asks the user as well
+
+`allow` is asked while the page waits, so it only looks at what the view already knows.
+
+A page never opens a window. `WebEvent::Window` says which address wanted one, and the app shows it where it likes.
+
+Pictures, scripts and requests of a page are not asked about. HTML of the app's own that must not reach the web needs to say so itself:
+
+```html
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+```
+
+## Cookies
+
+Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. This works on macOS 14 and later. Elsewhere a named profile forgets too.
+
+## Messages
+
+With `Web::messages` the page and the app can send each other text. Without it the page has no way to.
+
+```html
+<script>
+  window.ipc.postMessage("ready");
+  addEventListener("everglass", e => console.log(e.detail));
+</script>
+```
+
+The app gets `WebEvent::Message` and answers with `cx.web(key, WebDo::Say(text))`. Every frame in the page can send, so check `from`, and treat `text` like anything else that comes from outside.
+
+## In front and behind
+
+The system draws the page in front of everything the app draws. While something of the app is over it, such as a menu or a dialog, the page goes away, and its address is seen on a plain surface. It comes back as it was. A page nobody can see is put to sleep by the system after a moment.
+
+On macOS the page is cut off where it scrolls out of its box. On Windows it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
+
+## Agents, pictures and tests
+
+They get the label and the address, not what is on the page, and no page is loaded without a window. `.secret()` covers the address. A test plays the page: `Session::page` tells the app that something happened, `page_asks` gives the app's answer, and `pages` lists what the app told the page to do.
+
+## Systems
+
+| | |
+| --- | --- |
+| macOS | WebKit, part of the system. An app in a bundle may only load `http://` addresses when its `Info.plist` allows it |
+| Windows | WebView2, part of Windows 11. Only compiled, never run |
+| Linux | not there: WebKitGTK needs GTK's own windows, and can't be put into another app's window on Wayland |
+| iOS, Android | not there |
+
+Where there is none, or without the feature, the app gets `WebEvent::Failed`, and the address is seen in its place.
+
+## Why wry
+
+The web views come through [wry](https://github.com/tauri-apps/wry), under MIT or Apache-2.0. Bindings of our own would need hundreds of lines of `unsafe` for macOS and more for Windows, and this repository forbids it outside one tiny crate. A hostile page was tried against it: windows without an address, frames without one, odd messages, and downloads with a path in their name. None got through or stopped the app.
+
+It makes a release of the example 0.7 MB larger, 22.4 MB instead of 21.7 on macOS, measured on 2026-12-23. Without the feature nothing of it is built. All it brings is under MIT, Apache-2.0 or licenses as free, but for one small package under MPL-2.0, `option-ext`, on macOS. That license covers only its own files.
+
+[`examples/browser`](../../examples/browser/src/lib.rs) is a small browser made with it.

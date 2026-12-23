@@ -249,6 +249,7 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
         Kind::Code { .. } => Role::MultilineTextInput,
         Kind::List { .. } => Role::List,
         Kind::Image { .. } | Kind::Canvas(_) | Kind::Icon { .. } => Role::Image,
+        Kind::Web(_) => Role::WebView,
         Kind::Box if n.el.carries.is_some() => Role::ListItem,
         Kind::Box if n.el.scroll => Role::ScrollView,
         Kind::Box => Role::GenericContainer,
@@ -293,6 +294,7 @@ impl<A: App> Runtime<A> {
             Kind::Input { value, .. } => Some(value.clone()),
             Kind::Code { .. } if n.secret => Some(HIDDEN.to_owned()),
             Kind::Code { value, .. } => Some(value.to_string()),
+            Kind::Web(_) => self.web_address(i),
             // Nothing of what goes into it may be told.
             _ if n.secret && n.el.on_text.is_some() => Some(HIDDEN.to_owned()),
             _ => None,

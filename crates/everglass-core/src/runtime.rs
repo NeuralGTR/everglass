@@ -137,6 +137,8 @@ pub(crate) struct State {
     /// How tall each row turned out, for lists whose rows differ.
     rows: Vec<f32>,
     pub open: Option<Open>,
+    /// Where the page of a web view is.
+    pub web: Option<crate::WebAt>,
     pub hovered: bool,
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
@@ -393,6 +395,12 @@ pub trait Drive {
     fn take_spelling(&mut self) -> Vec<SpellAsk>;
     /// The misspelled words of a text, or what may have been meant by a word.
     fn learn_spelling(&mut self, ask: SpellAsk, answer: Vec<String>);
+    /// The web pages that should be on screen.
+    fn web_views(&mut self) -> Vec<crate::WebView>;
+    /// What web views were told to do, once each.
+    fn take_web(&mut self) -> Vec<(u64, crate::WebDo)>;
+    /// Something happened in a web view.
+    fn web_told(&mut self, id: u64, event: crate::WebEvent);
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
     fn ask_quit(&mut self) -> bool;
     /// Tells the app that its first window is back after it hid it.
@@ -458,6 +466,8 @@ pub struct Runtime<A: App> {
     want_rows: Vec<(String, usize)>,
     want_insert: Vec<Insert>,
     want_select: Vec<(String, std::ops::Range<usize>)>,
+    /// What keys do in the web view the keyboard is on.
+    pub(crate) web_edits: Vec<(u64, crate::WebDo)>,
     /// What files are held over.
     over: Option<u64>,
     /// The menus and dialogs that are open, and where the keyboard was before each.
@@ -568,6 +578,7 @@ impl<A: App> Runtime<A> {
             want_rows: Vec::new(),
             want_insert: Vec::new(),
             want_select: Vec::new(),
+            web_edits: Vec::new(),
             over: None,
             fronts: Vec::new(),
             loose: Vec::new(),
@@ -2061,6 +2072,9 @@ impl<A: App> Runtime<A> {
         if self.key_in_popup(&key, mods) {
             return;
         }
+        if self.key_in_web(&key, mods) {
+            return;
+        }
         if let Some(i) = self.editor()
             && self.key_in_code(i, &key, mods)
         {
@@ -2460,6 +2474,24 @@ impl<A: App> Runtime<A> {
                 });
                 c.push(Op::Pop);
             }
+            // What a window shows instead of the page while something is in front of it, and what is in pictures.
+            Kind::Web(_) => {
+                let (room, address) = (inner(n) + moved, self.web_address(i).unwrap_or_default());
+                c.push(Op::PushClip { rect: room, radius: radii });
+                fill_with(c, room, 0.0, theme.surface);
+                let mut pen = Pen {
+                    out: c,
+                    text: &mut self.shared.borrow_mut().text,
+                    size: room.size(),
+                    theme: *theme,
+                    text_scale: self.env.text_scale,
+                    right_to_left: self.env.right_to_left,
+                    now: self.now,
+                    at: room.origin().to_vec2(),
+                };
+                pen.words(Point::new(room.width() / 2.0, room.height() / 2.0), crate::Align::Center, 13.0, theme.muted, &address);
+                c.push(Op::Pop);
+            }
             Kind::Icon { path, view, line } => {
                 let room = inner(n) + moved;
                 let to = Affine::translate(room.origin().to_vec2()) * Affine::scale(room.width() / view);
@@ -2636,7 +2668,10 @@ pub(crate) fn pressable<M>(n: &Node<M>) -> bool {
 }
 
 pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
-    !n.disabled && n.el.focus.unwrap_or_else(|| pressable(n) || n.el.carries.is_some() || takes_text(n) || n.el.on_set.is_some())
+    !n.disabled
+        && n.el.focus.unwrap_or_else(|| {
+            pressable(n) || n.el.carries.is_some() || takes_text(n) || n.el.on_set.is_some() || matches!(n.el.kind, Kind::Web(_))
+        })
 }
 
 pub(crate) fn takes_text<M>(n: &Node<M>) -> bool {
@@ -3035,6 +3070,16 @@ impl<A: App> Drive for Runtime<A> {
         self.told_spelling(ask, answer);
     }
 
+    fn web_views(&mut self) -> Vec<crate::WebView> {
+        self.webs()
+    }
+    fn take_web(&mut self) -> Vec<(u64, crate::WebDo)> {
+        self.web_orders()
+    }
+    fn web_told(&mut self, id: u64, event: crate::WebEvent) {
+        self.web_event(id, event);
+    }
+
     fn take_opened(&mut self) -> Vec<String> {
         self.take_effects(|e| if let Effect::Open(u) = e { Ok(u) } else { Err(e) })
     }
@@ -3231,7 +3276,7 @@ impl<A: App> Drive for Runtime<A> {
 }
 
 impl<A: App> Runtime<A> {
-    fn take_effects<T>(&mut self, pick: impl Fn(Effect) -> Result<T, Effect>) -> Vec<T> {
+    pub(crate) fn take_effects<T>(&mut self, pick: impl Fn(Effect) -> Result<T, Effect>) -> Vec<T> {
         let mut s = self.shared.borrow_mut();
         let mut out = Vec::new();
         for e in std::mem::take(&mut s.effects) {

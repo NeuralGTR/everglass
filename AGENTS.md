@@ -50,10 +50,10 @@ crates/everglass         what apps depend on; run(), test(), the command line
 crates/everglass-core    app, elements, layout, text, editing, input, motion, screen-reader tree, audit
 crates/everglass-paint   one drawing code for the processor and the graphics card
 crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen readers
-crates/everglass-macos   the only `unsafe`: links from macOS
+crates/everglass-macos   the only `unsafe`: links from macOS, a box for a web view
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
-examples/gallery, notes, chat   apps that are also the behaviour tests
+examples/gallery, notes, chat, browser   apps that are also the behaviour tests
 docs/guide               the guide; its Rust examples run as tests
 docs/agents.md           steps, options and tools
 docs/speed.md            how fast it is, beside others, and how that was measured

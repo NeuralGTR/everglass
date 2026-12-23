@@ -1,5 +1,9 @@
 # Changes
 
+## Not yet published
+
+- **Web pages in a window**, `web`, with the feature `web`, on macOS. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+
 ## 0.2.0, 2026-12-23
 
 An app written for 0.1.0 may need small changes: matches on `Item`, `Input` and `Step` have more cases, and `Tray` is made with `Tray::new`.

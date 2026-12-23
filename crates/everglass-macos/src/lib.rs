@@ -3,6 +3,11 @@
 #![cfg(target_os = "macos")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "web")]
+mod room;
+#[cfg(feature = "web")]
+pub use room::{Edit, Room, edit};
+
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};

@@ -1,0 +1,526 @@
+//! Web pages in windows. The system's web view is a view of its own in front of what the app draws; it is moved to where the
+//! app's element is, and tells the app what happens on the page.
+//!
+//! A page is a stranger. Everything it asks for is refused unless the app allows it, no window opens by itself, and it can
+//! only send text when the app wants that.
+
+#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows"))))]
+pub use none::Webs;
+#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows")))]
+pub use real::Webs;
+
+#[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows"))))]
+mod none {
+    use everglass_core::{Drive, WebEvent};
+    use winit::window::Window;
+
+    /// Tells the app once for each web view that there is none.
+    #[derive(Default)]
+    pub struct Webs(Vec<u64>);
+
+    impl Webs {
+        /// True when the app was told something.
+        pub fn follow(&mut self, app: &mut dyn Drive, _: &Window) -> bool {
+            let wanted = app.web_views();
+            self.0.retain(|id| wanted.iter().any(|w| w.id == *id));
+            app.take_web();
+            let new: Vec<u64> = wanted.iter().map(|w| w.id).filter(|id| !self.0.contains(id)).collect();
+            for id in &new {
+                self.0.push(*id);
+                let why = if cfg!(feature = "web") {
+                    "Everglass can't show web pages in a window on this system yet."
+                } else {
+                    "This app was built without the web feature of Everglass."
+                };
+                app.web_told(*id, WebEvent::Failed(why.into()));
+            }
+            !new.is_empty()
+        }
+    }
+}
+
+#[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows")))]
+mod real {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    use everglass_core::{Drive, Page, Profile, Rect, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    use winit::window::Window;
+    use wry::dpi::{LogicalPosition, LogicalSize};
+    use wry::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder};
+
+    /// What a view's page may do, and what it did since the app was last told.
+    struct Desk {
+        web: Web,
+        /// The address the app gave last, as browsers write it.
+        given: Option<String>,
+        told: Vec<WebEvent>,
+        loading: bool,
+        /// Where each download goes, by where it comes from.
+        downloads: Vec<(String, PathBuf)>,
+    }
+
+    thread_local! {
+        /// By the number of the view. Web views call from the thread that made them, but one of their calls has to be able to
+        /// come from any: from another it finds nothing here, and is refused.
+        static DESKS: RefCell<HashMap<u64, Desk>> = RefCell::default();
+    }
+
+    fn at_desk<T>(n: u64, f: impl FnOnce(&mut Desk) -> T) -> Option<T> {
+        DESKS.with_borrow_mut(|d| d.get_mut(&n).map(f))
+    }
+
+    /// Asks the app, and tells it when the answer is no.
+    fn ask(n: u64, ask: WebAsk) -> bool {
+        // The app's answer comes from its own code, which must find the desks free.
+        let Some(web) = at_desk(n, |d| d.web.clone()) else { return false };
+        let yes = web.allows(&ask);
+        if !yes {
+            tell(n, WebEvent::Refused(ask));
+        }
+        yes
+    }
+
+    fn tell(n: u64, event: WebEvent) {
+        at_desk(n, |d| d.told.push(event));
+    }
+
+    /// The address as browsers write it, when it is one the app may give.
+    pub(super) fn address(url: &str) -> Result<String, String> {
+        let parsed = url::Url::parse(url).map_err(|e| format!("{url:?} is no web address: {e}."))?;
+        if matches!(parsed.scheme(), "http" | "https") {
+            Ok(parsed.into())
+        } else {
+            Err(format!("{url:?} is no web address: it has to begin with https:// or http://."))
+        }
+    }
+
+    /// Whether a page may go to an address. The app's own pages are at `about:blank`.
+    fn goes(n: u64, url: String) -> bool {
+        if matches!(url.as_str(), "about:blank" | "about:srcdoc") || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
+            return true;
+        }
+        ask(n, WebAsk::Go(url))
+    }
+
+    /// Where a download goes: into the folder for them, whatever name the page gave it, and never over another file.
+    pub(super) fn download_to(suggested: &Path, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+        let (folder, name) = (suggested.parent()?, suggested.file_name()?.to_str()?);
+        // A name that begins with a dot would be hidden.
+        let name = name.trim_start_matches('.');
+        let name = if name.is_empty() { "download" } else { name };
+        let (stem, end) = name.split_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+        let names = std::iter::once(name.to_owned()).chain((1..1000).map(|i| format!("{stem} ({i}){end}")));
+        names.map(|n| folder.join(n)).find(|p| !exists(p))
+    }
+
+    /// Text as a string of JavaScript.
+    pub(super) fn quoted(text: &str) -> String {
+        let mut out = String::from("\"");
+        for c in text.chars() {
+            match c {
+                '"' | '\\' | '<' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// Sixteen bytes that stand for a name, the same every time.
+    #[cfg(target_os = "macos")]
+    pub(super) fn number(name: &str) -> [u8; 16] {
+        // FNV-1a, which is written down and won't change as the one in the standard library may.
+        let hash = name.bytes().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| {
+            (h ^ u128::from(b)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
+        });
+        let mut out = hash.to_be_bytes();
+        // Marked as made from a name.
+        out[6] = (out[6] & 0x0f) | 0x80;
+        out[8] = (out[8] & 0x3f) | 0x80;
+        out
+    }
+
+    struct Shown {
+        id: u64,
+        /// The number of its desk.
+        n: u64,
+        /// Dropped before the box it is in.
+        view: WebView,
+        #[cfg(target_os = "macos")]
+        room: everglass_macos::Room,
+        page: Page,
+        kind: (Profile, bool),
+        at: WebAt,
+        /// Where it was put, and which part of that can be seen.
+        placed: Option<(Rect, Rect)>,
+        visible: bool,
+        /// Whether the app and the page had the keyboard on it when last looked.
+        keyboard: (bool, bool),
+    }
+
+    impl Drop for Shown {
+        fn drop(&mut self) {
+            DESKS.with_borrow_mut(|d| d.remove(&self.n));
+        }
+    }
+
+    /// The web views of a window.
+    #[derive(Default)]
+    pub struct Webs {
+        shown: Vec<Shown>,
+        /// Elements whose view can't be made, so that it isn't tried again and again.
+        failed: Vec<u64>,
+    }
+
+    impl Webs {
+        /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
+        pub fn follow(&mut self, app: &mut dyn Drive, window: &Window) -> bool {
+            let wanted = app.web_views();
+            self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
+            // Another profile, or messages, only come with another view.
+            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.kind == (w.web.profile.clone(), w.web.messages)));
+            let mut told = false;
+            for w in &wanted {
+                if self.failed.contains(&w.id) {
+                    continue;
+                }
+                match self.shown.iter_mut().find(|s| s.id == w.id) {
+                    Some(s) => s.become_like(w),
+                    None => match Shown::new(w, window) {
+                        Ok(mut s) => {
+                            s.become_like(w);
+                            self.shown.push(s);
+                        }
+                        Err(why) => {
+                            self.failed.push(w.id);
+                            app.web_told(w.id, WebEvent::Failed(why));
+                            told = true;
+                        }
+                    },
+                }
+            }
+            for (id, what) in app.take_web() {
+                if let Some(s) = self.shown.iter_mut().find(|s| s.id == id) {
+                    s.does(what);
+                }
+            }
+            for s in &mut self.shown {
+                told |= s.tell(app);
+            }
+            told
+        }
+    }
+
+    impl Shown {
+        fn new(w: &Wanted, window: &Window) -> Result<Self, String> {
+            thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+            let n = NEXT.replace(NEXT.get() + 1);
+            let web = &w.web;
+            let desk = Desk { web: web.clone(), given: None, told: Vec::new(), loading: false, downloads: Vec::new() };
+            DESKS.with_borrow_mut(|d| d.insert(n, desk));
+            Self::make(w, window, n).inspect_err(|_| {
+                DESKS.with_borrow_mut(|d| d.remove(&n));
+            })
+        }
+
+        fn make(w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+            let builder = WebViewBuilder::new()
+                .with_visible(false)
+                .with_focused(false)
+                .with_devtools(false)
+                .with_autoplay(false)
+                .with_navigation_handler(move |url| goes(n, url))
+                .with_new_window_req_handler(move |url, _| {
+                    // The page says that it is this address. The app decides what becomes of it.
+                    tell(n, WebEvent::Window(url));
+                    NewWindowResponse::Deny
+                })
+                .with_permission_handler(move |kind| {
+                    let what = match kind {
+                        PermissionKind::Camera => WebAsk::Camera,
+                        PermissionKind::Microphone => WebAsk::Microphone,
+                        other => WebAsk::Other(format!("{other:?}")),
+                    };
+                    if ask(n, what) { PermissionResponse::Allow } else { PermissionResponse::Deny }
+                })
+                .with_download_started_handler(move |url, to| {
+                    if !ask(n, WebAsk::Download(url.clone())) {
+                        return false;
+                    }
+                    let Some(safe) = download_to(to, |p| p.exists()) else { return false };
+                    to.clone_from(&safe);
+                    at_desk(n, |d| d.downloads.push((url, safe))).is_some()
+                })
+                .with_download_completed_handler(move |url, _, worked| {
+                    at_desk(n, |d| {
+                        // A download that was refused ends too.
+                        if let Some(i) = d.downloads.iter().position(|(from, _)| *from == url) {
+                            let (from, to) = d.downloads.remove(i);
+                            d.told.push(WebEvent::Downloaded { from, to, worked });
+                        }
+                    });
+                })
+                .with_document_title_changed_handler(move |title| tell(n, WebEvent::Title(title)))
+                .with_on_page_load_handler(move |event, _| {
+                    at_desk(n, |d| {
+                        d.loading = matches!(event, PageLoadEvent::Started);
+                        if !d.loading {
+                            d.told.push(WebEvent::Loaded);
+                        }
+                    });
+                });
+            let builder = if w.web.messages {
+                builder.with_ipc_handler(move |r| {
+                    tell(n, WebEvent::Message { from: r.uri().to_string(), text: r.body().clone() });
+                })
+            } else {
+                builder
+            };
+            let builder = keep(builder, &w.web.profile);
+            #[cfg(target_os = "macos")]
+            let room = objc2::MainThreadMarker::new()
+                .and_then(|main| everglass_macos::Room::new(main, window))
+                .ok_or("There is no window to show a web page in.")?;
+            #[cfg(target_os = "macos")]
+            let view = builder.build_as_child(&room);
+            #[cfg(not(target_os = "macos"))]
+            let view = builder.build_as_child(window);
+            let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
+            let shown = Self {
+                id: w.id,
+                n,
+                view,
+                #[cfg(target_os = "macos")]
+                room,
+                page: w.web.page.clone(),
+                kind: (w.web.profile.clone(), w.web.messages),
+                at: WebAt::default(),
+                placed: None,
+                visible: false,
+                keyboard: (false, false),
+            };
+            shown.load();
+            Ok(shown)
+        }
+
+        fn load(&self) {
+            match &self.page {
+                Page::Url(url) => self.go(url),
+                Page::Html(html) => {
+                    if let Err(e) = self.view.load_html(html) {
+                        tell(self.n, WebEvent::Failed(e.to_string()));
+                    }
+                }
+            }
+        }
+
+        fn go(&self, url: &str) {
+            let gone = address(url).and_then(|url| {
+                at_desk(self.n, |d| (d.given, d.loading) = (Some(url.clone()), true));
+                self.view.load_url(&url).map_err(|e| e.to_string())
+            });
+            if let Err(why) = gone {
+                tell(self.n, WebEvent::Failed(why));
+            }
+        }
+
+        fn become_like(&mut self, w: &Wanted) {
+            at_desk(self.n, |d| d.web = w.web.clone());
+            if self.page != w.web.page {
+                self.page = w.web.page.clone();
+                self.load();
+            }
+            // Whole points, as the system places it, so that it doesn't tremble.
+            let (place, seen) = (w.place.round(), w.seen.round());
+            let visible = !w.covered && seen.width() >= 1.0 && seen.height() >= 1.0;
+            if visible && self.placed != Some((place, seen)) {
+                self.placed = Some((place, seen));
+                self.put(place, seen);
+            }
+            if visible != self.visible {
+                self.visible = visible;
+                if !visible {
+                    self.give_back();
+                }
+                #[cfg(target_os = "macos")]
+                self.room.show(visible);
+                _ = self.view.set_visible(visible);
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        fn put(&self, place: Rect, seen: Rect) {
+            self.room.place(seen.x0, seen.y0, seen.width(), seen.height());
+            _ = self.view.set_bounds(bounds(place - seen.origin().to_vec2()));
+        }
+
+        /// Without a box that cuts it off, the page gets the part that can be seen.
+        #[cfg(not(target_os = "macos"))]
+        fn put(&self, _: Rect, seen: Rect) {
+            _ = self.view.set_bounds(bounds(seen));
+        }
+
+        fn loading(&self) -> bool {
+            #[cfg(target_os = "macos")]
+            return self.room.loading();
+            #[cfg(not(target_os = "macos"))]
+            return at_desk(self.n, |d| d.loading).unwrap_or(false);
+        }
+
+        fn has_keyboard(&self) -> bool {
+            #[cfg(target_os = "macos")]
+            return self.room.has_keyboard();
+            #[cfg(not(target_os = "macos"))]
+            return self.keyboard.1;
+        }
+
+        fn give_back(&self) {
+            #[cfg(target_os = "macos")]
+            if self.room.has_keyboard() {
+                self.room.give_back();
+            }
+            #[cfg(not(target_os = "macos"))]
+            if self.keyboard.1 {
+                _ = self.view.focus_parent();
+            }
+        }
+
+        fn does(&mut self, what: WebDo) {
+            let done = match what {
+                WebDo::Go(url) => return self.go(&url),
+                WebDo::Back => self.view.go_back(),
+                WebDo::Forward => self.view.go_forward(),
+                WebDo::Reload => self.view.reload(),
+                WebDo::Say(text) if self.kind.1 => {
+                    self.view.evaluate_script(&format!("dispatchEvent(new CustomEvent(\"everglass\", {{ detail: {} }}))", quoted(&text)))
+                }
+                WebDo::Say(_) => return tell(self.n, WebEvent::Failed("Web::messages is off, so the page was told nothing.".into())),
+                WebDo::Edit(what) => return edit(what),
+            };
+            if let Err(e) = done {
+                tell(self.n, WebEvent::Failed(e.to_string()));
+            }
+        }
+
+        /// Tells the app what happened. True when there was something.
+        fn tell(&mut self, app: &mut dyn Drive) -> bool {
+            let url = self.view.url().unwrap_or_default();
+            let (back, forward) = (self.view.can_go_back().unwrap_or(false), self.view.can_go_forward().unwrap_or(false));
+            let at = WebAt { url, loading: self.loading(), back, forward };
+            let mut told = at_desk(self.n, |d| std::mem::take(&mut d.told)).unwrap_or_default();
+            if at != self.at {
+                self.at = at.clone();
+                told.insert(0, WebEvent::At(at));
+            }
+            let any = !told.is_empty();
+            told.into_iter().for_each(|e| app.web_told(self.id, e));
+            self.follow_keyboard(app) || any
+        }
+
+        /// The keyboard goes where the app or the user moved it since the last look. True when the app has to know.
+        fn follow_keyboard(&mut self, app: &mut dyn Drive) -> bool {
+            let focused = |app: &mut dyn Drive| app.web_views().iter().any(|w| w.id == self.id && w.focused);
+            let (was, now) = (self.keyboard, (focused(app), self.has_keyboard()));
+            self.keyboard = now;
+            if now.0 == now.1 || !self.visible {
+                return false;
+            }
+            if now.1 != was.1 {
+                // The user clicked in the page, or out of it.
+                if now.1 {
+                    app.focus(self.id);
+                    self.keyboard.0 = focused(app);
+                }
+                return now.1;
+            }
+            if now.0 {
+                _ = self.view.focus();
+                self.keyboard.1 = true;
+            } else {
+                self.give_back();
+                self.keyboard.1 = false;
+            }
+            false
+        }
+    }
+
+    fn bounds(r: Rect) -> wry::Rect {
+        wry::Rect { position: LogicalPosition::new(r.x0, r.y0).into(), size: LogicalSize::new(r.width(), r.height()).into() }
+    }
+
+    /// Where the page keeps its data.
+    fn keep<'a>(builder: WebViewBuilder<'a>, profile: &Profile) -> WebViewBuilder<'a> {
+        #[cfg(target_os = "macos")]
+        if let Profile::Named(name) = profile
+            // Older ones have no profiles of their own, and would put it with all others.
+            && objc2::available!(macos = 14.0)
+        {
+            use wry::WebViewBuilderExtDarwin;
+            return builder.with_data_store_identifier(number(name));
+        }
+        _ = profile;
+        builder.with_incognito(true)
+    }
+
+    /// Copies, pastes and so on in the page. On Windows the web view has these keys itself.
+    fn edit(what: everglass_core::Does) {
+        #[cfg(target_os = "macos")]
+        {
+            use everglass_core::Does;
+            use everglass_macos::{Edit, edit};
+            let what = match what {
+                Does::Undo => Edit::Undo,
+                Does::Redo => Edit::Redo,
+                Does::Cut => Edit::Cut,
+                Does::Copy => Edit::Copy,
+                Does::Paste => Edit::Paste,
+                Does::SelectAll => Edit::SelectAll,
+                _ => return,
+            };
+            if let Some(main) = objc2::MainThreadMarker::new() {
+                edit(main, what);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = what;
+    }
+}
+
+#[cfg(all(test, feature = "web", any(target_os = "macos", target_os = "windows")))]
+mod tests {
+    use std::path::Path;
+
+    use super::real::*;
+
+    #[test]
+    fn only_web_addresses_are_loaded() {
+        assert_eq!(address("https://Example.com").as_deref(), Ok("https://example.com/"));
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "example.com", ""] {
+            assert!(address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_download_stays_in_its_folder_and_replaces_nothing() {
+        let to = |p: &str| download_to(Path::new(p), |p| p == Path::new("/d/a.tar.gz")).unwrap();
+        assert_eq!(to("/d/b.txt"), Path::new("/d/b.txt"));
+        assert_eq!(to("/d/a.tar.gz"), Path::new("/d/a (1).tar.gz"));
+        assert_eq!(to("/d/.zshrc"), Path::new("/d/zshrc"));
+        assert_eq!(download_to(Path::new("/d/.."), |_| false), None);
+    }
+
+    #[test]
+    fn text_for_a_page_stays_text() {
+        assert_eq!(quoted("a\"</script>\\\n\u{2028}ü"), r#""a\u0022\u003c/script>\u005c\u000a\u2028ü""#);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_profile_keeps_its_number() {
+        assert_eq!(number("work"), number("work"));
+        assert_ne!(number("work"), number("home"));
+    }
+}

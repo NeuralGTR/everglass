@@ -241,6 +241,8 @@ pub(crate) enum Effect {
     Show(bool),
     /// What the window does by itself.
     System(Does),
+    /// For the web view with this key.
+    Web(String, crate::web::WebDo),
 }
 
 pub(crate) type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;

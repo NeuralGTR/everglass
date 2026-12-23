@@ -32,7 +32,7 @@ Rune is the nearest to Everglass and does much more: see the table above and [it
 
 - It is on crates.io. Rune [asks to pin a commit](https://github.com/anomalyco/rune/blob/dev/README.md#add-it) and calls itself pre-release.
 - It takes pull requests. Rune [doesn't](https://github.com/anomalyco/rune/blob/dev/README.md#contributing).
-- Its own `unsafe` is in one small crate, for a call to macOS that safe Rust can't make. Everything else forbids it. Rune [allows it where a crate asks for it](https://github.com/anomalyco/rune/blob/dev/Cargo.toml).
+- Its own `unsafe` is in one small crate, for the few calls to macOS that safe Rust can't make. Everything else forbids it. Rune [allows it where a crate asks for it](https://github.com/anomalyco/rune/blob/dev/Cargo.toml).
 - In five of six scenes that were [measured](speed.md) a frame took it less time, half as much for a long list and for a letter typed into a long field. Three of the five were close.
 - The program that was measured is less than half as large.
 

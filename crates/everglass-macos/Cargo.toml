@@ -7,9 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# A place in a window for a web page.
+web = ["dep:objc2-app-kit", "dep:objc2-web-kit", "dep:raw-window-handle"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "objc2-core-services"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow"], optional = true }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 
 # The only crate that isn't under the workspace's ban. Every use says why it is sound.
 [lints.rust]

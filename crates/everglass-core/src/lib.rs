@@ -39,6 +39,7 @@ mod tabs;
 mod text;
 mod theme;
 pub mod ui;
+mod web;
 #[cfg(feature = "languages")]
 mod words;
 
@@ -49,7 +50,7 @@ pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
 pub use el::{
     Align, Chip, Cut, Drag, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, Zoom, canvas, code, col,
-    feed, film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text,
+    feed, film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, web,
 };
 pub use film::Film;
 pub use image::Image;
@@ -66,6 +67,7 @@ pub use snapshot::Change;
 pub use spell::{SpellAsk, spelled_words};
 pub use text::find_fonts;
 pub use theme::{Theme, contrast, over};
+pub use web::{Allow, Page, Profile, Web, WebAsk, WebAt, WebDo, WebEvent, WebView};
 #[cfg(feature = "languages")]
 pub use words::{Put, Say, Translations};
 

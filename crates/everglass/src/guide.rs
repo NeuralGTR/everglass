@@ -19,5 +19,6 @@ chapters! {
     testing "docs/guide/testing.md"
     agents "docs/guide/agents.md"
     desktop "docs/guide/desktop.md"
+    web "docs/guide/web.md"
     packaging "docs/guide/packaging.md"
 }
