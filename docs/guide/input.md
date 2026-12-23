@@ -109,6 +109,8 @@ assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok())
 | for | use |
 |---|---|
 | moving something with the pointer | `on_drag` |
+| where the pointer is over something, such as a chart of your own | `on_point`, in the places a `canvas` draws at |
+| a press anywhere else, without taking the keyboard from a field | `on_press_outside` |
 | carrying something from one place to another | `carries` and `takes` |
 | files let go over an element | `on_drop`, and `on_files_over` to show that it takes them |
 | pasting files or pictures | `on_paste` |

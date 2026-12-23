@@ -485,6 +485,14 @@ impl Session {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));
             }
+            Step::Point(s, x, y) => {
+                let (n, _) = self.reach(s)?;
+                let at = n.rect.origin() + Vec2::new(*x, *y);
+                if !n.visible.contains(at) || !self.app().under(at).contains(&n.id) {
+                    return Err(format!("{x} {y} is not a place of {n} that can be reached."));
+                }
+                self.app().handle(Input::Move(at));
+            }
             Step::Drag(s, x, y) => {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));

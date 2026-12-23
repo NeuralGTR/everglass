@@ -667,7 +667,7 @@ impl<A: App> Runtime<A> {
             }
             Words { layout, at }.paint(c);
         }
-        if let Some(b) = self.code_caret(i).filter(|_| focused) {
+        if let Some(b) = self.code_caret(i).filter(|_| focused && (n.el.input.is_some() || self.focus_shown)) {
             fill_with(c, b + moved, 0.0, theme.accent);
         }
         c.push(crate::draw::Op::Pop);

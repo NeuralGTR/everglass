@@ -293,6 +293,35 @@ impl<A: App> Runtime<A> {
         closed
     }
 
+    /// Who asked about presses that are neither in them nor in what they opened, such as the one here.
+    pub(crate) fn outside_of(&self, at: Point) -> Vec<u64> {
+        let hit = self.hit(at);
+        let within = |id: u64| hit.is_some_and(|h| self.up(h, |n| n.id == id).is_some());
+        self.nodes.iter().filter(|n| n.el.outside.is_some() && !within(n.id)).map(|n| n.id).collect()
+    }
+
+    pub(crate) fn tell_outside(&mut self, ids: &[u64]) {
+        let told: Vec<A::Msg> = ids.iter().filter_map(|id| self.nodes[self.index(*id)?].el.outside.clone()).collect();
+        told.into_iter().for_each(|m| self.send(m));
+    }
+
+    /// Tells who asked where the pointer is over them.
+    pub(crate) fn tell_points(&mut self) {
+        let mut told = Vec::new();
+        for i in 0..self.nodes.len() {
+            let Some(f) = self.nodes[i].el.on_point.clone() else { continue };
+            let id = self.nodes[i].id;
+            let at = self.pointer.filter(|_| self.hover_within(id)).map(|p| p - crate::runtime::inner(&self.nodes[i]).origin().to_vec2());
+            if let Some(s) = self.states.get_mut(&id)
+                && s.pointed != at
+            {
+                s.pointed = at;
+                told.push(f(at));
+            }
+        }
+        told.into_iter().for_each(|m| self.send(m));
+    }
+
     /// The pointer went somewhere else: tells who asked, opens submenus and starts the wait for a tooltip.
     pub(crate) fn hover_changed(&mut self) {
         let mut told = Vec::new();

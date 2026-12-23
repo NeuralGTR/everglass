@@ -3,6 +3,11 @@
 ## Not yet published
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+- **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests.
+- **A press outside** an element that leaves the keyboard where it is, `on_press_outside`.
+- **Words of any weight** in a drawing, `Pen::weight`.
+- **Code that is only read** shows no caret once it is pressed. It still does for who goes there by keyboard.
+- **Pressing plain words in a popup** no longer presses the button that opened it.
 - **A test no longer goes on before the last message of a task has come**: `Session::settle` could miss one that ended at the wrong moment.
 
 ## 0.2.0, 2026-12-23

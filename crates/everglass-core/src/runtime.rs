@@ -140,6 +140,8 @@ pub(crate) struct State {
     /// Where the page of a web view is.
     pub web: Option<crate::WebAt>,
     pub hovered: bool,
+    /// Where it was last told that the pointer is over it.
+    pub pointed: Option<Point>,
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
     pub edit: Seldom<Edit>,
@@ -448,6 +450,8 @@ pub struct Runtime<A: App> {
     pub(crate) pressed: Option<u64>,
     /// What was held when the pointer went down.
     down_mods: Mods,
+    /// Who hears that the press was not in them, once it is let go.
+    outside: Vec<u64>,
     /// Where the pointer was when it last dragged.
     dragged: Option<Point>,
     pub(crate) carry: Option<Carry>,
@@ -564,6 +568,7 @@ impl<A: App> Runtime<A> {
             hover: None,
             pressed: None,
             down_mods: Mods::default(),
+            outside: Vec::new(),
             dragged: None,
             carry: None,
             pointer: None,
@@ -1806,6 +1811,7 @@ impl<A: App> Runtime<A> {
                 || e.on_drag.is_some()
                 || e.on_zoom.is_some()
                 || e.on_hover.is_some()
+                || e.on_point.is_some()
                 || e.on_drop.is_some()
                 || e.on_files_over.is_some()
                 || e.carries.is_some()
@@ -2231,6 +2237,8 @@ impl<A: App> Runtime<A> {
         if self.press_outside(at) {
             return;
         }
+        self.outside = self.outside_of(at);
+        self.tell_points();
         if let Some(id) = self.link_at(at) {
             (self.link_down, self.pressed, self.focused) = (Some(id), None, None);
             return;
@@ -2238,6 +2246,9 @@ impl<A: App> Runtime<A> {
         let hit = self.hit(at);
         self.hover = hit.map(|i| self.nodes[i].id);
         let target = hit.and_then(|i| self.up(i, |n| focusable(n) || pressable(n) || n.el.on_drag.is_some() || n.disabled && pressable(n)));
+        // Words in a menu or a card are not the button that opened it.
+        let card = hit.and_then(|i| self.up(i, |n| n.popup_of.is_some()));
+        let target = target.filter(|i| card.is_none_or(|c| self.up(*i, |n| n.id == self.nodes[c].id).is_some()));
         let target = target.filter(|i| !self.nodes[*i].disabled);
         let typist = target.is_some_and(|i| self.nodes[i].el.on_text.is_some() && self.nodes[i].el.on_drag.is_none());
         self.pressed = target.map(|i| self.nodes[i].id);
@@ -2290,6 +2301,7 @@ impl<A: App> Runtime<A> {
             self.retarget();
             self.hover_changed();
         }
+        self.tell_points();
         self.drag(at, Phase::Move);
         self.extend_selection(at);
         // Dragging in a field selects.
@@ -2471,6 +2483,7 @@ impl<A: App> Runtime<A> {
                     right_to_left: self.env.right_to_left,
                     now: self.now,
                     at: room.origin().to_vec2(),
+                    weight: 400.0,
                 });
                 c.push(Op::Pop);
             }
@@ -2488,6 +2501,7 @@ impl<A: App> Runtime<A> {
                     right_to_left: self.env.right_to_left,
                     now: self.now,
                     at: room.origin().to_vec2(),
+                    weight: 400.0,
                 };
                 pen.words(Point::new(room.width() / 2.0, room.height() / 2.0), crate::Align::Center, 13.0, theme.muted, &address);
                 c.push(Op::Pop);
@@ -3313,6 +3327,7 @@ impl<A: App> Runtime<A> {
                 self.redraw = true;
                 self.retarget();
                 self.hover_changed();
+                self.tell_points();
             }
             Input::Down { at, clicks, mods } => {
                 self.pointer = Some(at);
@@ -3322,6 +3337,9 @@ impl<A: App> Runtime<A> {
                 self.retarget();
             }
             Input::Up(at) => {
+                // Not when it went down: what goes away then would move other things from under the press.
+                let outside = std::mem::take(&mut self.outside);
+                self.tell_outside(&outside);
                 if self.let_go() {
                     self.hover = self.hit(at).map(|i| self.nodes[i].id);
                     self.refresh();
@@ -3347,6 +3365,7 @@ impl<A: App> Runtime<A> {
             Input::Context(at) => {
                 let owner = self.hit(at).and_then(|i| self.up(i, |n| n.el.popup.as_ref().is_some_and(|p| p.context) && !n.disabled));
                 self.close_popups();
+                self.tell_outside(&self.outside_of(at));
                 if let Some(i) = owner {
                     self.toggle_popup(self.nodes[i].id, Some(at));
                 } else {

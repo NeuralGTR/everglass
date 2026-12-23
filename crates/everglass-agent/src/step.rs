@@ -40,6 +40,8 @@ pub enum Step {
     RightClick(String),
     /// Puts the pointer over an element.
     Hover(String),
+    /// Puts the pointer so many pixels right and down from the upper left corner of an element.
+    Point(String, f64, f64),
     /// By so many pixels right and down.
     Drag(String, f64, f64),
     /// Picks up an element and lets it go on another one, or on its upper or lower half.
@@ -97,7 +99,7 @@ fn paths(s: &str) -> Vec<String> {
 
 impl Step {
     /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
-    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
+    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `point #chart 120 40`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
     /// `choose File > Save`, `tray Settings…`, `window settings`, `show`, `alt`, `close` or `quit`.
     pub fn parse(line: &str) -> Result<Step, String> {
@@ -156,6 +158,14 @@ impl Step {
                     _ => return bad("write drag #handle 40 0, in pixels right and down"),
                 }
             }
+            "point" => {
+                let mut parts = rest.rsplitn(3, ' ');
+                let (y, x, s) = (parts.next(), parts.next(), parts.next());
+                match (s, x.and_then(|x| x.parse().ok()), y.and_then(|y| y.parse().ok())) {
+                    (Some(s), Some(x), Some(y)) => Step::Point(s.trim().into(), x, y),
+                    _ => return bad("write point #chart 120 40, in pixels right and down from its upper left corner"),
+                }
+            }
             "carry" => match carry(rest) {
                 Some(step) => step,
                 None => return bad("write carry #card to #done, or above or below it"),
@@ -176,7 +186,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -212,6 +222,7 @@ impl std::fmt::Display for Step {
             Step::ClickWith(m, s) => write!(f, "{}-click {s}", if m.shift { "shift" } else { "primary" }),
             Step::RightClick(s) => write!(f, "right-click {s}"),
             Step::Hover(s) => write!(f, "hover {s}"),
+            Step::Point(s, x, y) => write!(f, "point {s} {x} {y}"),
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),
             Step::Carry(s, place, to) => {
                 let word = match place {

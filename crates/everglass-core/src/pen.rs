@@ -25,6 +25,7 @@ pub struct Pen<'a> {
     /// Seconds on the app's clock.
     pub now: f64,
     pub(crate) at: Vec2,
+    pub(crate) weight: f32,
 }
 
 impl Pen<'_> {
@@ -49,7 +50,7 @@ impl Pen<'_> {
     }
     /// Writes one line. `at` is half way up it, and at its start, middle or end as `align` says. Gives how large it is.
     pub fn words(&mut self, at: Point, align: Align, size: f32, color: Color, words: &str) -> Size {
-        let look = crate::el::text::<()>("").font_size(size).look.clone();
+        let look = crate::el::text::<()>("").font_size(size).weight(self.weight).look.clone();
         let ask = Ask { spans: Cow::Owned(vec![Span::new(words)]), look: &look, color, scale: self.text_scale, link: color, right: false };
         let layout = self.text.layout(&ask, None);
         let size = Size::new(f64::from(layout.width()), f64::from(layout.height()));
@@ -60,6 +61,12 @@ impl Pen<'_> {
         };
         self.out.push(Op::Words(Words { layout, at: at + self.at - Vec2::new(back, size.height / 2.0) }));
         size
+    }
+    /// The [`words`](Self::words) that `draw` writes are this heavy: 400 is as usual, 700 is bold.
+    pub fn weight(&mut self, weight: f32, draw: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.weight, weight);
+        draw(self);
+        self.weight = before;
     }
     /// What `draw` draws is cut off at the edge of a box.
     pub fn clip(&mut self, rect: Rect, radius: impl Into<RoundedRectRadii>, draw: impl FnOnce(&mut Self)) {

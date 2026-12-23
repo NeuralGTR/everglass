@@ -561,6 +561,8 @@ impl<M> More<M> {
         tooltip: None,
         on_link: None,
         on_hover: None,
+        on_point: None,
+        outside: None,
         on_drag: None,
         on_drop: None,
         on_rows: None,
@@ -659,6 +661,8 @@ pub struct More<M> {
     pub(crate) tooltip: Option<String>,
     pub(crate) on_link: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
+    pub(crate) on_point: Option<Rc<dyn Fn(Option<Point>) -> M>>,
+    pub(crate) outside: Option<M>,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
     pub(crate) on_rows: Option<OnRows<M>>,
@@ -1597,6 +1601,20 @@ impl<M> El<M> {
         self.on_hover = Some(Rc::new(f));
         self
     }
+    /// Where the pointer is over it as it moves, and `None` once it left. In logical pixels from the upper left corner
+    /// inside its padding, which are the places a [`canvas`] draws at. For what a chart shows about the bar under the
+    /// pointer. Not everyone has a pointer: say the same in its label, or beside it.
+    pub fn on_point(mut self, f: impl Fn(Option<Point>) -> M + 'static) -> Self {
+        self.on_point = Some(Rc::new(f));
+        self
+    }
+    /// A press that is neither in it nor in what it opened. The press still does what it would, and the keyboard stays
+    /// where it is: for something beside a field that goes away by itself. For menus and dialogs use
+    /// [`on_dismiss`](Self::on_dismiss). Put it around the button that opens it too, or that button closes it and opens it again.
+    pub fn on_press_outside(mut self, m: M) -> Self {
+        self.outside = Some(m);
+        self
+    }
     /// Dragging it moves the window, for the top edge of an app with [`App::merged_title_bar`](crate::App::merged_title_bar).
     /// What can be pressed inside it still is.
     pub fn moves_window(mut self) -> Self {
@@ -1794,6 +1812,10 @@ impl<M> El<M> {
                 let f = f.clone();
                 Rc::new(move |v| f(g(v))) as Rc<dyn Fn(bool) -> N>
             });
+            let on_point = m.on_point.map(|g| {
+                let f = f.clone();
+                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Option<Point>) -> N>
+            });
             let on_drag = m.on_drag.map(|g| {
                 let f = f.clone();
                 Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Drag) -> N>
@@ -1877,6 +1899,8 @@ impl<M> El<M> {
                 tooltip: m.tooltip,
                 on_link,
                 on_hover,
+                on_point,
+                outside: m.outside.map(&f),
                 on_drag,
                 on_drop,
                 on_rows,
