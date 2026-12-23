@@ -239,9 +239,15 @@ impl TextEngine {
         let ask = ask();
         let layout = if width.is_some() && !ask.look.cells {
             // Its letters stay what they are: only its lines break elsewhere.
-            let mut layout = (*self.layout(&ask, None)).clone();
-            layout.layout.break_all_lines(width);
-            Rc::new(layout)
+            let whole = self.layout(&ask, None);
+            if width.is_some_and(|w| whole.full_width() <= w) && !ask.right && !whole.is_rtl() && !ask.look.center_text {
+                // It has room, so nothing about it is different.
+                whole
+            } else {
+                let mut layout = (*whole).clone();
+                layout.layout.break_all_lines(width);
+                Rc::new(layout)
+            }
         } else {
             Rc::new(self.shape(&ask, width))
         };

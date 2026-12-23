@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use everglass_core::{Drawing, Image};
-use everglass_paint::vello_gpu::{
-    RenderOptions, RenderSize, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId,
-};
+use everglass_paint::vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId};
 
 use winit::window::Window;
 
@@ -16,7 +14,6 @@ struct Painter {
     queue: wgpu::Queue,
     renderer: Renderer,
     resources: Resources,
-    depth: wgpu::TextureView,
     scene: Scene,
     /// Pictures on the graphics card, and how many frames ago each was last shown.
     pictures: HashMap<u64, (wgpu::TextureView, u32)>,
@@ -46,13 +43,11 @@ impl Painter {
     fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let (width, height) = (side(width), side(height));
         let (renderer, resources) = Renderer::new(&device, &queue, &RenderTargetConfig { format, width, height });
-        let depth = renderer.create_depth_texture_view(&RenderSize { width, height });
-        Self { device, queue, renderer, resources, depth, scene: Scene::new(width, height), pictures: HashMap::new() }
+        Self { device, queue, renderer, resources, scene: Scene::new(width, height), pictures: HashMap::new() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
         let (width, height) = (side(width), side(height));
-        self.depth = self.renderer.create_depth_texture_view(&RenderSize { width, height });
         self.scene = Scene::new(width, height);
     }
 
@@ -97,7 +92,8 @@ impl Painter {
         everglass_paint::paint_gpu(&mut self.scene, &mut self.resources, scale, drawing);
         let view = onto.create_view(&wgpu::TextureViewDescriptor::default());
         let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let target = RenderTarget { view: &view, depth_view: Some(&self.depth) };
+        // Without a depth buffer: it takes as much memory as the window itself, and little of a screen is painted over.
+        let target = RenderTarget { view: &view, depth_view: None };
         self.renderer
             .render(&self.scene, &mut self.resources, &mut commands, target, &bound, RenderOptions::default())
             .map_err(|e| Error::new("The window could not be drawn", e))?;

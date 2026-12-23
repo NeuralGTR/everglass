@@ -68,7 +68,7 @@ It is made with Everglass. You can use it without a screen:
 /// The new app uses the framework of this command's own version, so what it writes fits what is downloaded.
 fn manifest(name: &str) -> String {
     format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\neverglass = \"{}\"\n\n[package.metadata.everglass]\nname = \"{name}\"\nid = \"com.example.{name}\"\n",
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\neverglass = \"{}\"\n\n[package.metadata.everglass]\nname = \"{name}\"\nid = \"com.example.{name}\"\n\n# Smaller and faster for the people who use it, and slower to build.\n[profile.release]\nlto = true\ncodegen-units = 1\nstrip = true\n",
         env!("CARGO_PKG_VERSION")
     )
 }
