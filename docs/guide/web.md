@@ -85,11 +85,11 @@ With `Web::messages` the page and the app can send each other text. Without it t
 </script>
 ```
 
-The app gets `WebEvent::Message` and answers with `cx.web(key, WebDo::Say(text))`. Every frame in the page can send, so check `from`, and treat `text` like anything else that comes from outside.
+The app gets `WebEvent::Message` and answers with `cx.web(key, WebDo::Say(text))`. On macOS nothing arrives from HTML of the app's own once its address has a `#` in it, `about:blank#part`: move inside such a page with `scrollIntoView` instead of links to a part. Every frame in the page can send, so check `from`, and treat `text` like anything else that comes from outside.
 
 ## In front and behind
 
-The system draws the page in front of everything the app draws. While something of the app is over it, such as a menu or a dialog, the page goes away, and its address is seen on a plain surface. It comes back as it was. A page nobody can see is put to sleep by the system after a moment.
+The system draws the page in front of everything the app draws. While something of the app is over it, such as a menu or a dialog, the page goes away, and its address is seen on a plain surface. It comes back as it was. A page nobody can see goes on running: take it off the screen when it should stop.
 
 On macOS the page is cut off where it scrolls out of its box. On Windows it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
 
