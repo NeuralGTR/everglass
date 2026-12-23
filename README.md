@@ -44,7 +44,7 @@ everglass new my-app
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, a `.deb` and an archive on Linux, a plain program on Windows.
 
-The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents and packaging.
+The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, and packaging.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -145,6 +145,9 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Things carried from place to place in a window, with the pointer, the arrow keys, a screen reader or by an agent | tested without a window; not yet tried by hand, or with a finger. Nothing is dragged out to other apps |
 | Zooming with two fingers, a trackpad or the wheel; copying pictures | tested without a window; not yet tried by hand |
 | A window's title, smallest size, full screen and staying in front, and a question before it closes | the question is tested without a window; the rest is only compiled. Quitting from the Dock doesn't ask |
+| Going on without a window, and coming back to the front | tested without a window. macOS: tried in a real one, also as a click in the Dock. Windows and X11: only compiled. On Wayland, which can't hide a window or bring it to the front, it is minimized |
+| The app's own items and words in its menu, and items for undo, copy, minimize, full screen and the like | tested without a window. macOS: the system's menus checked in a real app. A drawn bar that waits for Alt on Windows and Linux: not yet tried by hand |
+| Letters on the Dock icon, and a tray icon that is only a shape | macOS; the letters checked in a real app, the shape only compiled. Elsewhere there are no letters, and the icon is shown as it is |
 | Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |

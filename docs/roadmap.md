@@ -44,6 +44,8 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Long fields**, where a letter shapes its paragraph again and not the whole text, and **`keep`**, which leaves alone what didn't change.
 - **Speed**: the layout and the shaped text of what didn't change are kept, fonts and the graphics card are made ready beside the window, and [all of it is measured](speed.md).
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
+- **Going on without a window**: `cx.hide` and `cx.show`, and `App::leaving` for quitting beside `closing`.
+- **Menus like the system's own**: `App::app_menu` for the one with the app's name, `Does` for what every app can do, a drawn bar that waits for Alt, `App::badge`, and a tray icon that is only a shape.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.
 - **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.

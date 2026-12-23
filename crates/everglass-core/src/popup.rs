@@ -231,6 +231,10 @@ impl<A: App> Runtime<A> {
             Act::Copy => "primary+c",
             Act::Paste => "primary+v",
             Act::All => "primary+a",
+            Act::Does(what) => {
+                self.leave_bar();
+                return self.does(what);
+            }
             Act::Instead(n) => {
                 let word = self.focused.and_then(|id| self.instead(id).get(n).cloned());
                 return word.into_iter().for_each(|w| self.handle(Input::Text(w)));

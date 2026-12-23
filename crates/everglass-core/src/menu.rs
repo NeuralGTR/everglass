@@ -29,6 +29,112 @@ pub enum Item<M> {
     Line,
     /// A menu in the menu.
     More(Menu<M>),
+    /// Something that every app can do. The app isn't told.
+    Does {
+        /// What it does.
+        what: Does,
+        /// What it is called.
+        label: String,
+    },
+}
+
+/// What a menu item does by itself, with [`Item::does`]. Its keys are the usual ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Takes back the last change in the field that has the keyboard.
+    Undo,
+    /// Makes it again.
+    Redo,
+    /// Takes the selected text away and copies it.
+    Cut,
+    /// Copies the selected text.
+    Copy,
+    /// Puts in what was copied.
+    Paste,
+    /// Selects everything.
+    SelectAll,
+    /// Makes the window in front small, into the Dock or the task bar.
+    Minimize,
+    /// Makes it as large as the screen allows, or as it was before.
+    Zoom,
+    /// Fills the screen with it, or ends that.
+    FullScreen,
+    /// Brings all windows of the app to the front.
+    AllToFront,
+    /// Closes the window in front, as its button does.
+    CloseWindow,
+    /// Quits, after asking [`App::leaving`](crate::App::leaving).
+    Quit,
+}
+
+impl Does {
+    /// The keys for it on this system, if it has any.
+    pub fn keys(self) -> Option<&'static str> {
+        let mac = cfg!(target_os = "macos");
+        Some(match self {
+            Self::Undo => "primary+z",
+            Self::Redo => "primary+shift+z",
+            Self::Cut => "primary+x",
+            Self::Copy => "primary+c",
+            Self::Paste => "primary+v",
+            Self::SelectAll => "primary+a",
+            Self::Minimize if mac => "primary+m",
+            Self::FullScreen if mac => "ctrl+meta+f",
+            Self::FullScreen => "f11",
+            Self::CloseWindow => "primary+w",
+            Self::Quit => "primary+q",
+            Self::Minimize | Self::Zoom | Self::AllToFront => return None,
+        })
+    }
+
+    /// The key that does the same, for what is done to a text.
+    pub(crate) fn stroke(self) -> Option<crate::Input> {
+        let text = matches!(self, Self::Undo | Self::Redo | Self::Cut | Self::Copy | Self::Paste | Self::SelectAll);
+        let (key, mods) = crate::Key::parse(self.keys().filter(|_| text)?)?;
+        Some(crate::Input::Key { key, mods })
+    }
+}
+
+/// The menu with the app's name that every Mac app has. It says about, hide and quit by itself; `items` come after About.
+/// Elsewhere there is no such menu, and `items` are the first menu, called `title`.
+///
+/// In the words, `{name}` is the app's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppMenu<M> {
+    /// What the menu is called where it isn't the app's name.
+    pub title: String,
+    /// The app's own items, such as one for settings.
+    pub items: Vec<Item<M>>,
+    /// The version that About shows.
+    pub version: Option<String>,
+    /// For showing the app's name and version.
+    pub about: String,
+    /// For the menu of what other apps offer.
+    pub services: String,
+    /// For hiding this app.
+    pub hide: String,
+    /// For hiding all others.
+    pub hide_others: String,
+    /// For showing them again.
+    pub show_all: String,
+    /// For quitting.
+    pub quit: String,
+}
+
+impl<M> Default for AppMenu<M> {
+    fn default() -> Self {
+        Self {
+            title: "App".into(),
+            items: Vec::new(),
+            version: None,
+            about: "About {name}".into(),
+            services: "Services".into(),
+            hide: "Hide {name}".into(),
+            hide_others: "Hide Others".into(),
+            show_all: "Show All".into(),
+            quit: "Quit {name}".into(),
+        }
+    }
 }
 
 impl<M> Menu<M> {
@@ -55,6 +161,10 @@ impl<M> Item<M> {
     /// Something to choose, and what it sends.
     pub fn new(label: impl Into<String>, message: M) -> Self {
         Self::Choice { label: label.into(), keys: None, message, enabled: true, checked: false }
+    }
+    /// Something that every app can do, in the app's words: `Item::does(Does::Copy, "Copy")`.
+    pub fn does(what: Does, label: impl Into<String>) -> Self {
+        Self::Does { what, label: label.into() }
     }
     /// Its keys, such as `primary+s`. The menu bar listens for them.
     pub fn keys(mut self, k: impl Into<String>) -> Self {
@@ -88,6 +198,20 @@ pub struct Tray<M> {
     pub tooltip: String,
     /// What opens when it is pressed.
     pub menu: Menu<M>,
+    /// The picture is only a shape: macOS draws it in black or white, as the menu bar needs it.
+    pub shape: bool,
+}
+
+impl<M> Tray<M> {
+    /// An icon with a menu.
+    pub fn new(icon: crate::Image, tooltip: impl Into<String>, menu: Menu<M>) -> Self {
+        Self { icon, tooltip: tooltip.into(), menu, shape: false }
+    }
+    /// The picture is only a shape, for macOS to draw in black or white. Elsewhere it is shown as it is.
+    pub fn shape(mut self) -> Self {
+        self.shape = true;
+        self
+    }
 }
 
 /// A window: one an app has open besides its first one, or what the first one is like. The app says what there is, and
@@ -191,14 +315,27 @@ pub enum FileKind {
     Save(String),
 }
 
-/// The menus with each choice numbered in order, and the messages, whether each can be chosen, and its keys.
-#[expect(clippy::type_complexity)]
-pub(crate) fn numbered<M>(menus: Vec<Menu<M>>) -> (Vec<Menu<usize>>, Vec<(M, bool, Option<String>)>) {
-    fn go<M>(m: Menu<M>, out: &mut Vec<(M, bool, Option<String>)>) -> Menu<usize> {
+/// What a numbered choice leads to.
+pub(crate) enum Chosen<M> {
+    Message(M),
+    Does(Does),
+}
+
+/// A numbered choice, whether it can be chosen, and its keys.
+pub(crate) type Numbered<M> = (Chosen<M>, bool, Option<String>);
+
+/// The menus with each choice numbered in order. What every app can do is a choice like any other there.
+pub(crate) fn numbered<M>(menus: Vec<Menu<M>>) -> (Vec<Menu<usize>>, Vec<Numbered<M>>) {
+    fn go<M>(m: Menu<M>, out: &mut Vec<Numbered<M>>) -> Menu<usize> {
         let items = m.items.into_iter().map(|i| match i {
             Item::Choice { label, keys, message, enabled, checked } => {
-                out.push((message, enabled, keys.clone()));
+                out.push((Chosen::Message(message), enabled, keys.clone()));
                 Item::Choice { label, keys, message: out.len() - 1, enabled, checked }
+            }
+            Item::Does { what, label } => {
+                let keys = what.keys().map(str::to_owned);
+                out.push((Chosen::Does(what), true, keys.clone()));
+                Item::Choice { label, keys, message: out.len() - 1, enabled: true, checked: false }
             }
             Item::Line => Item::Line,
             Item::More(m) => Item::More(go(m, out)),

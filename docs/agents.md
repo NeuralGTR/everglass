@@ -38,10 +38,14 @@ When more than one element matches, nothing is done and the answer lists them.
 | `paste-picture a.png` | pastes the picture in this file, as if copied in another app |
 | `files a.png` | answers the app's question for files; `files` alone cancels it |
 | `choose File > Save` | chooses from the menu bar |
+| `tray Open` | chooses from the menu of the tray icon |
+| `alt` | presses Alt by itself, which shows a menu bar that waits |
 | `global primary+shift+g` | presses keys of the app that work while another app is in front |
 | `open notes://today` | starts the app again with these words, for an app that runs in one copy |
 | `window settings` | goes to another window of the app; `window main` goes back |
 | `close` | closes the window in front; the first one only when the app asks something before it closes |
+| `quit` | quits as with the menu or its keys, only when the app asks something first |
+| `show` | brings back the first window after the app hid it, as a click in the Dock does |
 | `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `language tr`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
 
 After each step the app runs until nothing moves and its background work is back, for at most ten seconds. Work that goes on (`cx.work`) isn't waited for: use `until`.

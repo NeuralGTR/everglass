@@ -8,7 +8,7 @@ use accesskit::Role;
 use peniko::Color;
 
 use crate::app::Env;
-use crate::el::{Align, El, Enter, Icon, Justify, Phase, Pointer, Side, col, icon, row, spacer, stack, text};
+use crate::el::{Act, Align, El, Enter, Icon, Justify, Phase, Pointer, Side, col, icon, row, spacer, stack, text};
 use crate::input::Key;
 use crate::menu::{Item, Menu};
 use crate::motion::Spring;
@@ -53,7 +53,7 @@ pub enum Glyph {
 }
 
 impl Glyph {
-    /// The shape, for [`icon`](crate::icon) and [`icon_button`].
+    /// The shape, for [`icon`] and [`icon_button`].
     pub fn icon(self) -> &'static Icon {
         static ALL: OnceLock<Vec<Icon>> = OnceLock::new();
         const PATHS: [&str; 11] = [
@@ -333,7 +333,7 @@ pub fn divider<M>(t: &Theme) -> El<M> {
 }
 
 /// Tabs. `press` makes the message for the tab with a number. The keyboard goes to them as one, and the arrow keys
-/// from one to the next. For tabs that close or change places there is [`Tabs`](crate::ui::Tabs).
+/// from one to the next. For tabs that close or change places there is [`Tabs`].
 #[track_caller]
 pub fn tabs<M: 'static>(env: &Env, names: &[&str], on: usize, press: impl Fn(usize) -> M + 'static) -> El<M> {
     let tabs = names.iter().enumerate().map(|(i, n)| (format!("tab-{i}"), (*n).to_owned()));
@@ -480,8 +480,14 @@ pub fn toast<M>(t: &Theme, words: impl Into<String>) -> El<M> {
 /// Keys as people write them on this system: `⇧⌘S` or `Ctrl+Shift+S`.
 pub fn keys_shown(keys: &str) -> String {
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
+    let mut keys: Vec<&str> = keys.split('+').collect();
+    if mac {
+        // The order that macOS has them in.
+        let order = ["ctrl", "alt", "shift", "primary", "meta"];
+        keys.sort_by_key(|k| order.iter().position(|o| o == k).unwrap_or(order.len()));
+    }
     let parts: Vec<String> = keys
-        .split('+')
+        .into_iter()
         .map(|k| match (k, mac) {
             ("primary", true) | ("meta", true) => "⌘".into(),
             ("shift", true) => "⇧".into(),
@@ -523,6 +529,11 @@ fn menu_of<M: Clone + 'static>(t: &Theme, m: &Menu<M>) -> El<M> {
         Item::More(m) => {
             let inner = m.clone();
             submenu(&theme, m.title.clone(), move || menu_of(&theme, &inner))
+        }
+        Item::Does { what, label } => {
+            let mut el = line(&theme, label);
+            el.act = Some(Act::Does(*what));
+            el.maybe(what.keys().map(|k| text(keys_shown(k)).color(theme.muted).font_size(12.0)))
         }
         Item::Choice { label, keys, message, enabled, checked } => {
             let mut el = menu_item(&theme, label.clone(), message.clone()).disabled(!enabled);

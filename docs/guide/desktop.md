@@ -1,0 +1,80 @@
+# Menus, the tray and going on without a window
+
+## Menus
+
+`App::menus` is the menu bar: the system's on macOS, drawn at the top of the window elsewhere. An item sends a message, or does what every app can do:
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Mail {
+    unread: usize,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Hide,
+    Show,
+    Settings,
+}
+
+impl App for Mail {
+    type Msg = Msg;
+    fn update(&mut self, msg: Msg, cx: &mut Cx<Msg>) {
+        match msg {
+            Msg::Hide => cx.hide(),
+            Msg::Show => cx.show(),
+            Msg::Settings => {}
+        }
+    }
+    fn menus(&self) -> Vec<Menu<Msg>> {
+        let edit = Menu::new("Edit").item(Item::does(Does::Copy, "Copy")).item(Item::does(Does::Paste, "Paste"));
+        vec![edit, Menu::new("Window").item(Item::does(Does::Minimize, "Minimize")).item(Item::does(Does::CloseWindow, "Close"))]
+    }
+    fn app_menu(&self) -> AppMenu<Msg> {
+        let settings = Item::new("Settings…", Msg::Settings).keys("primary+,");
+        AppMenu { items: vec![settings], version: Some("1.0".into()), ..AppMenu::default() }
+    }
+    fn tray(&self) -> Option<Tray<Msg>> {
+        let dot = Image::from_rgba(1, 1, vec![0, 0, 0, 255])?;
+        Some(Tray::new(dot, "Mail", Menu::new("Mail").item(Item::new("Open", Msg::Show))).shape())
+    }
+    fn badge(&self) -> Option<String> {
+        (self.unread > 0).then(|| self.unread.to_string())
+    }
+    fn closing(&self) -> Option<Msg> {
+        Some(Msg::Hide)
+    }
+    fn leaving(&self) -> Option<Msg> {
+        None
+    }
+    fn view(&self, _: &Env) -> El<Msg> {
+        text("No mail")
+    }
+}
+
+let mut s = everglass::test(Mail::default());
+s.step("close").unwrap();
+assert!(s.hidden() && !s.ended());
+s.step("tray Open").unwrap();
+assert!(!s.hidden());
+```
+
+`Does` has undo, redo, cut, copy, paste and select all for the field with the keyboard, minimize, zoom, full screen, all windows to the front, close and quit. They have their usual keys, and the words are the app's.
+
+`App::app_menu` is the menu with the app's name on macOS: the app's items come after About, and About, Services, Hide, Hide Others, Show All and Quit can be in the app's language. Elsewhere the items are the first menu, called `title`.
+
+With `App::menu_bar_waits` the drawn bar stays away until Alt is pressed by itself. The keys of its items work without it.
+
+## Without a window
+
+`App::closing` is asked when the window is closed, and `App::leaving` when the user quits from a menu or with its keys. Without `leaving`, both are the same. Above, closing hides the window and quitting ends the app.
+
+After `cx.hide()` messages, timers, menus and the tray go on, and nothing is drawn. The window comes back with `cx.show()`, when an app with `one_copy` is started again, and on macOS with a click in the Dock. `cx.show()` also brings a window to the front that is minimized or behind others. The system may keep the app in front that the user is in.
+
+Wayland can neither hide a window nor bring one to the front: there `cx.hide()` minimizes it, and the user brings it back.
+
+An app that calls `cx.hide()` in `App::start` begins without a window.
+
+`App::badge` puts a few letters on the icon in the Dock. A tray icon with `shape()` is drawn by macOS in black or white, as the menu bar needs it. Both do nothing elsewhere.

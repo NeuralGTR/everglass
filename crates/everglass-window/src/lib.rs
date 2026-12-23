@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
-    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, SpellAsk, Vec2, WheelUnit,
+    App, Does, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, SpellAsk, Vec2, WheelUnit,
     Window as WindowLike, choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
@@ -153,6 +153,7 @@ fn start(
         proxy,
         open: Vec::new(),
         mods: ModifiersState::empty(),
+        alt: false,
         clipboard: Clipboard::default(),
         watch,
         failed: None,
@@ -165,6 +166,9 @@ fn start(
 /// screen locked no frame can be shown for hours.
 const RETRY: Duration = Duration::from_millis(100);
 const REST: Duration = Duration::from_secs(3);
+
+/// How long the system may take to bring an app to the front that it starts.
+const STARTING: Duration = Duration::from_secs(2);
 
 /// One window.
 struct Open {
@@ -179,6 +183,12 @@ struct Open {
     ime: bool,
     /// Nothing of the window can be seen, so nothing is drawn until it can.
     covered: bool,
+    /// The app hid it.
+    away: bool,
+    /// It started hidden, then, and the system hasn't brought the app to the front yet.
+    begun: Option<Instant>,
+    /// It was told to come to the front, which only works once the system shows it.
+    coming: bool,
     /// Something changed since the last frame that was shown.
     owed: bool,
     /// The last frame could not be shown, so the next waits a moment.
@@ -214,6 +224,8 @@ struct Shell {
     /// The first is the app's main window.
     open: Vec<Open>,
     mods: ModifiersState,
+    /// Alt is held, and nothing else was pressed since.
+    alt: bool,
     clipboard: Clipboard,
     desktop: Desktop,
     watch: Option<Watch>,
@@ -256,6 +268,9 @@ impl Open {
             window,
             ime: false,
             covered: false,
+            away: false,
+            begun: None,
+            coming: false,
             owed: true,
             missed: false,
             retry: RETRY,
@@ -272,8 +287,69 @@ impl Open {
         open.app.poll();
         open.fit();
         open.draw(now)?;
-        open.window.set_visible(true);
+        let hides = open.app.take_shown() == Some(false);
+        if hides && open.window.is_visible().is_some() {
+            // It starts without a window.
+            open.away = true;
+            open.begun = Some(Instant::now());
+        } else {
+            open.window.set_visible(true);
+            if hides {
+                open.hide(false);
+            }
+        }
         Ok(open)
+    }
+
+    /// Hides the window, and with it the app when it has no other.
+    fn hide(&mut self, only: bool) {
+        if self.window.is_visible().is_none() {
+            // Wayland and phones can't, so it goes to the task bar where there is one, and is drawn as long as it is seen.
+            return self.window.set_minimized(true);
+        }
+        self.away = true;
+        // A window that is hidden with its app comes back with a click in the Dock.
+        if !(only && system::hide_app()) {
+            self.window.set_visible(false);
+        }
+    }
+
+    /// Hides the app too, for a window that is hidden already.
+    fn hide_app(&mut self) {
+        if system::hide_app() {
+            // Among the windows of the hidden app again, to come back with it.
+            self.window.set_visible(true);
+        }
+    }
+
+    /// The system brings an app to the front when it starts it. Only then can the app be hidden with its window. When that
+    /// comes later it is the user, who wants to see it.
+    fn begin_hidden(&mut self) {
+        let Some(begun) = self.begun.filter(|_| system::app_in_front()) else { return };
+        self.begun = None;
+        match self.away {
+            true if begun.elapsed() < STARTING => self.hide_app(),
+            true => self.come(),
+            false => {}
+        }
+    }
+
+    /// Shows the window in front of all others.
+    fn come(&mut self) {
+        self.back();
+        system::show_app();
+        self.window.set_visible(true);
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.coming = true;
+    }
+
+    /// It can be seen again, whoever brought it back.
+    fn back(&mut self) {
+        if std::mem::take(&mut self.away) {
+            self.owed = true;
+            self.shown.clear();
+        }
     }
 
     /// Changes the window where the app says it is different now. What the user changed stays until then.
@@ -350,11 +426,12 @@ impl Open {
             self.window.set_cursor(icon(cursor));
         }
         let moving = self.app.animating() || self.touches.coasting();
-        if self.owed && (self.covered || self.missed) {
+        let unseen = self.covered || self.away;
+        if self.owed && (unseen || self.missed) {
             // No one can see it, but a screen reader still reads it.
             self.access.update_if_active(|| self.app.access_tree());
         }
-        if self.gpu.is_none() || self.covered {
+        if self.gpu.is_none() || unseen {
             // It is drawn when it comes back.
         } else if self.missed {
             let wait = self.retry;
@@ -433,12 +510,21 @@ impl Shell {
         let wanted = first.app.windows();
         let like = first.app.first_window();
         self.open[0].become_like(like, &self.name);
+        let many = self.open.len() > 1;
         self.open.retain(|o| o.key.is_empty() || wanted.iter().any(|w| w.key == o.key));
+        if many && wanted.is_empty() && self.open[0].away {
+            self.open[0].hide_app();
+        }
         let now = self.now();
         for w in wanted {
             match self.open.iter_mut().find(|o| o.key == w.key) {
                 Some(o) => o.become_like(w, &self.name),
                 None => {
+                    if self.open[0].away {
+                        // The app was hidden with it, and only the window stays so.
+                        self.open[0].window.set_visible(false);
+                        system::show_app();
+                    }
                     let env = Env { size: w.size, ..self.open[0].app.env().clone() };
                     let app = self.open[0].app.open_window(&w.key, env);
                     let open = Open::new(events, &self.proxy, w.key.clone(), &w.title.clone(), w, app, now)?;
@@ -477,6 +563,18 @@ impl Shell {
         for n in o.app.take_notices() {
             desktop::notify(&self.name, n);
         }
+        let (shown, does) = (o.app.take_shown(), o.app.take_does());
+        for what in does {
+            if self.does(events, front, what) {
+                return;
+            }
+        }
+        if let Some(yes) = shown {
+            let only = self.open.len() == 1;
+            let first = &mut self.open[0];
+            if yes { first.come() } else { first.hide(only) }
+        }
+        let Some(o) = self.open.get_mut(front) else { return };
         self.speller.follow(&o.key, &mut *o.app);
         self.desktop.follow(&self.name, &mut *o.app, &o.window);
         if o.app.quitting() {
@@ -488,6 +586,44 @@ impl Shell {
         let again = retries.chain(timer).chain(held).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
+    /// Does what a menu item does by itself. True when what follows was done too.
+    fn does(&mut self, events: &ActiveEventLoop, front: usize, what: Does) -> bool {
+        let w = &self.open[front].window;
+        match what {
+            Does::Minimize => w.set_minimized(true),
+            Does::Zoom => w.set_maximized(!w.is_maximized()),
+            Does::FullScreen => w.set_fullscreen(w.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),
+            Does::AllToFront => {
+                if !system::all_to_front() {
+                    self.open.iter().filter(|o| !o.away).for_each(|o| o.window.focus_window());
+                }
+            }
+            Does::CloseWindow if front == 0 => {
+                self.close(events);
+                return true;
+            }
+            Does::CloseWindow => {
+                let key = self.open[front].key.clone();
+                self.open[0].app.close_window(&key);
+            }
+            Does::Quit => {
+                self.quit(events);
+                return true;
+            }
+            // What is done to a text is a key, and the app has it already.
+            Does::Undo | Does::Redo | Does::Cut | Does::Copy | Does::Paste | Does::SelectAll => {}
+        }
+        false
+    }
+
+    /// The user wants to quit, which may not be the same.
+    fn quit(&mut self, events: &ActiveEventLoop) {
+        if self.open.first_mut().is_none_or(|o| o.app.ask_quit()) {
+            return events.exit();
+        }
+        self.follow(events);
     }
 
     /// The user wants to close the app, which may have something to ask first.
@@ -568,11 +704,12 @@ impl ApplicationHandler<Event> for Shell {
                 }
             }
             Event::Menu(n) => {
-                if let Some(o) = self.open.first_mut() {
-                    o.app.choose(n);
+                let front = self.open.iter().position(|o| o.window.has_focus()).unwrap_or(0);
+                if let Some(input) = self.open.get_mut(front).and_then(|o| o.app.choose(n)) {
+                    self.handle(front, input);
                 }
             }
-            Event::Quit => return self.close(events),
+            Event::Quit => return self.quit(events),
             Event::Tray(n) => {
                 if let Some(o) = self.open.first_mut() {
                     o.app.choose_tray(n);
@@ -586,9 +723,8 @@ impl ApplicationHandler<Event> for Shell {
             }
             Event::Opened(words) => {
                 self.tell(Input::Opened(words));
-                if let Some(o) = self.open.first() {
-                    o.window.set_minimized(false);
-                    o.window.focus_window();
+                if let Some(o) = self.open.first_mut() {
+                    o.come();
                 }
             }
             Event::Access(e) => {
@@ -604,6 +740,9 @@ impl ApplicationHandler<Event> for Shell {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if let Some(o) = self.open.first_mut() {
+            o.begin_hidden();
+        }
         for i in 0..self.open.len() {
             let files = std::mem::take(&mut self.open[i].dropped);
             if !files.is_empty() {
@@ -619,6 +758,11 @@ impl ApplicationHandler<Event> for Shell {
         let Some(i) = self.open.iter().position(|o| o.window.id() == id) else { return };
         let now = self.now();
         let mods = self.mods();
+        if matches!(&event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. })
+            || matches!(&event, WindowEvent::KeyboardInput { event, .. } if event.logical_key != WinitKey::Named(NamedKey::Alt))
+        {
+            self.alt = false;
+        }
         let o = &mut self.open[i];
         o.access.process_event(&o.window, &event);
         let scale = o.app.env().scale;
@@ -629,6 +773,18 @@ impl ApplicationHandler<Event> for Shell {
                 if !covered {
                     o.owed = true;
                     o.shown.clear();
+                    // The system brought it back, as with a click in the Dock.
+                    o.back();
+                    if std::mem::take(&mut o.coming) {
+                        o.window.focus_window();
+                    }
+                }
+            }
+            WindowEvent::Focused(yes) => {
+                self.alt = false;
+                if yes {
+                    o.coming = false;
+                    o.back();
                 }
             }
             WindowEvent::CloseRequested if i == 0 => return self.close(events),
@@ -718,6 +874,17 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::Ime(Ime::Commit(t)) => {
                 self.handle(i, Input::Preedit(String::new()));
                 self.handle(i, Input::Text(t));
+            }
+            // Alt by itself shows a menu bar that waits. With anything else in between it is for that.
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+                if event.logical_key == WinitKey::Named(NamedKey::Alt) && !cfg!(target_os = "macos") =>
+            {
+                let down = event.state == ElementState::Pressed;
+                if !down && std::mem::take(&mut self.alt) {
+                    self.handle(i, Input::Alt);
+                } else if down && !event.repeat {
+                    self.alt = !(mods.ctrl || mods.shift || mods.meta);
+                }
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 // Option writes letters on a Mac; elsewhere Alt alone is for shortcuts, and AltGr comes with Control or as itself.

@@ -57,7 +57,7 @@ pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use language::{choose_language, reads_right_to_left};
-pub use menu::{FileAsk, FileKind, Item, Menu, TextMenu, Tray, Window};
+pub use menu::{AppMenu, Does, FileAsk, FileKind, Item, Menu, TextMenu, Tray, Window};
 pub use motion::Spring;
 pub use pen::Pen;
 pub use peniko::Color;

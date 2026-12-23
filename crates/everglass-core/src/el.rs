@@ -450,6 +450,8 @@ pub(crate) enum Act {
     All,
     /// Puts the nth of what may have been meant in the place of the selected word.
     Instead(usize),
+    /// A menu item that isn't the app's.
+    Does(crate::menu::Does),
 }
 
 /// Two fingers that move apart or together, or a wheel turned with Command or Control held.

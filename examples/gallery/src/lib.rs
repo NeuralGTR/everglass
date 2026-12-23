@@ -133,6 +133,7 @@ pub enum Msg {
     Follow(String),
     Pin(String),
     Quit,
+    Show(bool),
 }
 
 const TABS: [&str; 12] = ["Controls", "Pictures", "Text", "Keys", "Screen", "Code", "Board", "Table", "Charts", "Fields", "Rows", "Log"];
@@ -274,6 +275,8 @@ impl App for Gallery {
             Msg::Follow(to) => self.followed = to,
             Msg::Pin(p) => self.pin = p,
             Msg::Quit => cx.quit(),
+            Msg::Show(true) => cx.show(),
+            Msg::Show(false) => cx.hide(),
         }
     }
 
@@ -283,16 +286,44 @@ impl App for Gallery {
                 .item(Item::new("Add files…", Msg::Pick).keys("primary+o"))
                 .item(Item::new("Clear the list…", Msg::Ask(true)).enabled(!self.files.is_empty()))
                 .line()
-                .item(Item::new("Settings…", Msg::Settings(true)).keys("primary+,")),
+                .item(Item::does(Does::CloseWindow, "Close the window")),
+            Menu::new("Edit")
+                .item(Item::does(Does::Undo, "Undo"))
+                .item(Item::does(Does::Redo, "Redo"))
+                .line()
+                .item(Item::does(Does::Cut, "Cut"))
+                .item(Item::does(Does::Copy, "Copy"))
+                .item(Item::does(Does::Paste, "Paste"))
+                .item(Item::does(Does::SelectAll, "Select all")),
             Menu::new("View")
                 .item(Item::new("Wrap lines", Msg::Wrap).checked(self.wrap))
                 .more(FRUIT.iter().enumerate().fold(Menu::new("Fruit"), |m, (i, f)| m.item(Item::new(*f, Msg::Fruit(i))))),
+            Menu::new("Window")
+                .item(Item::does(Does::Minimize, "Make small"))
+                .item(Item::does(Does::Zoom, "Zoom"))
+                .item(Item::does(Does::FullScreen, "Full screen"))
+                .line()
+                .item(Item::does(Does::AllToFront, "All to front")),
         ]
     }
 
+    fn app_menu(&self) -> AppMenu<Msg> {
+        let settings = Item::new("Settings…", Msg::Settings(true)).keys("primary+,");
+        AppMenu { title: "Gallery".into(), items: vec![settings], version: Some(env!("CARGO_PKG_VERSION").into()), ..AppMenu::default() }
+    }
+
+    fn badge(&self) -> Option<String> {
+        (!self.files.is_empty()).then(|| self.files.len().to_string())
+    }
+
     fn tray(&self) -> Option<Tray<Msg>> {
-        let menu = Menu::new("Gallery").item(Item::new("Settings…", Msg::Settings(true))).line().item(Item::new("Quit", Msg::Quit));
-        Some(Tray { icon: self.picture.clone(), tooltip: "Gallery".into(), menu })
+        let menu = Menu::new("Gallery")
+            .item(Item::new("Show the window", Msg::Show(true)))
+            .item(Item::new("Hide the window", Msg::Show(false)))
+            .item(Item::new("Settings…", Msg::Settings(true)))
+            .line()
+            .item(Item::new("Quit", Msg::Quit));
+        Some(Tray::new(self.picture.clone(), "Gallery", menu))
     }
 
     fn global_keys(&self) -> Vec<(String, Msg)> {

@@ -9,7 +9,7 @@ use kurbo::Size;
 use crate::el::El;
 use crate::image::Image;
 use crate::input::{Key, Mods};
-use crate::menu::{FileAsk, Menu, TextMenu, Tray, Window};
+use crate::menu::{AppMenu, Does, FileAsk, Menu, TextMenu, Tray, Window};
 use crate::text::TextEngine;
 use crate::theme::Theme;
 
@@ -33,6 +33,22 @@ pub trait App: Sized + 'static {
     fn menus(&self) -> Vec<Menu<Self::Msg>> {
         Vec::new()
     }
+    /// The app's own items and words in the menu that has its name on macOS. Elsewhere its items are the first menu.
+    fn app_menu(&self) -> AppMenu<Self::Msg> {
+        AppMenu::default()
+    }
+
+    /// Keeps the menu bar that is drawn in the window away until Alt is pressed by itself. The keys of its items work all the
+    /// same. On macOS the bar is the system's and always there.
+    fn menu_bar_waits(&self) -> bool {
+        false
+    }
+
+    /// A few letters on the app's icon in the Dock of macOS, such as how much is unread. Elsewhere nothing is shown.
+    fn badge(&self) -> Option<String> {
+        None
+    }
+
     /// An icon in the system's tray, or in the menu bar on macOS.
     fn tray(&self) -> Option<Tray<Self::Msg>> {
         None
@@ -61,6 +77,12 @@ pub trait App: Sized + 'static {
     fn closing(&self) -> Option<Self::Msg> {
         None
     }
+    /// The user wants to quit, from a menu or with its keys, and not only to close the window. Without this it is the same as
+    /// [`closing`](Self::closing). An app that goes on without a window calls [`Cx::hide`] for the one and ends for the other.
+    fn leaving(&self) -> Option<Self::Msg> {
+        self.closing()
+    }
+
     /// The languages the app has words in, the one it was written in first. The system's own is chosen from them, and
     /// sets [`Env::language`] and which way it is read. Without any it is `en`.
     fn languages(&self) -> Vec<String> {
@@ -209,6 +231,10 @@ pub(crate) enum Effect {
     Open(String),
     Notify(Notice),
     Quit,
+    /// The first window is shown and comes to the front, or is hidden.
+    Show(bool),
+    /// What the window does by itself.
+    System(Does),
 }
 
 pub(crate) type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
@@ -420,6 +446,17 @@ impl<M: Send + 'static> Cx<M> {
     /// Scrolls the list with this key until this row can be seen, whether it was built before or not.
     pub fn reveal_row(&mut self, key: impl Into<String>, row: usize) {
         self.rows.push((key.into(), row));
+    }
+    /// Brings the first window to the front: from the Dock or the task bar, from behind other windows, or after
+    /// [`hide`](Self::hide).
+    pub fn show(&mut self) {
+        self.effects.push(Effect::Show(true));
+    }
+    /// Hides the first window. Messages, timers, menus and the tray go on, and nothing is drawn. It comes back with
+    /// [`show`](Self::show), when the app is started again with [`App::one_copy`], and on macOS with a click on its icon in
+    /// the Dock. Wayland can't hide a window: there it is only made small.
+    pub fn hide(&mut self) {
+        self.effects.push(Effect::Show(false));
     }
     /// Ends the app, without asking [`App::closing`].
     pub fn quit(&mut self) {

@@ -96,3 +96,65 @@ pub(crate) fn open(url: &str) {
         std::thread::spawn(move || child.wait());
     }
 }
+
+/// Hides the app with its windows, so that a click on its icon in the Dock brings them back. False where a system has
+/// nothing like it.
+#[cfg(target_os = "macos")]
+pub(crate) fn hide_app() -> bool {
+    let Some(main) = objc2_foundation::MainThreadMarker::new() else { return false };
+    objc2_app_kit::NSApplication::sharedApplication(main).hide(None);
+    true
+}
+
+/// Brings the app back from where [`hide_app`] or the user put it.
+#[cfg(target_os = "macos")]
+pub(crate) fn show_app() {
+    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(main);
+        if app.isHidden() {
+            app.unhide(None);
+        }
+    }
+}
+
+/// Whether the user is in this app. Only asked on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_in_front() -> bool {
+    let main = objc2_foundation::MainThreadMarker::new();
+    main.is_some_and(|m| objc2_app_kit::NSApplication::sharedApplication(m).isActive())
+}
+
+/// False where a system has nothing like it.
+#[cfg(target_os = "macos")]
+pub(crate) fn all_to_front() -> bool {
+    let Some(main) = objc2_foundation::MainThreadMarker::new() else { return false };
+    objc2_app_kit::NSApplication::sharedApplication(main).arrangeInFront(None);
+    true
+}
+
+/// A few letters on the app's icon in the Dock.
+#[cfg(target_os = "macos")]
+pub(crate) fn badge(words: Option<&str>) {
+    if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+        let words = words.map(objc2_foundation::NSString::from_str);
+        objc2_app_kit::NSApplication::sharedApplication(main).dockTile().setBadgeLabel(words.as_deref());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn hide_app() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_app() {}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn app_in_front() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn all_to_front() -> bool {
+    false
+}

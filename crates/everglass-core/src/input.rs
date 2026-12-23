@@ -9,6 +9,8 @@ pub enum Input {
     Move(Point),
     /// The pointer left the window.
     Leave,
+    /// Alt was pressed and let go by itself, which shows a menu bar that waits.
+    Alt,
     /// The main button or a finger went down. `clicks` is 1, 2 (a word) or 3 (a line).
     Down {
         /// Where it is.

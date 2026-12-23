@@ -66,6 +66,14 @@ pub enum Step {
     Window(String),
     /// Closes the window in front.
     Close,
+    /// Quits, as with the system's menu or keys.
+    Quit,
+    /// Chooses from the menu of the tray icon: `tray Settings…`.
+    Tray(String),
+    /// Brings the first window back after the app hid it, as a click on its icon in the Dock does.
+    Show,
+    /// Presses Alt by itself, which shows a menu bar that waits.
+    Alt,
 }
 
 /// `#a above #b`, where the words between are not in quotes.
@@ -91,7 +99,7 @@ impl Step {
     /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `files a.png`,
-    /// `choose File > Save`, `window settings` or `close`.
+    /// `choose File > Save`, `tray Settings…`, `window settings`, `show`, `alt`, `close` or `quit`.
     pub fn parse(line: &str) -> Result<Step, String> {
         let line = line.trim();
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -99,6 +107,9 @@ impl Step {
         let bad = |why: &str| Err(format!("Can't read the step {line:?}: {why}."));
         match verb {
             "close" => return Ok(Step::Close),
+            "quit" => return Ok(Step::Quit),
+            "show" => return Ok(Step::Show),
+            "alt" => return Ok(Step::Alt),
             "files" => return Ok(Step::Files(paths(rest))),
             "open" => return Ok(Step::Open(paths(rest))),
             "over" => return Ok(Step::Over((!rest.is_empty()).then(|| rest.into()))),
@@ -160,11 +171,12 @@ impl Step {
             "paste-files" => Step::PasteFiles(paths(rest)),
             "paste-picture" => Step::PastePicture(rest.into()),
             "choose" => Step::Choose(rest.into()),
+            "tray" => Step::Tray(rest.into()),
             "global" => Step::Global(rest.into()),
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, global, open, window, close, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, hover, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -220,6 +232,10 @@ impl std::fmt::Display for Step {
             Step::Open(w) => write!(f, "open {}", w.join(", ")),
             Step::Window(k) => write!(f, "window {k}"),
             Step::Close => write!(f, "close"),
+            Step::Quit => write!(f, "quit"),
+            Step::Show => write!(f, "show"),
+            Step::Alt => write!(f, "alt"),
+            Step::Tray(p) => write!(f, "tray {p}"),
         }
     }
 }

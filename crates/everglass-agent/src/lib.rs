@@ -14,8 +14,8 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, SpellAsk,
-    Vec2, WheelUnit, spelled_words,
+    Change, Does, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size,
+    SpellAsk, Vec2, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -36,6 +36,11 @@ pub struct Session {
     opened: Vec<String>,
     clip: Option<clip::Clip>,
     dictionary: Option<Dictionary>,
+    /// The app hid its first window.
+    hidden: bool,
+    /// The menus did what ends the app.
+    ended: bool,
+    does: Vec<Does>,
 }
 
 /// What a word should have been, or none when it is right.
@@ -66,6 +71,9 @@ impl Session {
             opened: Vec::new(),
             clip: None,
             dictionary: None,
+            hidden: false,
+            ended: false,
+            does: Vec::new(),
         };
         s.settle();
         s.seen = s.app().nodes();
@@ -101,7 +109,27 @@ impl Session {
 
     /// Whether the app asked to end.
     pub fn ended(&mut self) -> bool {
-        self.app().quitting()
+        self.ended || self.app().quitting()
+    }
+
+    /// Whether the app hid its first window with [`Cx::hide`](everglass_core::Cx::hide).
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// What the menus asked of the window or the system, such as to make it small. Nothing is really done.
+    pub fn asked(&self) -> &[Does] {
+        &self.does
+    }
+
+    /// The user closes the window in front. False when that ends the app.
+    fn close(&mut self) -> bool {
+        let key = self.windows[self.on].0.clone();
+        if key.is_empty() {
+            return !self.app().ask_close();
+        }
+        self.app().close_window(&key);
+        true
     }
 
     /// Web addresses the app asked to open. Nothing is really opened.
@@ -119,6 +147,19 @@ impl Session {
         let (opened, notices) = (self.app().take_opened(), self.app().take_notices());
         self.opened.extend(opened);
         self.notices.extend(notices);
+        if let Some(shown) = self.app().take_shown() {
+            self.hidden = !shown;
+            if shown {
+                self.on = 0;
+            }
+        }
+        for what in self.app().take_does() {
+            match what {
+                Does::CloseWindow => self.ended |= !self.close(),
+                Does::Quit => self.ended |= self.app().ask_quit(),
+                what => self.does.push(what),
+            }
+        }
         if self.app().take_paste_request() {
             match self.picture_copied.clone().filter(|_| self.app().takes_things()) {
                 Some(i) => self.app().handle(Input::PasteThing(Pasted::Picture(i))),
@@ -356,6 +397,24 @@ impl Session {
 
     /// Does a step, and remembers it when it worked.
     pub fn run(&mut self, step: Step) -> Result<(), String> {
+        // No one can press what isn't there. What comes from the menus, the tray and other apps still does.
+        let beside = matches!(
+            step,
+            Step::Wait(_)
+                | Step::Until(_)
+                | Step::Set(_)
+                | Step::Files(_)
+                | Step::Choose(_)
+                | Step::Tray(_)
+                | Step::Global(_)
+                | Step::Open(_)
+                | Step::Window(_)
+                | Step::Quit
+                | Step::Show
+        );
+        if self.hidden && self.windows[self.on].0.is_empty() && !beside {
+            return Err("The window is hidden. Bring it back with show, or as the app does.".into());
+        }
         match &step {
             Step::Click(s) => {
                 let (n, at) = self.reach(s)?;
@@ -423,7 +482,27 @@ impl Session {
             }
             Step::Choose(path) => {
                 let n = choice(&self.app().menus(), path)?;
-                self.app().choose(n);
+                if let Some(input) = self.app().choose(n) {
+                    self.app().handle(input);
+                }
+            }
+            Step::Tray(path) => {
+                let menu = self.app().tray().ok_or("The app has no tray icon.")?.menu;
+                let path = format!("{} > {path}", menu.title);
+                let n = choice(&[menu], &path)?;
+                self.app().choose_tray(n);
+            }
+            Step::Show => {
+                if !self.hidden {
+                    return Err("The window isn't hidden.".into());
+                }
+                (self.hidden, self.on) = (false, 0);
+            }
+            Step::Alt => self.app().handle(Input::Alt),
+            Step::Quit => {
+                if self.app().ask_quit() {
+                    return Err("The app would end here, without asking anything.".into());
+                }
             }
             Step::Window(key) => {
                 let key = if key == "main" { "" } else { key };
@@ -434,13 +513,8 @@ impl Session {
                     .ok_or_else(|| format!("There is no window {key}. Open: main {}", self.windows().join(" ")))?;
             }
             Step::Close => {
-                let key = self.windows[self.on].0.clone();
-                if key.is_empty() {
-                    if self.app().ask_close() {
-                        return Err("The app would end here, without asking anything.".into());
-                    }
-                } else {
-                    self.app().close_window(&key);
+                if !self.close() {
+                    return Err("The app would end here, without asking anything.".into());
                 }
             }
             Step::Fill(s, text) => {
@@ -595,6 +669,9 @@ impl Session {
             });
             out.push_str(&format!("windows {}\n", names.collect::<Vec<_>>().join(" ")));
         }
+        if self.hidden {
+            out.push_str("the first window is hidden. Bring it back with show, or as the app does\n");
+        }
         if let Some(a) = self.app().asked_files() {
             out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));
         }
@@ -603,6 +680,15 @@ impl Session {
             let mut lines = Vec::new();
             menus.iter().for_each(|m| menu_lines(m, "", &mut lines));
             out.push_str(&format!("menus {}\n", lines.join(" · ")));
+        }
+        if let Some(t) = self.app().tray() {
+            let mut lines = Vec::new();
+            menu_lines(&t.menu, "", &mut lines);
+            let lines: Vec<&str> = lines.iter().map(|l| l.strip_prefix(&format!("{} > ", t.menu.title)).unwrap_or(l)).collect();
+            out.push_str(&format!("tray {:?} {}\n", t.tooltip, lines.join(" · ")));
+        }
+        if let Some(b) = self.app().badge() {
+            out.push_str(&format!("badge {b:?}\n"));
         }
         let mut depths: Vec<(u64, usize)> = Vec::new();
         for n in nodes.iter().skip(1) {
@@ -739,7 +825,8 @@ fn menu_lines(m: &Menu<usize>, above: &str, out: &mut Vec<String>) {
         match i {
             Item::Choice { label, enabled, .. } => out.push(format!("{path}{label}{}", if *enabled { "" } else { " (disabled)" })),
             Item::More(m) => menu_lines(m, &path, out),
-            Item::Line => {}
+            // In numbered menus these are choices.
+            Item::Line | Item::Does { .. } => {}
         }
     }
 }

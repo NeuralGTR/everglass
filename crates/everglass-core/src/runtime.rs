@@ -24,7 +24,7 @@ use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Side, Source,
 use crate::film::Film;
 use crate::input::{Input, Key, Mods, WheelUnit};
 use crate::language::{choose_language, reads_right_to_left};
-use crate::menu::{FileAsk, Menu, Tray, Window};
+use crate::menu::{AppMenu, Chosen, Does, FileAsk, Menu, Numbered, Tray, Window};
 use crate::motion::{Offset, Spring};
 use crate::page::{self, Page, Place};
 use crate::pen::Pen;
@@ -325,6 +325,10 @@ pub trait Drive {
     fn take_opened(&mut self) -> Vec<String>;
     /// Whether the app wants to end.
     fn quitting(&self) -> bool;
+    /// Whether the app asked, since the last time, for its first window to be shown in front (true) or hidden.
+    fn take_shown(&mut self) -> Option<bool>;
+    /// What the menus asked of the window in front or of the app as a whole, once.
+    fn take_does(&mut self) -> Vec<Does>;
     /// What the mouse pointer should look like.
     fn pointer(&mut self) -> Pointer;
     /// Notifications to show, once.
@@ -333,10 +337,16 @@ pub trait Drive {
     fn asked_files(&self) -> Option<FileAsk>;
     /// Answers [`asked_files`](Self::asked_files); none cancels.
     fn answer_files(&mut self, files: Vec<PathBuf>);
-    /// The menu bar, with a number for each choice.
+    /// The menu bar, with a number for each choice. The first is [`app_menu`](Self::app_menu) when that has items.
     fn menus(&self) -> Vec<Menu<usize>>;
-    /// Chooses the menu item with this number.
-    fn choose(&mut self, item: usize);
+    /// The menu with the app's name, with the numbers its items have in [`menus`](Self::menus).
+    fn app_menu(&self) -> AppMenu<usize>;
+    /// Chooses the menu item with this number, in the window in front. Some items press a key: then this gives the key, to
+    /// be handed to [`handle`](Self::handle).
+    #[must_use]
+    fn choose(&mut self, item: usize) -> Option<Input>;
+    /// What the app's icon in the Dock says.
+    fn badge(&self) -> Option<String>;
     /// The icon in the tray, with a number for each choice of its menu.
     fn tray(&self) -> Option<Tray<usize>>;
     /// Chooses the item of the tray's menu with this number.
@@ -383,6 +393,8 @@ pub trait Drive {
     fn take_spelling(&mut self) -> Vec<SpellAsk>;
     /// The misspelled words of a text, or what may have been meant by a word.
     fn learn_spelling(&mut self, ask: SpellAsk, answer: Vec<String>);
+    /// The user wants to quit. False when the app has something to ask first, or something else to do.
+    fn ask_quit(&mut self) -> bool;
     /// Shows what is under the pointer: its box, its name and the code that made it.
     fn set_inspect(&mut self, on: bool);
     /// Whether what is under the pointer is shown.
@@ -468,6 +480,9 @@ pub struct Runtime<A: App> {
     keeps: Vec<usize>,
     /// The surroundings changed, so nothing is as it was.
     changed: bool,
+    /// The menu bar that waits is shown, and where the keyboard was before.
+    bar_shown: bool,
+    before_bar: Option<u64>,
     pub(crate) spelling: Spelling,
 }
 
@@ -563,6 +578,8 @@ impl<A: App> Runtime<A> {
             any_open: false,
             keeps: Vec::new(),
             changed: false,
+            bar_shown: false,
+            before_bar: None,
             spelling: Default::default(),
         }
     }
@@ -894,13 +911,19 @@ impl<A: App> Runtime<A> {
     /// What the app shows, below its menu bar when it draws that itself.
     fn root(&self) -> El<A::Msg> {
         let shared = self.shared.borrow();
-        let menus = if self.env.menu_bar && self.env.window.is_empty() { shared.app.menus() } else { Vec::new() };
+        let ours = self.env.menu_bar && self.env.window.is_empty();
+        let menus = if ours { all_menus(&shared.app) } else { Vec::new() };
         if menus.is_empty() {
             return shared.app.view(&self.env);
         }
-        let bar = crate::ui::menu_bar(&self.env.theme, menus);
         let mut below = self.env.clone();
-        below.size.height = (below.size.height - f64::from(crate::ui::BAR)).max(1.0);
+        // Away or not, the view stays in the same place among the elements, and so keeps what was typed and scrolled.
+        let bar = if self.bar_shown || !shared.app.menu_bar_waits() {
+            below.size.height = (below.size.height - f64::from(crate::ui::BAR)).max(1.0);
+            crate::ui::menu_bar(&self.env.theme, menus)
+        } else {
+            crate::el::row().fixed()
+        };
         let view = shared.app.view(&below).h(below.size.height as f32).w_full().fixed();
         crate::el::col().align(crate::el::Align::Stretch).child(bar).child(view)
     }
@@ -2083,6 +2106,9 @@ impl<A: App> Runtime<A> {
                 }
             }
         }
+        if self.env.menu_bar && mods == Mods::default() && self.key_in_bar(&key) {
+            return;
+        }
         let on = self.focused.and_then(|id| self.index(id));
         match key {
             Key::Tab if !mods.ctrl && !mods.meta && !mods.alt => {
@@ -2577,6 +2603,13 @@ pub(crate) fn fill_with(c: &mut Drawing, rect: Rect, radius: impl Into<RoundedRe
     c.push(Op::Fill { rect, radius: radius.into(), paint: Paint::Solid(color) });
 }
 
+/// The menu bar of an app where the system has no menu with the app's name.
+fn all_menus<A: App>(app: &A) -> Vec<Menu<A::Msg>> {
+    let AppMenu { title, items, .. } = app.app_menu();
+    let own = (!items.is_empty()).then_some(Menu { title, items });
+    own.into_iter().chain(app.menus()).collect()
+}
+
 /// Larger or smaller, around a point that stays where it is.
 fn about(middle: Point, scale: f64) -> Affine {
     Affine::translate(middle.to_vec2()) * Affine::scale(scale) * Affine::translate(-middle.to_vec2())
@@ -2677,124 +2710,27 @@ impl<A: App> Drive for Runtime<A> {
 
     fn handle(&mut self, input: Input) {
         self.refresh();
-        match input {
-            Input::Global(keys) => {
-                let m = self.shared.borrow().app.global_keys().into_iter().find(|(k, _)| *k == keys);
-                m.into_iter().for_each(|(_, m)| self.send(m));
-            }
-            Input::Opened(words) => {
-                let m = self.shared.borrow().app.opened(&words);
-                m.into_iter().for_each(|m| self.send(m));
-            }
-            Input::Move(p) => self.moved(p),
-            Input::Leave => {
-                self.pointer = None;
-                self.hover = None;
-                self.redraw = true;
-                self.retarget();
-                self.hover_changed();
-            }
-            Input::Down { at, clicks, mods } => {
-                self.pointer = Some(at);
-                self.down_mods = mods;
-                self.down(at, clicks, mods.shift);
-                self.refresh();
-                self.retarget();
-            }
-            Input::Up(at) => {
-                if self.let_go() {
-                    self.hover = self.hit(at).map(|i| self.nodes[i].id);
-                    self.refresh();
-                    self.retarget();
-                    return;
-                }
-                self.drag(at, Phase::End);
-                if let Some(s) = &mut self.selected {
-                    s.dragging = false;
-                }
-                if let Some(id) = self.link_down.take().filter(|id| self.link_at(at) == Some(*id)) {
-                    self.follow_link(id);
-                }
-                let pressed = self.pressed.take();
-                self.hover = self.hit(at).map(|i| self.nodes[i].id);
-                self.redraw = true;
-                if let Some(i) = pressed.filter(|id| self.hover_within(*id)).and_then(|id| self.index(id)) {
-                    self.press_with(i, self.down_mods);
-                }
-                self.refresh();
-                self.retarget();
-            }
-            Input::Context(at) => {
-                let owner = self.hit(at).and_then(|i| self.up(i, |n| n.el.popup.as_ref().is_some_and(|p| p.context) && !n.disabled));
-                self.close_popups();
-                if let Some(i) = owner {
-                    self.toggle_popup(self.nodes[i].id, Some(at));
-                } else {
-                    self.text_menu_at(at);
-                }
-                self.refresh();
-            }
-            Input::Zoom { at, by } => {
-                if let Some(i) = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_zoom.is_some() && !n.disabled))
-                    && let Some(f) = self.nodes[i].el.on_zoom.clone()
-                {
-                    let part = self.part(i, at);
-                    self.send(f(Zoom { by, part }));
-                }
-            }
-            Input::Drop { at, files } => {
-                let f = self.taker(at).and_then(|i| self.nodes[i].el.on_drop.clone());
-                self.hold_over(None);
-                if let Some(f) = f {
-                    self.send(f(files));
-                }
-            }
-            Input::Over(at) => self.hold_over(self.taker(at)),
-            Input::OverEnd => self.hold_over(None),
-            Input::PasteThing(p) => {
-                if let Some(f) = self.paster().and_then(|i| self.nodes[i].el.on_paste.clone()) {
-                    self.send(f(p));
-                }
-            }
-            Input::Wheel { at, by, unit } => {
-                let by = if unit == WheelUnit::Lines { by * 40.0 } else { by };
-                if by.x.abs() > by.y.abs() {
-                    let can = |i: usize| self.scroll_x_of(i).is_some_and(|(x, most)| if by.x < 0.0 { x > 0.0 } else { x < most });
-                    let mut to = self.hit(at);
-                    while let Some(i) = to.filter(|i| !can(*i)) {
-                        to = self.nodes[i].parent;
-                    }
-                    if let Some((i, (x, _))) = to.and_then(|i| Some((i, self.scroll_x_of(i)?))) {
-                        self.scroll_x_to(i, x + by.x);
-                    }
-                    return;
-                }
-                // The innermost box that can still go that way.
-                let can = |i: usize| self.scroll_of(i).is_some_and(|(y, most)| if by.y < 0.0 { y > 0.0 } else { y < most });
-                let mut to = self.hit(at);
-                while let Some(i) = to.filter(|i| !can(*i)) {
-                    to = self.nodes[i].parent;
-                }
-                if let Some((i, (y, _))) = to.and_then(|i| Some((i, self.scroll_of(i)?))) {
-                    self.scroll_to(i, y + by.y);
-                }
-            }
-            Input::Key { key, mods } => self.key(key, mods),
-            Input::Text(t) => self.type_text(&t, true),
-            Input::Paste(t) => self.type_text(&t.replace("\r\n", "\n"), false),
-            Input::Preedit(t) => {
-                if let Some(s) = self.editor().and_then(|i| self.states.get_mut(&self.nodes[i].id)) {
-                    (s.code.composing, s.code.follow) = (t.clone(), true);
-                    self.dirty = true;
-                }
-                if let Some(i) = self.field()
-                    && let Kind::Input { value, .. } = &self.nodes[i].el.kind
-                    && let Some(s) = self.states.get_mut(&self.nodes[i].id)
-                {
-                    s.edit.compose(value, t);
-                    self.dirty = true;
-                }
-            }
+        if !self.env.menu_bar {
+            return self.take_input(input);
+        }
+        let (was, inside, open) = (self.focused, self.in_bar(), self.bar_open());
+        let elsewhere = match &input {
+            Input::Down { at, .. } => at.y > f64::from(crate::ui::BAR),
+            Input::Key { key, .. } => *key == Key::Escape,
+            _ => false,
+        };
+        self.take_input(input);
+        self.refresh();
+        // An open menu without a choice in it that has the keyboard is still the bar.
+        if !inside && !open && self.in_bar() {
+            self.before_bar = was;
+        }
+        // Once something was chosen the keyboard is back where it was, and a bar that waits goes.
+        if open && !self.bar_open() {
+            self.leave_bar();
+        }
+        if self.bar_shown && !self.bar_open() && (open || elsewhere) {
+            self.show_bar(false);
         }
     }
 
@@ -3142,25 +3078,43 @@ impl<A: App> Drive for Runtime<A> {
     }
 
     fn menus(&self) -> Vec<Menu<usize>> {
-        crate::menu::numbered(self.shared.borrow().app.menus()).0
+        crate::menu::numbered(all_menus(&self.shared.borrow().app)).0
     }
 
-    fn choose(&mut self, item: usize) {
-        let m = crate::menu::numbered(self.shared.borrow().app.menus()).1.into_iter().nth(item);
-        if let Some((m, true, _)) = m {
-            self.send(m);
-        }
+    fn app_menu(&self) -> AppMenu<usize> {
+        let AppMenu { title, items, version, about, services, hide, hide_others, show_all, quit } = self.shared.borrow().app.app_menu();
+        let items = crate::menu::numbered(vec![Menu { title: String::new(), items }]).0.remove(0).items;
+        AppMenu { title, items, version, about, services, hide, hide_others, show_all, quit }
+    }
+
+    fn badge(&self) -> Option<String> {
+        self.shared.borrow().app.badge()
+    }
+
+    fn take_shown(&mut self) -> Option<bool> {
+        self.take_effects(|e| if let Effect::Show(yes) = e { Ok(yes) } else { Err(e) }).pop()
+    }
+
+    fn take_does(&mut self) -> Vec<Does> {
+        self.take_effects(|e| if let Effect::System(d) = e { Ok(d) } else { Err(e) })
+    }
+
+    fn choose(&mut self, item: usize) -> Option<Input> {
+        let chosen = crate::menu::numbered(all_menus(&self.shared.borrow().app)).1.into_iter().nth(item);
+        self.chosen(chosen?)
     }
 
     fn tray(&self) -> Option<Tray<usize>> {
         let t = self.shared.borrow().app.tray()?;
-        Some(Tray { icon: t.icon, tooltip: t.tooltip, menu: crate::menu::numbered(vec![t.menu]).0.pop()? })
+        Some(Tray { icon: t.icon, tooltip: t.tooltip, shape: t.shape, menu: crate::menu::numbered(vec![t.menu]).0.pop()? })
     }
 
     fn choose_tray(&mut self, item: usize) {
         let menu = self.shared.borrow().app.tray().map(|t| t.menu);
-        if let Some((m, true, _)) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item) {
-            self.send(m);
+        if let Some(c) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item)
+            && let Some(input) = self.chosen(c)
+        {
+            self.handle(input);
         }
     }
 
@@ -3231,6 +3185,12 @@ impl<A: App> Drive for Runtime<A> {
         m.into_iter().for_each(|m| self.send(m));
         ends
     }
+    fn ask_quit(&mut self) -> bool {
+        let m = self.shared.borrow().app.leaving();
+        let ends = m.is_none();
+        m.into_iter().for_each(|m| self.send(m));
+        ends
+    }
     fn selects(&mut self, at: Point) -> bool {
         self.refresh();
         self.hit(at).is_some_and(|i| self.selectable(i))
@@ -3283,15 +3243,223 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// Does what an input is for.
+    fn take_input(&mut self, input: Input) {
+        match input {
+            Input::Alt => self.show_bar(!self.bar_shown),
+            Input::Global(keys) => {
+                let m = self.shared.borrow().app.global_keys().into_iter().find(|(k, _)| *k == keys);
+                m.into_iter().for_each(|(_, m)| self.send(m));
+            }
+            Input::Opened(words) => {
+                let m = self.shared.borrow().app.opened(&words);
+                m.into_iter().for_each(|m| self.send(m));
+            }
+            Input::Move(p) => self.moved(p),
+            Input::Leave => {
+                self.pointer = None;
+                self.hover = None;
+                self.redraw = true;
+                self.retarget();
+                self.hover_changed();
+            }
+            Input::Down { at, clicks, mods } => {
+                self.pointer = Some(at);
+                self.down_mods = mods;
+                self.down(at, clicks, mods.shift);
+                self.refresh();
+                self.retarget();
+            }
+            Input::Up(at) => {
+                if self.let_go() {
+                    self.hover = self.hit(at).map(|i| self.nodes[i].id);
+                    self.refresh();
+                    self.retarget();
+                    return;
+                }
+                self.drag(at, Phase::End);
+                if let Some(s) = &mut self.selected {
+                    s.dragging = false;
+                }
+                if let Some(id) = self.link_down.take().filter(|id| self.link_at(at) == Some(*id)) {
+                    self.follow_link(id);
+                }
+                let pressed = self.pressed.take();
+                self.hover = self.hit(at).map(|i| self.nodes[i].id);
+                self.redraw = true;
+                if let Some(i) = pressed.filter(|id| self.hover_within(*id)).and_then(|id| self.index(id)) {
+                    self.press_with(i, self.down_mods);
+                }
+                self.refresh();
+                self.retarget();
+            }
+            Input::Context(at) => {
+                let owner = self.hit(at).and_then(|i| self.up(i, |n| n.el.popup.as_ref().is_some_and(|p| p.context) && !n.disabled));
+                self.close_popups();
+                if let Some(i) = owner {
+                    self.toggle_popup(self.nodes[i].id, Some(at));
+                } else {
+                    self.text_menu_at(at);
+                }
+                self.refresh();
+            }
+            Input::Zoom { at, by } => {
+                if let Some(i) = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_zoom.is_some() && !n.disabled))
+                    && let Some(f) = self.nodes[i].el.on_zoom.clone()
+                {
+                    let part = self.part(i, at);
+                    self.send(f(Zoom { by, part }));
+                }
+            }
+            Input::Drop { at, files } => {
+                let f = self.taker(at).and_then(|i| self.nodes[i].el.on_drop.clone());
+                self.hold_over(None);
+                if let Some(f) = f {
+                    self.send(f(files));
+                }
+            }
+            Input::Over(at) => self.hold_over(self.taker(at)),
+            Input::OverEnd => self.hold_over(None),
+            Input::PasteThing(p) => {
+                if let Some(f) = self.paster().and_then(|i| self.nodes[i].el.on_paste.clone()) {
+                    self.send(f(p));
+                }
+            }
+            Input::Wheel { at, by, unit } => {
+                let by = if unit == WheelUnit::Lines { by * 40.0 } else { by };
+                if by.x.abs() > by.y.abs() {
+                    let can = |i: usize| self.scroll_x_of(i).is_some_and(|(x, most)| if by.x < 0.0 { x > 0.0 } else { x < most });
+                    let mut to = self.hit(at);
+                    while let Some(i) = to.filter(|i| !can(*i)) {
+                        to = self.nodes[i].parent;
+                    }
+                    if let Some((i, (x, _))) = to.and_then(|i| Some((i, self.scroll_x_of(i)?))) {
+                        self.scroll_x_to(i, x + by.x);
+                    }
+                    return;
+                }
+                // The innermost box that can still go that way.
+                let can = |i: usize| self.scroll_of(i).is_some_and(|(y, most)| if by.y < 0.0 { y > 0.0 } else { y < most });
+                let mut to = self.hit(at);
+                while let Some(i) = to.filter(|i| !can(*i)) {
+                    to = self.nodes[i].parent;
+                }
+                if let Some((i, (y, _))) = to.and_then(|i| Some((i, self.scroll_of(i)?))) {
+                    self.scroll_to(i, y + by.y);
+                }
+            }
+            Input::Key { key, mods } => self.key(key, mods),
+            Input::Text(t) => self.type_text(&t, true),
+            Input::Paste(t) => self.type_text(&t.replace("\r\n", "\n"), false),
+            Input::Preedit(t) => {
+                if let Some(s) = self.editor().and_then(|i| self.states.get_mut(&self.nodes[i].id)) {
+                    (s.code.composing, s.code.follow) = (t.clone(), true);
+                    self.dirty = true;
+                }
+                if let Some(i) = self.field()
+                    && let Kind::Input { value, .. } = &self.nodes[i].el.kind
+                    && let Some(s) = self.states.get_mut(&self.nodes[i].id)
+                {
+                    s.edit.compose(value, t);
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
     /// A shortcut from the menu bar.
     fn key_in_menus(&mut self, key: &Key, mods: Mods) -> bool {
-        let items = crate::menu::numbered(self.shared.borrow().app.menus()).1;
+        let items = crate::menu::numbered(all_menus(&self.shared.borrow().app)).1;
         let hit = items
             .into_iter()
+            // A key for text that no text took does nothing here either.
+            .filter(|(c, ..)| !matches!(c, Chosen::Does(d) if d.stroke().is_some()))
             .find(|(_, enabled, keys)| *enabled && keys.as_deref().and_then(Key::parse).is_some_and(|k| k == (key.clone(), mods)));
-        let Some((m, ..)) = hit else { return false };
-        self.send(m);
+        let Some(hit) = hit else { return false };
+        self.chosen(hit);
         true
+    }
+
+    /// Does what a choice leads to, or gives the key that does.
+    fn chosen(&mut self, (what, enabled, _): Numbered<A::Msg>) -> Option<Input> {
+        match what {
+            _ if !enabled => {}
+            Chosen::Message(m) => self.send(m),
+            Chosen::Does(d) => match d.stroke() {
+                Some(input) => return Some(input),
+                None => self.effect(Effect::System(d)),
+            },
+        }
+        None
+    }
+
+    pub(crate) fn does(&mut self, what: Does) {
+        if let Some(input) = self.chosen((Chosen::Does(what), true, None)) {
+            self.handle(input);
+        }
+    }
+
+    /// The items of the menu bar that is drawn.
+    fn bar_items(&self) -> impl Iterator<Item = &Node<A::Msg>> {
+        let bar = self.nodes.iter().position(|n| n.el.key.as_deref() == Some("menu-bar"));
+        self.nodes.iter().filter(move |n| bar.is_some() && n.parent == bar && n.el.popup.is_some())
+    }
+
+    /// Whether a menu of the bar is open.
+    fn bar_open(&self) -> bool {
+        self.bar_items().any(|n| self.states.get(&n.id).is_some_and(|s| s.open.is_some()))
+    }
+
+    /// Whether the keyboard is in the bar or one of its menus.
+    fn in_bar(&self) -> bool {
+        let on = self.focused.and_then(|id| self.index(id));
+        on.is_some_and(|i| self.up(i, |n| n.el.key.as_deref() == Some("menu-bar")).is_some())
+    }
+
+    /// Puts the keyboard back where it was before it went to the bar.
+    pub(crate) fn leave_bar(&mut self) {
+        if self.in_bar() {
+            self.focused = self.before_bar.take();
+            self.redraw = true;
+        }
+    }
+
+    /// Goes along the bar with the arrows, or opens a menu of it.
+    fn key_in_bar(&mut self, key: &Key) -> bool {
+        if self.bar_open() {
+            return false;
+        }
+        let items: Vec<u64> = self.bar_items().map(|n| n.id).collect();
+        let Some(at) = items.iter().position(|id| Some(*id) == self.focused) else { return false };
+        let on = (*key == Key::Right) != self.env.right_to_left;
+        match key {
+            Key::Left | Key::Right => self.focus_by_key(items[(at + if on { 1 } else { items.len() - 1 }) % items.len()]),
+            Key::Down => match self.index(items[at]) {
+                Some(i) => self.press_with(i, Mods::default()),
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Shows a menu bar that waits, with the keyboard on it, or takes it away again.
+    fn show_bar(&mut self, yes: bool) {
+        if !yes && !self.bar_shown || yes && !(self.env.menu_bar && self.shared.borrow().app.menu_bar_waits()) {
+            return;
+        }
+        if !yes {
+            self.leave_bar();
+        }
+        self.dirty = true;
+        self.bar_shown = yes;
+        if yes {
+            self.refresh();
+            let first = self.bar_items().next().map(|n| n.id);
+            if let Some(id) = first {
+                self.focus_by_key(id);
+            }
+        }
     }
 }
 

@@ -18,5 +18,6 @@ chapters! {
     accessibility "docs/guide/accessibility.md"
     testing "docs/guide/testing.md"
     agents "docs/guide/agents.md"
+    desktop "docs/guide/desktop.md"
     packaging "docs/guide/packaging.md"
 }

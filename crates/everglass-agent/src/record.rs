@@ -41,6 +41,7 @@ impl Recorder {
         };
         let field = nodes.iter().find(|n| n.focused && n.takes_text);
         match input {
+            Input::Alt => self.write(Step::Alt)?,
             Input::Down { at, mods, .. } => {
                 self.mods = *mods;
                 self.down = user(app, *at).map(|n| {

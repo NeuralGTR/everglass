@@ -8,8 +8,12 @@ use crate::Event;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod real {
+    #[cfg(target_os = "macos")]
+    use everglass_core::AppMenu;
     use everglass_core::{FileKind, Item, Menu, Tray};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+    #[cfg(target_os = "macos")]
+    use tray_icon::menu::AboutMetadata;
     use tray_icon::menu::{
         CheckMenuItem, IsMenuItem, Menu as Bar, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator,
     };
@@ -20,7 +24,9 @@ mod real {
     pub(crate) struct Desktop {
         proxy: EventLoopProxy<Event>,
         #[cfg(target_os = "macos")]
-        bar: Option<(Vec<Menu<usize>>, Bar)>,
+        bar: Option<(Vec<Menu<usize>>, AppMenu<usize>, Bar)>,
+        #[cfg(target_os = "macos")]
+        badge: Option<String>,
         tray: Option<(Tray<usize>, TrayIcon)>,
         /// The keys that work everywhere, and what the system knows them by. Made when the app first has some.
         keys: Option<(Vec<String>, GlobalHotKeyManager, Vec<HotKey>)>,
@@ -47,6 +53,8 @@ mod real {
                 proxy,
                 #[cfg(target_os = "macos")]
                 bar: None,
+                #[cfg(target_os = "macos")]
+                badge: None,
                 tray: None,
                 keys: None,
                 asking: false,
@@ -57,9 +65,14 @@ mod real {
         pub fn follow(&mut self, name: &str, app: &mut dyn Drive, window: &Window) {
             #[cfg(target_os = "macos")]
             {
-                let menus = app.menus();
-                if self.bar.as_ref().is_none_or(|b| b.0 != menus) {
-                    self.bar = mac_bar(name, &menus).map(|bar| (menus, bar));
+                let (menus, own) = (app.menus(), app.app_menu());
+                if self.bar.as_ref().is_none_or(|b| b.0 != menus || b.1 != own) {
+                    self.bar = mac_bar(name, &menus, &own).map(|bar| (menus, own, bar));
+                }
+                let badge = app.badge();
+                if self.badge != badge {
+                    crate::system::badge(badge.as_deref());
+                    self.badge = badge;
                 }
             }
             self.follow_keys(app.global_keys());
@@ -155,6 +168,8 @@ mod real {
     fn fill(items: &[Item<usize>], before: &str, add: &mut dyn FnMut(&dyn IsMenuItem) -> Option<()>) -> Option<()> {
         for i in items {
             match i {
+                // The runtime made a choice with a number of it.
+                Item::Does { .. } => {}
                 Item::Line => add(&PredefinedMenuItem::separator())?,
                 Item::More(m) => add(&submenu(m, before)?)?,
                 Item::Choice { label, keys, message, enabled, checked } => {
@@ -176,31 +191,42 @@ mod real {
         let small = t.icon.at_width(32.0);
         // The system takes colours that alpha hasn't been worked into.
         let icon = Icon::from_rgba(small.plain_pixels(), small.width(), small.height()).ok()?;
-        TrayIconBuilder::new().with_id(name).with_tooltip(&t.tooltip).with_icon(icon).with_menu(Box::new(menu)).build().ok()
+        let tray = TrayIconBuilder::new().with_id(name).with_tooltip(&t.tooltip).with_menu(Box::new(menu));
+        #[cfg(target_os = "macos")]
+        if t.shape {
+            return tray.with_icon_templated(icon).build().ok();
+        }
+        tray.with_icon(icon).build().ok()
     }
 
-    /// The app's menus between the ones every Mac app has.
+    /// The app's menus after the one that every Mac app has.
     #[cfg(target_os = "macos")]
-    fn mac_bar(name: &str, menus: &[Menu<usize>]) -> Option<Bar> {
+    fn mac_bar(name: &str, menus: &[Menu<usize>], own: &AppMenu<usize>) -> Option<Bar> {
         let bar = Bar::new();
-        let own = Submenu::with_items(
-            name,
-            true,
-            &[
-                &PredefinedMenuItem::about(None, None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::services(None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::hide(None),
-                &PredefinedMenuItem::hide_others(None),
-                &PredefinedMenuItem::show_all(None),
-                &PredefinedMenuItem::separator(),
-                // Ours, so that the app is asked first.
-                &MenuItem::with_id("quit", format!("Quit {name}"), true, accelerator("primary+q")),
-            ],
-        )
-        .ok()?;
-        bar.append(&own).ok()?;
+        let words = |w: &str| w.replace("{name}", name);
+        let first = Submenu::new(name, true);
+        let line = || first.append(&PredefinedMenuItem::separator()).ok();
+        let about = AboutMetadata { name: Some(name.to_owned()), version: own.version.clone(), ..AboutMetadata::default() };
+        first.append(&PredefinedMenuItem::about(Some(&words(&own.about)), Some(about))).ok()?;
+        line()?;
+        // The runtime has them as the first menu, for systems that have no such menu.
+        let menus = if own.items.is_empty() {
+            menus
+        } else {
+            let (items, rest) = menus.split_first()?;
+            fill(&items.items, "", &mut |i| first.append(i).ok())?;
+            line()?;
+            rest
+        };
+        first.append(&PredefinedMenuItem::services(Some(&words(&own.services)))).ok()?;
+        line()?;
+        first.append(&PredefinedMenuItem::hide(Some(&words(&own.hide)))).ok()?;
+        first.append(&PredefinedMenuItem::hide_others(Some(&words(&own.hide_others)))).ok()?;
+        first.append(&PredefinedMenuItem::show_all(Some(&words(&own.show_all)))).ok()?;
+        line()?;
+        // Ours, so that the app is asked first.
+        first.append(&MenuItem::with_id("quit", words(&own.quit), true, accelerator("primary+q"))).ok()?;
+        bar.append(&first).ok()?;
         for m in menus {
             bar.append(&submenu(m, "")?).ok()?;
         }
