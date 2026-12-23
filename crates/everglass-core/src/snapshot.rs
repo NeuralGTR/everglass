@@ -189,6 +189,9 @@ impl std::fmt::Display for NodeInfo {
         if self.waits {
             marks.push("seen when the pointer is near".to_owned());
         }
+        if !self.misspelled.is_empty() {
+            marks.push(format!("misspelled: {}", self.misspelled.join(", ")));
+        }
         if self.focused {
             marks.push("focused".to_owned());
         }
@@ -326,6 +329,10 @@ impl<A: App> Runtime<A> {
             },
             hint: n.el.tooltip.clone(),
             link: None,
+            misspelled: match &n.el.kind {
+                Kind::Input { value, .. } => n.wrong.iter().map(|w| value[w.clone()].to_owned()).collect(),
+                _ => Vec::new(),
+            },
         }
     }
 }

@@ -30,6 +30,7 @@ use crate::page::{self, Page, Place};
 use crate::pen::Pen;
 use crate::popup::{Open, Tip};
 use crate::select::{Link, Selected};
+use crate::spell::{SpellAsk, Spelling, marked};
 use crate::text::{Ask, TextEngine, TextLayout};
 
 pub(crate) struct Node<M> {
@@ -64,6 +65,8 @@ pub(crate) struct Node<M> {
     pub links: Vec<Link>,
     /// What an input method is writing in it.
     composing: Option<(std::ops::Range<usize>, String)>,
+    /// The misspelled words of a field.
+    pub wrong: Vec<std::ops::Range<usize>>,
     /// The number of how its text looks, for text and fields.
     words: u64,
     layout: NodeId,
@@ -245,6 +248,8 @@ pub struct NodeInfo {
     pub hint: Option<String>,
     /// The address a link leads to.
     pub link: Option<String>,
+    /// The words of a field that are marked as misspelled.
+    pub misspelled: Vec<String>,
 }
 
 impl NodeInfo {
@@ -372,6 +377,12 @@ pub trait Drive {
     fn open_window(&self, key: &str, env: Env) -> Box<dyn Drive>;
     /// The user closed the window with this key.
     fn close_window(&mut self, key: &str);
+    /// Whether someone answers [`take_spelling`](Self::take_spelling). Without that no word is marked.
+    fn set_spelling(&mut self, on: bool);
+    /// What to look up in a dictionary, once each. Give what was found to [`learn_spelling`](Self::learn_spelling).
+    fn take_spelling(&mut self) -> Vec<SpellAsk>;
+    /// The misspelled words of a text, or what may have been meant by a word.
+    fn learn_spelling(&mut self, ask: SpellAsk, answer: Vec<String>);
     /// Shows what is under the pointer: its box, its name and the code that made it.
     fn set_inspect(&mut self, on: bool);
     /// Whether what is under the pointer is shown.
@@ -457,6 +468,7 @@ pub struct Runtime<A: App> {
     keeps: Vec<usize>,
     /// The surroundings changed, so nothing is as it was.
     changed: bool,
+    pub(crate) spelling: Spelling,
 }
 
 struct Inherit {
@@ -551,6 +563,7 @@ impl<A: App> Runtime<A> {
             any_open: false,
             keeps: Vec::new(),
             changed: false,
+            spelling: Default::default(),
         }
     }
 
@@ -619,6 +632,7 @@ impl<A: App> Runtime<A> {
             self.leave_fields();
             let suggesting = self.suggester().map(|i| self.nodes[i].id);
             self.dirty |= std::mem::replace(&mut self.suggesting, suggesting) != suggesting;
+            self.dirty |= self.follow_typing();
             let version = self.shared.borrow().version;
             if !self.dirty && version == self.version {
                 self.tell_selected();
@@ -1152,6 +1166,7 @@ impl<A: App> Runtime<A> {
             popup_of: None,
             links: Vec::new(),
             composing,
+            wrong: Vec::new(),
             words: 0,
             layout: NodeId::from(0u64),
             many: 1,
@@ -1287,6 +1302,9 @@ impl<A: App> Runtime<A> {
     /// Finds the layout an element had before, and marks it only when something about it changed: what is left alone
     /// doesn't have to be laid out again.
     fn keep_layout(&mut self, index: usize) {
+        if self.nodes[index].el.spelled.is_some() {
+            self.nodes[index].wrong = self.misspelled(index);
+        }
         let ids = if self.nodes[index].children.is_empty() { Vec::new() } else { self.inside(index) };
         let n = &self.nodes[index];
         let leaf = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. } | Kind::Code { .. } | Kind::Image { .. }) && ids.is_empty();
@@ -2615,7 +2633,8 @@ pub(crate) fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
         Kind::Input { value, .. } => {
             let parts = n.el.parts.as_ref().map(|f| f(value));
             let whole = |p: &Vec<Span>| p.iter().flat_map(|s| s.text.bytes()).eq(value.bytes());
-            (Cow::Owned(parts.filter(whole).unwrap_or_else(|| vec![Span::new(value)])), n.color)
+            let parts = parts.filter(whole).unwrap_or_else(|| vec![Span::new(value)]);
+            (Cow::Owned(if n.wrong.is_empty() { parts } else { marked(parts, &n.wrong, env.theme.danger) }), n.color)
         }
         _ => (Cow::Borrowed(&[][..]), n.color),
     };
@@ -2857,7 +2876,13 @@ impl<A: App> Drive for Runtime<A> {
             // A little late, so that the frame has changed by then.
             Some(self.now + next + 0.001)
         });
-        s.timers.iter().map(|t| t.at).chain(films).chain(self.tip.as_ref().and_then(Tip::due)).min_by(f64::total_cmp)
+        s.timers
+            .iter()
+            .map(|t| t.at)
+            .chain(films)
+            .chain(self.tip.as_ref().and_then(Tip::due))
+            .chain(self.spelling_due())
+            .min_by(f64::total_cmp)
     }
 
     fn animating(&mut self) -> bool {
@@ -3060,6 +3085,16 @@ impl<A: App> Drive for Runtime<A> {
     fn takes_things(&mut self) -> bool {
         self.refresh();
         self.paster().is_some()
+    }
+
+    fn set_spelling(&mut self, on: bool) {
+        self.turn_spelling(on);
+    }
+    fn take_spelling(&mut self) -> Vec<SpellAsk> {
+        self.asked_spelling()
+    }
+    fn learn_spelling(&mut self, ask: SpellAsk, answer: Vec<String>) {
+        self.told_spelling(ask, answer);
     }
 
     fn take_opened(&mut self) -> Vec<String> {

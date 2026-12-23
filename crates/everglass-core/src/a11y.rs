@@ -43,8 +43,10 @@ impl<A: App> Runtime<A> {
                 a.add_action(Action::Increment);
                 a.add_action(Action::Decrement);
             }
-            if let Some(h) = info.hint {
-                a.set_description(h);
+            let wrong = (!info.misspelled.is_empty()).then(|| format!("Misspelled: {}", info.misspelled.join(", ")));
+            let about: Vec<String> = info.hint.into_iter().chain(wrong).collect();
+            if !about.is_empty() {
+                a.set_description(about.join(". "));
             }
             if n.el.popup.as_ref().is_some_and(|p| !p.context) {
                 a.set_has_popup(HasPopup::Menu);

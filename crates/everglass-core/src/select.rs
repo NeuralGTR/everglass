@@ -415,6 +415,7 @@ impl<A: App> Runtime<A> {
                 range: None,
                 lines: None,
                 hint: None,
+                misspelled: Vec::new(),
                 link: Some(l.url.clone()),
             }
         };

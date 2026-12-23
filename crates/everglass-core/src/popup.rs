@@ -169,10 +169,13 @@ impl<A: App> Runtime<A> {
             line.act = Some(act);
             line
         };
+        let instead = self.instead(id);
         crate::ui::menu(&self.env.theme)
             .layer()
             .key("text-menu")
             .min_w(140.0)
+            .children(instead.iter().enumerate().map(|(n, word)| line(Act::Instead(n), word, true)))
+            .maybe((!instead.is_empty()).then(|| crate::ui::divider(&self.env.theme)))
             .maybe((writes && !secret).then(|| line(Act::Cut, &words.cut, some)))
             .maybe((!secret).then(|| line(Act::Copy, &words.copy, some)))
             .maybe((writes || el.on_text.is_some()).then(|| line(Act::Paste, &words.paste, true)))
@@ -210,6 +213,7 @@ impl<A: App> Runtime<A> {
             },
         };
         self.redraw = true;
+        self.ask_instead(i);
         self.toggle_popup(self.nodes[i].id, Some(at));
     }
 
@@ -227,6 +231,10 @@ impl<A: App> Runtime<A> {
             Act::Copy => "primary+c",
             Act::Paste => "primary+v",
             Act::All => "primary+a",
+            Act::Instead(n) => {
+                let word = self.focused.and_then(|id| self.instead(id).get(n).cloned());
+                return word.into_iter().for_each(|w| self.handle(Input::Text(w)));
+            }
         };
         if let Some((key, mods)) = Key::parse(keys) {
             self.handle(Input::Key { key, mods });

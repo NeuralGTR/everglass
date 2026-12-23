@@ -33,6 +33,7 @@ mod popup;
 mod runtime;
 mod select;
 mod snapshot;
+mod spell;
 mod table;
 mod tabs;
 mod text;
@@ -62,6 +63,7 @@ pub use pen::Pen;
 pub use peniko::Color;
 pub use runtime::{Drive, NodeInfo, Runtime};
 pub use snapshot::Change;
+pub use spell::{SpellAsk, spelled_words};
 pub use text::find_fonts;
 pub use theme::{Theme, contrast, over};
 #[cfg(feature = "languages")]

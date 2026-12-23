@@ -1,4 +1,5 @@
 use everglass::agent::Session;
+use everglass::{Input, Point};
 
 fn app() -> Session {
     everglass::test(chat::Chat::default())
@@ -60,4 +61,35 @@ fn a_phone_gets_a_drawer() {
 fn it_passes_the_audit_everywhere() {
     let found = app().audit_everywhere();
     assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn misspelled_words_are_marked_and_put_right() {
+    let mut s = app();
+    s.dictionary(|word, language| {
+        assert_eq!(language, "en");
+        (word == "teh" || word == "wrod").then(|| if word == "teh" { vec!["the".into(), "tea".into()] } else { Vec::new() })
+    });
+    let marked = |s: &mut Session| s.find("#message").unwrap().misspelled;
+    s.step("type teh").unwrap();
+    s.wait(1.0);
+    assert!(marked(&mut s).is_empty(), "a word isn't judged while it is written");
+    s.app().handle(Input::Text(" best wrod".into()));
+    assert_eq!(marked(&mut s), ["teh"], "it is known already");
+    s.wait(0.5);
+    let plain = s.picture();
+    s.app().handle(Input::Text(" is".into()));
+    assert_eq!(marked(&mut s), ["teh", "wrod"]);
+    assert!(s.look().contains("misspelled: teh, wrod"), "{}", s.look());
+    assert!(s.picture() != plain);
+    // The other mouse button on it says what may have been meant.
+    let field = s.find("#message").unwrap().rect;
+    s.app().handle(Input::Context(Point::new(field.x0 + 24.0, field.center().y)));
+    s.settle();
+    assert!(s.find("menu-item \"tea\"").is_ok(), "{}", s.look());
+    s.click("menu-item \"the\"").unwrap();
+    assert_eq!(s.find("#message").unwrap().value.unwrap(), "the best wrod is");
+    assert_eq!(marked(&mut s), ["wrod"]);
+    s.key("primary+z").unwrap();
+    assert_eq!(s.find("#message").unwrap().value.unwrap(), "teh best wrod is");
 }

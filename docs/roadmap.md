@@ -10,7 +10,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 
 1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
 2. **Shipping.** An installer for Windows, an `.rpm` for Linux, a new version fetched by the app.
-3. **Spell checking** in fields and in the editor.
+3. **Spell checking** on Windows and phones, and in the editor. In fields on macOS and Linux it is there.
 4. **Text.** Wrapped lines in the editor.
 5. **Zoom in charts.**
 6. **A preview in a window** that follows the code. In a picture it is there: `--overview`.
@@ -48,6 +48,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.
 - **The parts of a whole**, `ui::pie`, and a plane to choose a color on, in `ui::color`.
 - **One picture of a screen in every situation**, `--overview`, also for agents.
+- **Misspelled words** marked in fields, with others offered, by the system's own dictionary.
 - **A `.deb`** from `everglass bundle`, installed and started in CI.
 - **Parts that open and close**, `ui::section`.
 - **Clips of what steps do**, `--clip` and `Session::film`.

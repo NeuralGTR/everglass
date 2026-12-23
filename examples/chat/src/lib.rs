@@ -104,6 +104,7 @@ impl App for Chat {
                 input(self.draft.clone())
                     .key("message")
                     .multiline()
+                    .spelled()
                     .placeholder("Message")
                     .on_input(Msg::Draft)
                     .on_submit(Msg::Send)

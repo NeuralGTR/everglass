@@ -448,6 +448,8 @@ pub(crate) enum Act {
     Copy,
     Paste,
     All,
+    /// Puts the nth of what may have been meant in the place of the selected word.
+    Instead(usize),
 }
 
 /// Two fingers that move apart or together, or a wheel turned with Command or Control held.
@@ -546,6 +548,7 @@ impl<M> More<M> {
         active: None,
         step: None,
         parts: None,
+        spelled: None,
         film: None,
         act: None,
         on_zoom: None,
@@ -640,6 +643,8 @@ pub struct More<M> {
     pub(crate) active: Option<String>,
     pub(crate) step: Option<f64>,
     pub(crate) parts: Option<Parts>,
+    /// The language its spelling is checked in; empty for the app's.
+    pub(crate) spelled: Option<String>,
     /// The frames, for a picture that moves, and whether it stands still.
     pub(crate) film: Option<Film>,
     pub(crate) act: Option<Act>,
@@ -1540,6 +1545,17 @@ impl<M> El<M> {
         self.parts = Some(Rc::new(f));
         self
     }
+    /// Marks misspelled words in a field, once nothing was typed for a moment. The menu of the other mouse button offers
+    /// others instead. The language is the app's, [`Env::language`](crate::Env::language), and the dictionary the
+    /// system's. A secret field is never looked at.
+    pub fn spelled(self) -> Self {
+        self.spelled_in("")
+    }
+    /// Like [`spelled`](Self::spelled), for a text in another language than the app's, such as `de` or `pt-BR`.
+    pub fn spelled_in(mut self, language: impl Into<String>) -> Self {
+        self.spelled = Some(language.into());
+        self
+    }
     /// Opens this at the pointer when it is pressed with the other mouse button.
     pub fn context_menu(mut self, make: impl Fn() -> El<M> + 'static) -> Self {
         self.popup = Some(Popup { side: Side::Below, beside: None, room: None, end: false, context: true, make: Rc::new(make) });
@@ -1826,6 +1842,7 @@ impl<M> El<M> {
                 active: m.active,
                 step: m.step,
                 parts: m.parts,
+                spelled: m.spelled,
                 film: m.film,
                 act: m.act,
                 on_zoom,

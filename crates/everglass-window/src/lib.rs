@@ -4,6 +4,7 @@
 mod desktop;
 mod gpu;
 mod one;
+mod spelling;
 mod system;
 mod title_bar;
 mod touch;
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
-    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, Vec2, WheelUnit, Window as WindowLike,
-    choose_language, reads_right_to_left,
+    App, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, SpellAsk, Vec2, WheelUnit,
+    Window as WindowLike, choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -43,6 +44,9 @@ enum Event {
     Tray(usize),
     /// Keys that work everywhere.
     Global(String),
+    /// What the dictionary said to a window's question.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only there it takes a while"))]
+    Spelled(String, SpellAsk, Vec<String>),
     /// Another copy was started with these words.
     Opened(Vec<String>),
 }
@@ -145,6 +149,7 @@ fn start(
         started: Instant::now().checked_sub(Duration::from_secs_f64(app.now())).unwrap_or_else(Instant::now),
         waiting: Some(app),
         desktop: Desktop::new(proxy.clone()),
+        speller: spelling::Speller::new(proxy.clone()),
         proxy,
         open: Vec::new(),
         mods: ModifiersState::empty(),
@@ -203,6 +208,7 @@ struct Shell {
     name: String,
     /// The app, until its first window is open.
     waiting: Option<Box<dyn Drive>>,
+    speller: spelling::Speller,
     proxy: EventLoopProxy<Event>,
     started: Instant,
     /// The first is the app's main window.
@@ -471,6 +477,7 @@ impl Shell {
         for n in o.app.take_notices() {
             desktop::notify(&self.name, n);
         }
+        self.speller.follow(&o.key, &mut *o.app);
         self.desktop.follow(&self.name, &mut *o.app, &o.window);
         if o.app.quitting() {
             events.exit();
@@ -572,6 +579,11 @@ impl ApplicationHandler<Event> for Shell {
                 }
             }
             Event::Global(keys) => self.tell(Input::Global(keys)),
+            Event::Spelled(window, ask, found) => {
+                if let Some(o) = self.open.iter_mut().find(|o| o.key == window) {
+                    o.app.learn_spelling(ask, found);
+                }
+            }
             Event::Opened(words) => {
                 self.tell(Input::Opened(words));
                 if let Some(o) = self.open.first() {

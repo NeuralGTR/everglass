@@ -36,6 +36,10 @@ An element is found by its key (`#count`), its name (`"More"`), or its role and 
 
 `set` changes the screen: `size 375x812`, `dark`, `touch`, `text 1.5`, `language tr`, `rtl`. `audit_everywhere` goes through many of them and should find nothing. `overview` gives one picture of the screen in all of them, side by side; from the shell it is `--overview screens.png`.
 
+## Spelling
+
+A field with `spelled` marks nothing in a test, so that no test depends on the dictionary of a computer. Give the session one: `s.dictionary(|word, language| (word == "teh").then(|| vec!["the".into()]))`. After a moment, `s.wait(0.5)`, the marked words are in `s.find("#field")?.misspelled` and in what `look` prints.
+
 ## Pictures
 
 `png` gives a picture of the screen. The same steps make the same picture each time, so it can be compared with one you keep:

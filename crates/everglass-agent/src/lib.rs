@@ -14,8 +14,8 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, Vec2,
-    WheelUnit,
+    Change, Drive, Env, Finding, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size, SpellAsk,
+    Vec2, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -35,7 +35,11 @@ pub struct Session {
     picture_copied: Option<Image>,
     opened: Vec<String>,
     clip: Option<clip::Clip>,
+    dictionary: Option<Dictionary>,
 }
+
+/// What a word should have been, or none when it is right.
+type Dictionary = Box<dyn FnMut(&str, &str) -> Option<Vec<String>>>;
 
 /// One problem, and every situation it shows up in.
 #[derive(Clone, Debug)]
@@ -61,10 +65,18 @@ impl Session {
             picture_copied: None,
             opened: Vec::new(),
             clip: None,
+            dictionary: None,
         };
         s.settle();
         s.seen = s.app().nodes();
         s
+    }
+
+    /// Checks the spelling in fields that ask for it. `meant` gets a word and the language it is in, and says what it should
+    /// have been: nothing when it is right. Without this no word is marked, so that a test doesn't depend on the system.
+    pub fn dictionary(&mut self, meant: impl FnMut(&str, &str) -> Option<Vec<String>> + 'static) {
+        self.dictionary = Some(Box::new(meant));
+        self.settle();
     }
 
     /// The app itself, for what no step does.
@@ -116,7 +128,23 @@ impl Session {
                 }
             }
         }
+        self.look_up();
         self.follow_windows();
+    }
+
+    fn look_up(&mut self) {
+        let Some(meant) = &mut self.dictionary else { return };
+        let app = &mut *self.windows[self.on].1;
+        app.set_spelling(true);
+        for ask in app.take_spelling() {
+            let found = match &ask {
+                SpellAsk::Text { text, language } => {
+                    spelled_words(text).into_iter().filter(|w| meant(w, language).is_some()).map(str::to_owned).collect()
+                }
+                SpellAsk::Word { word, language } => meant(word, language).unwrap_or_default(),
+            };
+            app.learn_spelling(ask, found);
+        }
     }
 
     /// Opens and closes windows as the app says. A new one comes to the front.
