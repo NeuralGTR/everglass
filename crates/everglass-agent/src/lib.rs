@@ -262,12 +262,14 @@ impl Session {
         let until = self.app().now() + 10.0;
         loop {
             self.effects();
+            // Counted first: a task that ends after the look at its messages has one that wasn't seen.
+            let tasks = self.app().tasks();
             let news = self.app().poll();
             if self.app().animating() && self.app().now() < until {
                 let next = self.app().now() + FRAME;
                 self.app().tick(next);
                 self.shoot(false);
-            } else if self.app().tasks() > 0 && start.elapsed() < Duration::from_secs(10) {
+            } else if tasks > 0 && start.elapsed() < Duration::from_secs(10) {
                 std::thread::sleep(Duration::from_millis(1));
             } else if !news {
                 return;

@@ -3,6 +3,7 @@
 ## Not yet published
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+- **A test no longer goes on before the last message of a task has come**: `Session::settle` could miss one that ended at the wrong moment.
 
 ## 0.2.0, 2026-12-23
 
