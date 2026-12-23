@@ -3,6 +3,7 @@
 ## Not yet published
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+- **A drawing in a line of text**, `Span::drawn`, for formulas and small pictures. It wraps with the words, and its label is read out and copied.
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests.
 - **A press outside** an element that leaves the keyboard where it is, `on_press_outside`.
 - **Words of any weight** in a drawing, `Pen::weight`.

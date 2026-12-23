@@ -260,7 +260,7 @@ impl<A: App> Runtime<A> {
     fn words(&self, i: usize, out: &mut Vec<String>) {
         let n = &self.nodes[i];
         if let Kind::Text(spans) = &n.el.kind {
-            out.push(if n.secret { HIDDEN.to_owned() } else { spans.iter().map(|s| s.text.as_str()).collect() });
+            out.push(if n.secret { HIDDEN.to_owned() } else { crate::el::said(spans) });
         }
         for c in &n.children {
             self.words(*c, out);

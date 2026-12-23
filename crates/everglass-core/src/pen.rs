@@ -18,6 +18,8 @@ pub struct Pen<'a> {
     pub size: Size,
     /// The colours of the app.
     pub theme: Theme,
+    /// The colour of the words where it is.
+    pub color: Color,
     /// The user's text size. [`words`](Self::words) follows it by itself.
     pub text_scale: f32,
     /// Reading starts on the right.

@@ -115,6 +115,7 @@ impl Ask<'_> {
                 s.chip.map(|c| (bytes_of(c.fill), c.edge.map(bytes_of), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
                 s.link.is_some(),
                 (s.behind.map(bytes_of), s.wavy.map(bytes_of)),
+                s.in_line().map(|d| ([d.size.width, d.size.height, d.depth].map(f64::to_bits), d.nth)),
             )
                 .hash(&mut h);
         }
@@ -339,11 +340,22 @@ impl TextEngine {
         }
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         let mut at = 0;
-        for s in ask.spans.iter() {
+        for (nth, s) in ask.spans.iter().enumerate() {
             let range = at..at + s.text.len();
             at = range.end;
             if range.is_empty() {
                 continue;
+            }
+            if let Some(d) = s.in_line() {
+                let by = |v: f64| v.max(0.0) as f32 * ask.scale;
+                b.push_inline_box(parley::InlineBox {
+                    id: d.nth.unwrap_or(nth) as u64,
+                    index: range.start,
+                    width: by(d.size.width),
+                    height: by(d.size.height),
+                    baseline: Some(by(d.size.height) - d.depth as f32 * ask.scale),
+                    vertical_align: Default::default(),
+                });
             }
             if s.bold {
                 b.push(StyleProperty::FontWeight(FontWeight::new(ask.look.weight.max(650.0))), range.clone());
@@ -479,7 +491,7 @@ fn cut<'a>(ask: &Ask<'a>, chars: usize, total: usize) -> Ask<'a> {
     };
     let (mut at, mut told) = (0, false);
     let mut spans: Vec<Span> = Vec::new();
-    for s in ask.spans.iter() {
+    for (nth, s) in ask.spans.iter().enumerate() {
         let mut kept = String::new();
         for c in s.text.chars() {
             if at < head || at >= total - tail {
@@ -497,7 +509,8 @@ fn cut<'a>(ask: &Ask<'a>, chars: usize, total: usize) -> Ask<'a> {
             at += 1;
         }
         if !kept.is_empty() {
-            spans.push(Span { text: kept, ..s.clone() });
+            let drawn = s.drawn.clone().map(|d| crate::el::Drawn { nth: Some(nth), ..d });
+            spans.push(Span { text: kept, drawn, ..s.clone() });
         }
     }
     Ask { spans: Cow::Owned(spans), look: ask.look, color: ask.color, scale: ask.scale, link: ask.link, right: ask.right }

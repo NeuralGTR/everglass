@@ -33,6 +33,33 @@ s.click("link \"the manual\"").unwrap();
 assert_eq!(s.opened(), ["https://example.com/manual"]);
 ```
 
+## A drawing in a sentence
+
+`Span::drawn` puts a drawing in the line, such as a formula or a small picture. It breaks into lines with the words. Give it a size, how much of it is below the line that letters stand on, and a label. The label is what is read out, copied and found:
+
+```rust
+use everglass::prelude::*;
+use everglass::{Rect, Size};
+
+struct Sum;
+
+impl App for Sum {
+    type Msg = ();
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+    fn view(&self, _: &Env) -> El<()> {
+        let square = Span::drawn("x squared", Size::new(14.0, 14.0), 2.0, |pen| {
+            pen.stroke(&Rect::new(1.0, 1.0, 13.0, 13.0), 1.0, pen.color);
+        });
+        rich(vec![Span::new("Here "), square, Span::new(" is four.")]).key("sum")
+    }
+}
+
+let mut s = everglass::test(Sum);
+assert_eq!(s.find("#sum").unwrap().name, "Here x squared is four.");
+```
+
+It grows with the user's text size by itself. `pen.color` is the color of the words around it.
+
 ## Too long for its place
 
 `truncate` ends a line with three dots. `cut(Cut::Middle)` takes the letters out of the middle, which suits paths. Give text that is cut a `tooltip` with all of it.

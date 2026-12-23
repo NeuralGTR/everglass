@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use everglass::prelude::*;
+use everglass::{Point, Rect, Size};
 
 pub mod board;
 pub mod drawing;
@@ -588,6 +589,16 @@ impl Gallery {
             )
             .child(text("To here, and copied with one key.").key("last"))
             .maybe((!self.followed.is_empty()).then(|| text(format!("Followed {}", self.followed))))
+            .child(
+                rich(vec![
+                    Span::new("A drawing stands in a line of text: "),
+                    fraction("one half", "1", "2"),
+                    Span::new(" of a cake, and "),
+                    fraction("three quarters", "3", "4").color(t.accent),
+                    Span::new(" of an hour. It breaks into lines with the words, and is copied as what it says."),
+                ])
+                .key("drawn"),
+            )
             .child(ui::markdown(env, WRITTEN).key("written").on_link(Msg::Follow));
         if env.class() == SizeClass::Compact {
             return page;
@@ -618,4 +629,14 @@ fn log(env: &Env) -> El<Msg> {
     .grow()
     .px(20.0)
     .gap(4.0)
+}
+
+/// One number over another, in a line of text.
+fn fraction(label: &str, over: &'static str, under: &'static str) -> Span {
+    Span::drawn(label, Size::new(12.0, 26.0), 9.0, move |pen| {
+        let (middle, color) = (pen.size.width / 2.0, pen.color);
+        pen.words(Point::new(middle, 6.0), Align::Center, 11.0, color, over);
+        pen.fill(&Rect::new(1.0, 12.5, 11.0, 13.5), color);
+        pen.words(Point::new(middle, 20.0), Align::Center, 11.0, color, under);
+    })
 }

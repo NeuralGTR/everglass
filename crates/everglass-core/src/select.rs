@@ -91,6 +91,13 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    fn said_of(&self, i: usize, bytes: std::ops::Range<usize>) -> String {
+        match &self.nodes[i].el.kind {
+            Kind::Text(spans) => crate::el::said_in(spans, bytes),
+            _ => String::new(),
+        }
+    }
+
     fn cursor_at(&self, i: usize, p: Point) -> Option<Cursor> {
         let o = self.text_origin(i);
         Some(Cursor::from_point(self.nodes[i].shown.as_ref()?, (p.x - o.x) as f32, (p.y - o.y) as f32))
@@ -247,7 +254,7 @@ impl<A: App> Runtime<A> {
             } else if self.nodes[i].parent.is_some_and(|p| self.nodes[p].el.lines.is_some()) {
                 continue;
             } else {
-                self.selected_bytes(i).and_then(|r| Some(self.words_of(i).get(r)?.to_owned()))
+                self.selected_bytes(i).map(|r| self.said_of(i, r))
             };
             let Some(part) = part.filter(|p| !p.is_empty()) else { continue };
             let here = self.nodes[i].rect;
@@ -275,10 +282,11 @@ impl<A: App> Runtime<A> {
         }
         let mut out = String::new();
         for row in first.1..=last.1 {
-            let words: String = (lines.words)(row).iter().map(|s| s.text.as_str()).collect();
-            let words = part(ends, (i, row), words.len()).and_then(|r| words.get(r)).unwrap_or_default();
+            let spans = (lines.words)(row);
+            let long = spans.iter().map(|s| s.text.len()).sum();
+            let words = part(ends, (i, row), long).map(|r| crate::el::said_in(&spans, r)).unwrap_or_default();
             let goes_on = lines.goes_on.as_ref().is_some_and(|f| f(row));
-            out.push_str(if goes_on { words } else { words.trim_end() });
+            out.push_str(if goes_on { &words } else { words.trim_end() });
             if !goes_on && row < last.1 {
                 out.push('\n');
             }
@@ -344,12 +352,12 @@ impl<A: App> Runtime<A> {
                 // Parts of one link that look different are still one link.
                 if let Some(l) = links.last_mut().filter(|l| l.url == url && l.bytes.end == bytes.start) {
                     l.bytes.end = bytes.end;
-                    l.words.push_str(&s.text);
+                    l.words.push_str(&crate::el::said(std::slice::from_ref(s)));
                     continue;
                 }
                 let mut h = DefaultHasher::new();
                 (n.id, "link", k).hash(&mut h);
-                links.push(Link { id: h.finish(), words: s.text.clone(), url, bytes, boxes: Vec::new() });
+                links.push(Link { id: h.finish(), words: crate::el::said(std::slice::from_ref(s)), url, bytes, boxes: Vec::new() });
             }
             for l in &mut links {
                 let c = |b| Cursor::from_byte_index(&layout, b, Affinity::Downstream);

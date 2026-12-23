@@ -103,6 +103,10 @@ impl<A: App> Runtime<A> {
             {
                 say(Rule::NoName, "say what the picture shows with a label".into());
             }
+            let silent = |s: &crate::Span| s.in_line().is_some_and(|d| d.label.trim().is_empty());
+            if matches!(&n.el.kind, Kind::Text(spans) if spans.iter().any(silent)) && n.el.label.is_none() {
+                say(Rule::NoName, "say what the drawing in the text shows with its label".into());
+            }
             let draws = shows
                 || matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_) | Kind::Web(_))
                 || n.el.look.fill.is_some()

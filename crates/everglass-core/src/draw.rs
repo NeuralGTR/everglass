@@ -208,6 +208,18 @@ impl Words {
         out
     }
 
+    /// The boxes of the drawings in its lines, and which span each of them is.
+    pub(crate) fn drawings(&self) -> Vec<(usize, Rect)> {
+        let items = self.layout.lines().flat_map(|l| l.items().collect::<Vec<_>>());
+        items
+            .filter_map(|item| {
+                let PositionedLayoutItem::InlineBox(b) = item else { return None };
+                let at = self.at + (f64::from(b.x), f64::from(b.y));
+                Some((b.id as usize, Rect::from_origin_size(at, (f64::from(b.width), f64::from(b.height)))))
+            })
+            .collect()
+    }
+
     /// The boxes behind its marked parts, as tall as their lines.
     pub(crate) fn marks(&self) -> Vec<(Rect, Color)> {
         let mut out = Vec::new();

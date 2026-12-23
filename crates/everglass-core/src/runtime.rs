@@ -2479,6 +2479,7 @@ impl<A: App> Runtime<A> {
                     text: &mut self.shared.borrow_mut().text,
                     size: room.size(),
                     theme: *theme,
+                    color: n.color,
                     text_scale: self.env.text_scale,
                     right_to_left: self.env.right_to_left,
                     now: self.now,
@@ -2497,6 +2498,7 @@ impl<A: App> Runtime<A> {
                     text: &mut self.shared.borrow_mut().text,
                     size: room.size(),
                     theme: *theme,
+                    color: n.color,
                     text_scale: self.env.text_scale,
                     right_to_left: self.env.right_to_left,
                     now: self.now,
@@ -2522,7 +2524,33 @@ impl<A: App> Runtime<A> {
             for (b, _) in self.selection_in(i).map(|s| s.geometry(layout)).unwrap_or_default() {
                 fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
             }
-            Words { layout: layout.clone(), at: origin }.paint(c);
+            let words = Words { layout: layout.clone(), at: origin };
+            let drawings = if let Kind::Text(spans) = &n.el.kind
+                && spans.iter().any(|s| s.drawn.is_some())
+            {
+                words.drawings().into_iter().filter_map(|(k, r)| Some((spans.get(k)?, r))).collect()
+            } else {
+                Vec::new()
+            };
+            words.paint(c);
+            let by = f64::from(self.env.text_scale);
+            for (s, room) in drawings {
+                let Some(d) = s.in_line() else { continue };
+                c.push(Op::PushMove(Affine::translate(room.origin().to_vec2()) * Affine::scale(by)));
+                (d.draw)(&mut Pen {
+                    out: c,
+                    text: &mut self.shared.borrow_mut().text,
+                    size: d.size,
+                    theme: *theme,
+                    color: s.color.or(s.link.as_ref().map(|_| theme.accent)).unwrap_or(n.color),
+                    text_scale: 1.0,
+                    right_to_left: self.env.right_to_left,
+                    now: self.now,
+                    at: Vec2::ZERO,
+                    weight: 400.0,
+                });
+                c.push(Op::Pop);
+            }
         }
         if let Some(page) = &n.page {
             let origin = self.text_origin(i) + moved;

@@ -88,7 +88,7 @@ impl<A: App> Runtime<A> {
     /// What its tooltip says. A line that is cut has all of its words there; it only gets a tip while it is.
     fn tip_words(&self, el: &El<A::Msg>) -> Option<String> {
         el.tooltip.clone().or_else(|| match &el.kind {
-            Kind::Text(spans) if el.look.cut.is_some() && !el.secret => Some(spans.iter().map(|s| s.text.as_str()).collect()),
+            Kind::Text(spans) if el.look.cut.is_some() && !el.secret => Some(crate::el::said(spans)),
             _ => None,
         })
     }

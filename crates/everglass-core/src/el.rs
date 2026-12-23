@@ -62,6 +62,53 @@ pub struct Span {
     pub wavy: Option<Color>,
     /// Where pressing it leads.
     pub link: Option<String>,
+    /// What stands in the line instead of words, from [`Span::drawn`].
+    pub drawn: Option<Drawn>,
+}
+
+/// A drawing that stands in a line of text, made with [`Span::drawn`].
+#[derive(Clone)]
+pub struct Drawn {
+    pub(crate) label: String,
+    pub(crate) size: kurbo::Size,
+    pub(crate) depth: f64,
+    pub(crate) draw: Arc<dyn Fn(&mut Pen<'_>) + Send + Sync>,
+    /// Which of the text's spans it was, once a part of the text is left out.
+    pub(crate) nth: Option<usize>,
+}
+
+impl PartialEq for Drawn {
+    fn eq(&self, o: &Self) -> bool {
+        // What it draws can't be compared.
+        (&self.label, self.size, self.depth) == (&o.label, o.size, o.depth)
+    }
+}
+
+impl std::fmt::Debug for Drawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Drawn({:?}, {}x{}, {} deep)", self.label, self.size.width, self.size.height, self.depth)
+    }
+}
+
+/// The one letter that a drawing is in its text.
+const OBJECT: &str = "\u{fffc}";
+
+/// What a text says to who can't see it, and to who copies it: drawings say their label.
+pub(crate) fn said(spans: &[Span]) -> String {
+    said_in(spans, 0..usize::MAX)
+}
+
+/// What a part of a text says.
+pub(crate) fn said_in(spans: &[Span], bytes: std::ops::Range<usize>) -> String {
+    let (mut out, mut at) = (String::new(), 0);
+    for s in spans {
+        let (from, to) = (bytes.start.max(at) - at, bytes.end.min(at + s.text.len()).saturating_sub(at));
+        at += s.text.len();
+        if let Some(part) = s.text.get(from..to).filter(|p| !p.is_empty()) {
+            out.push_str(s.in_line().map_or(part, |d| &d.label));
+        }
+    }
+    out
 }
 
 /// A small box behind some words of a text. It is as tall as they are, not as their line.
@@ -114,7 +161,29 @@ impl Span {
             behind: None,
             wavy: None,
             link: None,
+            drawn: None,
         }
+    }
+    /// A drawing in the line, such as a formula or a small picture. It breaks into lines with the words, as one letter.
+    ///
+    /// `depth` is how much of its height is below the line that letters stand on. `label` is what it says: it is read out,
+    /// copied and found by agents. The [`Pen`] draws as in a [`canvas`]. It grows with the user's text size by itself, so
+    /// draw as if that was 1. [`Pen::color`] is the colour of the words around it.
+    ///
+    /// ```
+    /// use everglass_core::{Rect, Size, Span};
+    /// let square = Span::drawn("a square", Size::new(12.0, 12.0), 2.0, |pen| {
+    ///     pen.stroke(&Rect::new(1.0, 1.0, 11.0, 11.0), 1.0, pen.color);
+    /// });
+    /// # let _ = square;
+    /// ```
+    pub fn drawn(label: impl Into<String>, size: kurbo::Size, depth: f64, draw: impl Fn(&mut Pen<'_>) + Send + Sync + 'static) -> Self {
+        let drawn = Drawn { label: label.into(), size, depth, draw: Arc::new(draw), nth: None };
+        Self { drawn: Some(drawn), ..Self::new(OBJECT) }
+    }
+    /// The drawing, unless its text was made something else.
+    pub(crate) fn in_line(&self) -> Option<&Drawn> {
+        self.drawn.as_ref().filter(|_| self.text == OBJECT)
     }
     /// In bold letters.
     pub fn bold(mut self) -> Self {
