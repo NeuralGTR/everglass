@@ -28,13 +28,13 @@ What Everglass puts together, with nothing to add to an app:
 
 ## Beside Rune
 
-Rune is the nearest to Everglass and does much more: see the table above and [its own overview](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md), read at commit `4762d04`. In three of five scenes [measured](speed.md) a frame takes it less time, in one the same, and its window opens sooner. What speaks for Everglass:
+Rune is the nearest to Everglass and does much more: see the table above and [its own overview](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md), read at commit `4762d04`. Its window [opens sooner](speed.md), and it is faster when a thousand rows are all built again. What speaks for Everglass:
 
 - It is on crates.io. Rune [asks to pin a commit](https://github.com/anomalyco/rune/blob/dev/README.md#add-it) and calls itself pre-release.
 - It takes pull requests. Rune [doesn't](https://github.com/anomalyco/rune/blob/dev/README.md#contributing).
 - Its own code has no `unsafe` at all. Rune [allows it where a crate asks for it](https://github.com/anomalyco/rune/blob/dev/Cargo.toml).
-- In the window that was [measured](speed.md) it took about half the memory, and the program less than half the space.
-- A list of 50,000 rows, scrolled and changed, took half the time.
+- In five of six scenes that were [measured](speed.md) a frame took it less time, half as much for a long list and for a letter typed into a long field. Three of the five were close.
+- The program that was measured is less than half as large.
 
 ## When to pick something else
 

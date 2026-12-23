@@ -11,7 +11,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 1. **Links on macOS**, which the system hands over in a way that the window library doesn't pass on yet.
 2. **Shipping.** An installer for Windows, packages for Linux systems, a new version fetched by the app.
 3. **Spell checking** in fields and in the editor.
-4. **Text.** Wrapped lines in the editor, long fields that shape only the paragraph that changed.
+4. **Text.** Wrapped lines in the editor.
 5. **Controls.** Two texts compared side by side, a color picked from a plane, pies and zoom in charts.
 6. **A preview**: every control or screen of an app side by side, in every situation.
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
@@ -41,6 +41,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Languages**, `Translations` with the feature `languages`: Fluent files with plurals, a check for what a language lacks, and `local` for numbers, dates and times.
 - **Rows and tabs**: `ui::Tabs`, which close and are carried, `ui::panel_edge`, `on_approach` for buttons seen when the pointer is near, `popup_at_end`.
 - **Text**: `Chip` for boxes with their own shape, `parts` for marked words in a field, `cut` at the start or in the middle with all of it as a tip, and line breaks for Thai, Lao, Khmer and Burmese.
+- **Long fields**, where a letter shapes its paragraph again and not the whole text, and **`keep`**, which leaves alone what didn't change.
 - **Speed**: the layout and the shaped text of what didn't change are kept, fonts and the graphics card are made ready beside the window, and [all of it is measured](speed.md).
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.

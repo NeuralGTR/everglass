@@ -14,6 +14,15 @@ This makes a release build in `target/bundle`:
 
 Each system makes its own package, so build on all three, for example in CI. There is no installer for Windows yet, no package for Linux systems such as `.deb`, and an app can't fetch a new version of itself.
 
+An app from `everglass new` is told to come out small, which makes this build slower. In an older one, add it to `Cargo.toml`:
+
+```toml
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+```
+
 ## What it is called
 
 In the app's `Cargo.toml`:

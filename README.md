@@ -61,7 +61,28 @@ To use it in a project you already have, run `cargo add everglass`. While the AP
 - **Motion that can be interrupted.** Springs keep their speed when their target changes and don't depend on the frame rate. What leaves can animate too.
 - **Phones are not an afterthought.** Controls grow to 44 pixels under a finger, a long press opens what a right click does, and the audit holds you to it.
 
-Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them. [docs/speed.md](docs/speed.md) measures it beside two of them, also where it is slower.
+## How fast it is
+
+The time one frame takes from a change to what is to be drawn, on an Apple M4 on 2026-12-23. Less is better.
+
+| | Everglass | Rune |
+| --- | --- | --- |
+| 48 cards, one changes | **0.11 ms** | 0.12 ms |
+| 50,000 rows, scrolled and changed | **0.09 ms** | 0.22 ms |
+| 1,000 rows all built, one changes | 0.90 ms | **0.41 ms** |
+| the same, told what didn't change | **0.32 ms** | 0.34 ms |
+| a letter typed into 48 paragraphs | **0.05 ms** | 0.10 ms |
+| 48 paragraphs in another width | **0.15 ms** | 0.17 ms |
+
+| A window with the 48 cards | Everglass | Rune | GPUI |
+| --- | --- | --- | --- |
+| until it is there | 149 ms | **96 ms** | 126 ms |
+| memory | 49 to 50 MB | 49 MB | **39 to 40 MB** |
+| size of the program | 16.9 MB | 40.8 MB | **8.4 MB** |
+
+[docs/speed.md](docs/speed.md) says how this was measured, why GPUI is only in the second table, and how to do it again.
+
+Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them.
 
 ![The controls that come with it](docs/images/gallery.png)
 
