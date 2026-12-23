@@ -9,7 +9,7 @@ use kurbo::Size;
 use crate::el::El;
 use crate::image::Image;
 use crate::input::{Key, Mods};
-use crate::menu::{AppMenu, Does, FileAsk, Menu, TextMenu, Tray, Window};
+use crate::menu::{AppMenu, Does, FileAsk, Menu, Place, TextMenu, Tray, Window};
 use crate::text::TextEngine;
 use crate::theme::Theme;
 
@@ -29,9 +29,17 @@ pub trait App: Sized + 'static {
     fn key(&self, _key: &Key, _mods: Mods) -> Option<Self::Msg> {
         None
     }
+    /// The same for the window with this [`Window::key`], for an app with several. The first one's is empty.
+    fn key_in(&self, _window: &str, key: &Key, mods: Mods) -> Option<Self::Msg> {
+        self.key(key, mods)
+    }
     /// The menu bar.
     fn menus(&self) -> Vec<Menu<Self::Msg>> {
         Vec::new()
+    }
+    /// The menu bar while the window with this [`Window::key`] is in front, for an app with several. The first one's is empty.
+    fn menus_in(&self, _window: &str) -> Vec<Menu<Self::Msg>> {
+        self.menus()
     }
     /// The app's own items and words in the menu that has its name on macOS. Elsewhere its items are the first menu.
     fn app_menu(&self) -> AppMenu<Self::Msg> {
@@ -83,8 +91,8 @@ pub trait App: Sized + 'static {
         self.closing()
     }
 
-    /// The first window is back after [`Cx::hide`], whoever brought it: [`Cx::show`], a click in the Dock or the task bar, or
-    /// the app being started again.
+    /// A window is back after [`Cx::hide`], whoever brought it: [`Cx::show`], a click in the Dock or the task bar, or the app
+    /// being started again. [`Cx::window`] says which one it is.
     fn came_back(&self) -> Option<Self::Msg> {
         None
     }
@@ -108,6 +116,11 @@ pub trait App: Sized + 'static {
     }
     /// The user closed one of them. The app stops listing it.
     fn closed(&self, _window: &str) -> Option<Self::Msg> {
+        None
+    }
+    /// Where a window is now, once it stays there: after it opened, and after it was moved or got another size. The key is
+    /// empty for the first. Keep it, and give it to [`Window::placed`] at the next start.
+    fn placed(&self, _window: &str, _place: Place) -> Option<Self::Msg> {
         None
     }
     /// The app's own colours. [`Env::theme`] has them, so the ready-made controls take them too. `dark` is what the system
@@ -237,12 +250,12 @@ pub(crate) enum Effect {
     Open(String),
     Notify(Notice),
     Quit,
-    /// The first window is shown and comes to the front, or is hidden.
-    Show(bool),
+    /// The window with this key is shown and comes to the front, or is hidden.
+    Show(String, bool),
     /// What the window does by itself.
     System(Does),
-    /// For the web view with this key.
-    Web(String, crate::web::WebDo),
+    /// For the web view with this key, in this window or in whichever has it.
+    Web(Option<String>, String, crate::web::WebDo),
 }
 
 pub(crate) type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
@@ -252,13 +265,13 @@ pub(crate) type Sent<M> = (Option<Arc<AtomicBool>>, M);
 
 /// Sends messages to the app from another thread.
 pub struct Proxy<M> {
-    pub(crate) tx: Sender<Sent<M>>,
+    pub(crate) pass: Arc<dyn Fn(Sent<M>) -> bool + Send + Sync>,
     pub(crate) waker: Waker,
 }
 
 impl<M> Clone for Proxy<M> {
     fn clone(&self) -> Self {
-        Self { tx: self.tx.clone(), waker: self.waker.clone() }
+        Self { pass: self.pass.clone(), waker: self.waker.clone() }
     }
 }
 
@@ -269,11 +282,17 @@ impl<M> Proxy<M> {
     }
 
     fn pass(&self, from: Option<Arc<AtomicBool>>, m: M) -> bool {
-        let sent = self.tx.send((from, m)).is_ok();
+        let sent = (self.pass)((from, m));
         if let Some(wake) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             wake();
         }
         sent
+    }
+}
+
+impl<M: Send + 'static> Proxy<M> {
+    pub(crate) fn new(tx: Sender<Sent<M>>) -> Self {
+        Self { pass: Arc::new(move |m| tx.send(m).is_ok()), waker: Arc::default() }
     }
 }
 
@@ -308,6 +327,8 @@ pub(crate) enum Later<M> {
     Timer(Timer<M>),
     Work(String, Arc<AtomicBool>),
     Stop(String),
+    /// Everything whose key begins like this.
+    StopAll(String),
     Sound(crate::sound::Ask<M>),
 }
 
@@ -315,7 +336,43 @@ pub(crate) enum Later<M> {
 #[derive(Default)]
 pub(crate) struct Running(HashMap<String, Arc<AtomicBool>>);
 
+impl<M: 'static> Later<M> {
+    /// The same for the app that the part with this name belongs to.
+    fn map<N>(self, name: &str, f: impl Fn(M) -> N + 'static) -> Later<N> {
+        match self {
+            Later::Timer(t) => Later::Timer(Timer { at: t.at, key: t.key.map(|k| within(name, &k)), every: t.every, m: f(t.m) }),
+            Later::Work(k, stop) => Later::Work(within(name, &k), stop),
+            Later::Stop(k) => Later::Stop(within(name, &k)),
+            Later::StopAll(k) => Later::StopAll(within(name, &k)),
+            Later::Sound(ask) => Later::Sound(ask.map(|k| within(name, &k), f)),
+        }
+    }
+}
+
+/// What a key of a part is for the whole app.
+fn within(name: &str, key: &str) -> String {
+    format!("{name}/{key}")
+}
+
+/// What is done on the screen of one window.
+pub(crate) enum Want {
+    Focus(String),
+    Reveal(String),
+    Row(String, usize),
+    Insert(Insert),
+    Select(String, std::ops::Range<usize>),
+}
+
 impl Running {
+    pub fn stop_all(&mut self, begin: &str) {
+        self.0.retain(|k, stop| {
+            let stays = !k.starts_with(begin);
+            if !stays {
+                stop.store(true, Ordering::SeqCst);
+            }
+            stays
+        });
+    }
     pub fn stop(&mut self, key: &str) {
         if let Some(stop) = self.0.remove(key) {
             stop.store(true, Ordering::SeqCst);
@@ -342,11 +399,12 @@ pub struct Cx<M> {
     pub(crate) later: Vec<Later<M>>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) asks: Vec<Asked<M>>,
-    pub(crate) focus: Option<String>,
-    pub(crate) reveal: Option<String>,
-    pub(crate) rows: Vec<(String, usize)>,
-    pub(crate) inserts: Vec<Insert>,
-    pub(crate) selects: Vec<(String, std::ops::Range<usize>)>,
+    /// For the window with this key, or the one it happened in.
+    pub(crate) wants: Vec<(Option<String>, Want)>,
+    /// Where it happened.
+    pub(crate) window: Option<String>,
+    /// The window that was named for what is asked now.
+    pub(crate) to: Option<String>,
 }
 
 /// A field's key, and what to write at its caret, given the text before and after it.
@@ -363,6 +421,8 @@ pub(crate) struct Shared<A: App> {
     pub timers: Vec<Timer<A::Msg>>,
     pub running: Running,
     pub effects: Vec<Effect>,
+    /// What other windows still have to do.
+    pub wants: Vec<(String, Want)>,
     pub asks: VecDeque<Asked<A::Msg>>,
     pub sounds: crate::sound::Sounds<A::Msg>,
     pub proxy: Proxy<A::Msg>,
@@ -375,6 +435,68 @@ impl<M: Send + 'static> Cx<M> {
     /// Seconds on the app's clock. In a window it follows real time; in a test or an agent's hands, theirs.
     pub fn now(&self) -> f64 {
         self.now
+    }
+    /// The key of the window where this happened, empty for the first: where something was pressed or chosen, or which one is
+    /// back. None for what comes from outside of the windows: a timer, work, a sound, the tray, an answer.
+    pub fn window(&self) -> Option<&str> {
+        self.window.as_deref()
+    }
+    /// Everything asked for in here that is about the screen is for the window with this key, empty for the first:
+    /// [`focus`](Self::focus), [`reveal`](Self::reveal), [`reveal_row`](Self::reveal_row), [`insert`](Self::insert),
+    /// [`select`](Self::select), [`web`](Self::web), [`show`](Self::show) and [`hide`](Self::hide). The app may have opened
+    /// that window in the same update. For one that isn't there nothing is done.
+    ///
+    /// Without this it is the window where it happened, or the first one for what came from outside. `show` and `hide` are
+    /// always for the first one then.
+    pub fn in_window<T>(&mut self, key: impl Into<String>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.to.replace(key.into());
+        let out = f(self);
+        self.to = before;
+        out
+    }
+    /// Hands over to a part of the app that has messages of its own, as [`El::map`] does for what it looks like. Whatever the
+    /// part starts or asks for comes back as its message, and `map` makes one of the app's from it.
+    ///
+    /// `name` keeps parts of the same kind apart: a timer, work or sound with the key `load` in the part `left` is
+    /// `left/load` for the app.
+    ///
+    /// [`El::map`]: crate::El::map
+    pub fn part<N: Send + 'static, T>(
+        &mut self,
+        name: impl Into<String>,
+        map: impl Fn(N) -> M + Clone + Send + Sync + 'static,
+        f: impl FnOnce(&mut Cx<N>) -> T,
+    ) -> T {
+        let name = name.into();
+        let (pass, of) = (self.proxy.pass.clone(), map.clone());
+        let mut inner = Cx {
+            now: self.now,
+            proxy: Proxy { pass: Arc::new(move |(from, m)| pass((from, of(m)))), waker: self.proxy.waker.clone() },
+            tasks: self.tasks.clone(),
+            later: Vec::new(),
+            effects: std::mem::take(&mut self.effects),
+            asks: Vec::new(),
+            wants: std::mem::take(&mut self.wants),
+            window: self.window.clone(),
+            to: self.to.clone(),
+        };
+        let out = f(&mut inner);
+        (self.effects, self.wants) = (inner.effects, inner.wants);
+        self.later.extend(inner.later.into_iter().map(|l| l.map(&name, map.clone())));
+        self.asks.extend(inner.asks.into_iter().map(|(ask, then)| {
+            let map = map.clone();
+            let then: Box<dyn FnOnce(Vec<PathBuf>) -> M> = Box::new(move |files| map(then(files)));
+            (ask, then)
+        }));
+        out
+    }
+    /// Stops all timers, work and sounds with a key that a [`part`](Self::part) with this name has started, such as when its
+    /// window was closed. What was started without a key still comes.
+    pub fn stop_part(&mut self, name: &str) {
+        self.later.push(Later::StopAll(within(name, "")));
+    }
+    fn want(&mut self, what: Want) {
+        self.wants.push((self.to.clone(), what));
     }
     /// Sends a message later, on the app's clock.
     pub fn after(&mut self, seconds: f64, m: M) {
@@ -451,22 +573,22 @@ impl<M: Send + 'static> Cx<M> {
     }
     /// Scrolls until the element with this key can be seen.
     pub fn reveal(&mut self, key: impl Into<String>) {
-        self.reveal = Some(key.into());
+        self.want(Want::Reveal(key.into()));
     }
     /// Scrolls the list with this key until this row can be seen, whether it was built before or not.
     pub fn reveal_row(&mut self, key: impl Into<String>, row: usize) {
-        self.rows.push((key.into(), row));
+        self.want(Want::Row(key.into(), row));
     }
-    /// Brings the first window to the front: from the Dock or the task bar, from behind other windows, or after
+    /// Brings the first window, or the one of [`in_window`](Self::in_window), to the front: from the Dock or the task bar, from behind other windows, or after
     /// [`hide`](Self::hide).
     pub fn show(&mut self) {
-        self.effects.push(Effect::Show(true));
+        self.effects.push(Effect::Show(self.to.clone().unwrap_or_default(), true));
     }
-    /// Hides the first window. Messages, timers, menus and the tray go on, and nothing is drawn. It comes back with
+    /// Hides the first window, or the one of [`in_window`](Self::in_window). Messages, timers, menus and the tray go on, and nothing is drawn. It comes back with
     /// [`show`](Self::show), when the app is started again with [`App::one_copy`], and on macOS with a click on its icon in
     /// the Dock. Wayland can't hide a window: there it is only made small.
     pub fn hide(&mut self) {
-        self.effects.push(Effect::Show(false));
+        self.effects.push(Effect::Show(self.to.clone().unwrap_or_default(), false));
     }
     /// Ends the app, without asking [`App::closing`].
     pub fn quit(&mut self) {
@@ -475,15 +597,15 @@ impl<M: Send + 'static> Cx<M> {
     /// Writes in the field with this key, where its caret is and over what is selected, as if it was pasted there. `words`
     /// gets the text before and after it, to know whether a space is needed.
     pub fn insert(&mut self, key: impl Into<String>, words: impl FnOnce(&str, &str) -> String + 'static) {
-        self.inserts.push((key.into(), Box::new(words)));
+        self.want(Want::Insert((key.into(), Box::new(words))));
     }
     /// Selects these bytes of the text in the field or editor with this key, and scrolls to them. An empty range puts the
     /// caret there.
     pub fn select(&mut self, key: impl Into<String>, range: std::ops::Range<usize>) {
-        self.selects.push((key.into(), range));
+        self.want(Want::Select(key.into(), range));
     }
     /// Moves the keyboard to the element with this key.
     pub fn focus(&mut self, key: impl Into<String>) {
-        self.focus = Some(key.into());
+        self.want(Want::Focus(key.into()));
     }
 }

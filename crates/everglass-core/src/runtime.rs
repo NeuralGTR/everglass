@@ -15,7 +15,7 @@ use peniko::Color;
 use taffy::TraversePartialTree;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
-use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Running, Shared};
+use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Running, Shared, Want};
 use crate::carry::Carry;
 use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
@@ -329,8 +329,8 @@ pub trait Drive {
     fn take_opened(&mut self) -> Vec<String>;
     /// Whether the app wants to end.
     fn quitting(&self) -> bool;
-    /// Whether the app asked, since the last time, for its first window to be shown in front (true) or hidden.
-    fn take_shown(&mut self) -> Option<bool>;
+    /// Whether the app asked, since the last time, for the window with this key to be shown in front (true) or hidden.
+    fn take_shown(&mut self, window: &str) -> Option<bool>;
     /// What the menus asked of the window in front or of the app as a whole, once.
     fn take_does(&mut self) -> Vec<Does>;
     /// What the mouse pointer should look like.
@@ -411,8 +411,10 @@ pub trait Drive {
     fn sounds(&self) -> Vec<crate::SoundNow>;
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
     fn ask_quit(&mut self) -> bool;
-    /// Tells the app that its first window is back after it hid it.
+    /// Tells the app that this window is back after it hid it.
     fn came_back(&mut self);
+    /// Tells the app where this window is.
+    fn placed(&mut self, place: crate::Place);
     /// Shows what is under the pointer: its box, its name and the code that made it.
     fn set_inspect(&mut self, on: bool);
     /// Whether what is under the pointer is shown.
@@ -528,9 +530,10 @@ impl<A: App> Runtime<A> {
             timers: Vec::new(),
             running: Running::default(),
             effects: Vec::new(),
+            wants: Vec::new(),
             asks: VecDeque::new(),
             sounds: Default::default(),
-            proxy: Proxy { tx, waker: Arc::default() },
+            proxy: Proxy::new(tx),
             rx,
             tasks: Arc::default(),
             text,
@@ -623,11 +626,9 @@ impl<A: App> Runtime<A> {
             later: Vec::new(),
             effects: Vec::new(),
             asks: Vec::new(),
-            focus: None,
-            reveal: None,
-            rows: Vec::new(),
-            inserts: Vec::new(),
-            selects: Vec::new(),
+            wants: Vec::new(),
+            window: Some(self.env.window.clone()),
+            to: None,
         }
     }
 
@@ -644,16 +645,23 @@ impl<A: App> Runtime<A> {
                     s.running.stop(&key);
                     s.sounds.stop(&key);
                 }
+                Later::StopAll(begin) => {
+                    s.timers.retain(|t| !t.key.as_ref().is_some_and(|k| k.starts_with(&begin)));
+                    s.running.stop_all(&begin);
+                    s.sounds.stop_all(&begin);
+                }
             }
         }
         s.effects.extend(cx.effects);
         s.asks.extend(cx.asks);
+        let here = cx.window.unwrap_or_default();
+        s.wants.extend(cx.wants.into_iter().map(|(to, what)| (to.unwrap_or_else(|| here.clone()), what)));
+        // Nothing waits for a window that isn't there.
+        let there: Vec<String> = s.app.windows().into_iter().map(|w| w.key).collect();
+        let gone = |key: &str| !key.is_empty() && there.iter().all(|k| k != key);
+        s.wants.retain(|(key, _)| !gone(key));
+        s.effects.retain(|e| !matches!(e, Effect::Show(key, _) | Effect::Web(Some(key), ..) if gone(key)));
         drop(s);
-        self.want_focus = cx.focus.or(self.want_focus.take());
-        self.want_reveal = cx.reveal.or(self.want_reveal.take());
-        self.want_rows.extend(cx.rows);
-        self.want_insert.extend(cx.inserts);
-        self.want_select.extend(cx.selects);
         self.dirty = true;
         self.redraw = true;
     }
@@ -664,7 +672,30 @@ impl<A: App> Runtime<A> {
 
     /// Gives the app a message, as an element would.
     pub fn send(&mut self, msg: A::Msg) {
+        self.send_from(Some(self.env.window.clone()), msg);
+    }
+
+    /// Takes what the app wants of this window's screen.
+    fn take_wants(&mut self) {
+        let mut s = self.shared.borrow_mut();
+        let (mine, others) = std::mem::take(&mut s.wants).into_iter().partition::<Vec<_>, _>(|(key, _)| *key == self.env.window);
+        s.wants = others;
+        drop(s);
+        for (_, what) in mine {
+            match what {
+                Want::Focus(key) => self.want_focus = Some(key),
+                Want::Reveal(key) => self.want_reveal = Some(key),
+                Want::Row(key, row) => self.want_rows.push((key, row)),
+                Want::Insert(i) => self.want_insert.push(i),
+                Want::Select(key, r) => self.want_select.push((key, r)),
+            }
+        }
+    }
+
+    /// The same for what happened in this window, or outside of them all.
+    pub(crate) fn send_from(&mut self, window: Option<String>, msg: A::Msg) {
         let mut cx = self.cx();
+        cx.window = window;
         self.shared.borrow_mut().app.update(msg, &mut cx);
         self.take(cx);
     }
@@ -692,6 +723,7 @@ impl<A: App> Runtime<A> {
                 self.env.theme = app.theme(self.env.dark);
                 self.changed |= was != (self.env.theme, self.env.language.clone());
             }
+            self.take_wants();
             self.rebuild(version);
             self.insert_wanted();
             self.select_wanted();
@@ -939,7 +971,7 @@ impl<A: App> Runtime<A> {
     fn root(&self) -> El<A::Msg> {
         let shared = self.shared.borrow();
         let ours = self.env.menu_bar && self.env.window.is_empty();
-        let menus = if ours { all_menus(&shared.app) } else { Vec::new() };
+        let menus = if ours { all_menus(&shared.app, "") } else { Vec::new() };
         if menus.is_empty() {
             return shared.app.view(&self.env);
         }
@@ -2204,7 +2236,7 @@ impl<A: App> Runtime<A> {
         if self.key_in_menus(&key, mods) {
             return;
         }
-        let m = self.shared.borrow().app.key(&key, mods);
+        let m = self.shared.borrow().app.key_in(&self.env.window, &key, mods);
         if let Some(m) = m {
             return self.send(m);
         }
@@ -2689,10 +2721,10 @@ pub(crate) fn fill_with(c: &mut Drawing, rect: Rect, radius: impl Into<RoundedRe
 }
 
 /// The menu bar of an app where the system has no menu with the app's name.
-fn all_menus<A: App>(app: &A) -> Vec<Menu<A::Msg>> {
+fn all_menus<A: App>(app: &A, window: &str) -> Vec<Menu<A::Msg>> {
     let AppMenu { title, items, .. } = app.app_menu();
     let own = (!items.is_empty()).then_some(Menu { title, items });
-    own.into_iter().chain(app.menus()).collect()
+    own.into_iter().chain(app.menus_in(window)).collect()
 }
 
 /// Larger or smaller, around a point that stays where it is.
@@ -2867,7 +2899,7 @@ impl<A: App> Drive for Runtime<A> {
                 })
             };
             let Some(m) = next else { break };
-            self.send(m);
+            self.send_from(None, m);
         }
     }
 
@@ -2883,7 +2915,7 @@ impl<A: App> Drive for Runtime<A> {
             if from.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
                 continue;
             }
-            self.send(m);
+            self.send_from(None, m);
             any = true;
         }
         any
@@ -3180,12 +3212,12 @@ impl<A: App> Drive for Runtime<A> {
     fn answer_files(&mut self, files: Vec<PathBuf>) {
         let asked = self.shared.borrow_mut().asks.pop_front();
         if let Some((_, then)) = asked {
-            self.send(then(files));
+            self.send_from(None, then(files));
         }
     }
 
     fn menus(&self) -> Vec<Menu<usize>> {
-        crate::menu::numbered(all_menus(&self.shared.borrow().app)).0
+        crate::menu::numbered(all_menus(&self.shared.borrow().app, &self.env.window)).0
     }
 
     fn app_menu(&self) -> AppMenu<usize> {
@@ -3198,8 +3230,8 @@ impl<A: App> Drive for Runtime<A> {
         self.shared.borrow().app.badge()
     }
 
-    fn take_shown(&mut self) -> Option<bool> {
-        self.take_effects(|e| if let Effect::Show(yes) = e { Ok(yes) } else { Err(e) }).pop()
+    fn take_shown(&mut self, window: &str) -> Option<bool> {
+        self.take_effects(|e| if let Effect::Show(key, yes) = &e { if key == window { Ok(*yes) } else { Err(e) } } else { Err(e) }).pop()
     }
 
     fn take_does(&mut self) -> Vec<Does> {
@@ -3207,7 +3239,7 @@ impl<A: App> Drive for Runtime<A> {
     }
 
     fn choose(&mut self, item: usize) -> Option<Input> {
-        let chosen = crate::menu::numbered(all_menus(&self.shared.borrow().app)).1.into_iter().nth(item);
+        let chosen = crate::menu::numbered(all_menus(&self.shared.borrow().app, &self.env.window)).1.into_iter().nth(item);
         self.chosen(chosen?)
     }
 
@@ -3218,10 +3250,14 @@ impl<A: App> Drive for Runtime<A> {
 
     fn choose_tray(&mut self, item: usize) {
         let menu = self.shared.borrow().app.tray().map(|t| t.menu);
-        if let Some(c) = crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item)
-            && let Some(input) = self.chosen(c)
-        {
-            self.handle(input);
+        match crate::menu::numbered(menu.into_iter().collect()).1.into_iter().nth(item) {
+            Some((Chosen::Message(m), true, _)) => self.send_from(None, m),
+            Some(c) => {
+                if let Some(input) = self.chosen(c) {
+                    self.handle(input);
+                }
+            }
+            None => {}
         }
     }
 
@@ -3296,6 +3332,10 @@ impl<A: App> Drive for Runtime<A> {
         let m = self.shared.borrow().app.came_back();
         m.into_iter().for_each(|m| self.send(m));
     }
+    fn placed(&mut self, place: crate::Place) {
+        let m = self.shared.borrow().app.placed(&self.env.window, place);
+        m.into_iter().for_each(|m| self.send(m));
+    }
     fn ask_quit(&mut self) -> bool {
         let m = self.shared.borrow().app.leaving();
         let ends = m.is_none();
@@ -3360,11 +3400,11 @@ impl<A: App> Runtime<A> {
             Input::Alt => self.show_bar(!self.bar_shown),
             Input::Global(keys) => {
                 let m = self.shared.borrow().app.global_keys().into_iter().find(|(k, _)| *k == keys);
-                m.into_iter().for_each(|(_, m)| self.send(m));
+                m.into_iter().for_each(|(_, m)| self.send_from(None, m));
             }
             Input::Opened(words) => {
                 let m = self.shared.borrow().app.opened(&words);
-                m.into_iter().for_each(|m| self.send(m));
+                m.into_iter().for_each(|m| self.send_from(None, m));
             }
             Input::Move(p) => self.moved(p),
             Input::Leave => {
@@ -3485,7 +3525,7 @@ impl<A: App> Runtime<A> {
 
     /// A shortcut from the menu bar.
     fn key_in_menus(&mut self, key: &Key, mods: Mods) -> bool {
-        let items = crate::menu::numbered(all_menus(&self.shared.borrow().app)).1;
+        let items = crate::menu::numbered(all_menus(&self.shared.borrow().app, &self.env.window)).1;
         let hit = items
             .into_iter()
             // A key for text that no text took does nothing here either.

@@ -14,4 +14,5 @@ Read the first two chapters in order. The others stand alone. Every Rust example
 10. [Menus, the tray and going on without a window](desktop.md)
 11. [Web pages in a window](web.md)
 12. [Sound](sound.md)
-13. [Packaging](packaging.md)
+13. [Several windows](windows.md)
+14. [Packaging](packaging.md)

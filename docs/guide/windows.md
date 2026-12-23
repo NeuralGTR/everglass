@@ -1,0 +1,113 @@
+# Several windows
+
+`App::windows` lists the windows that are open besides the first. Each has a key, and `Env::window` tells the view which one it draws. The first one's key is empty. The app opens a window by listing it, and closes it by leaving it out. `App::closed` tells that the user wants to close one.
+
+## A part for each window
+
+Windows of the same kind are best a part of their own, with its own messages. `El::map` puts what a part looks like into the app, and `cx.part` what it does: timers, work, sounds and questions for files come back as the part's messages.
+
+```rust
+use everglass::prelude::*;
+
+/// What one window has. It doesn't know that there are others.
+#[derive(Default)]
+struct Note {
+    words: String,
+    saved: bool,
+}
+
+#[derive(Clone)]
+enum Do {
+    Words(String),
+    Save,
+    Search,
+}
+
+impl Note {
+    fn update(&mut self, m: Do, cx: &mut Cx<Do>) {
+        match m {
+            Do::Words(w) => {
+                (self.words, self.saved) = (w, false);
+                cx.after_quiet("save", 1.0, Do::Save);
+            }
+            Do::Save => self.saved = true,
+            Do::Search => cx.focus("words"),
+        }
+    }
+    fn view(&self) -> El<Do> {
+        let state = if self.saved { "Saved" } else { "Not saved" };
+        col().child(input(self.words.clone()).key("words").label("Words").on_input(Do::Words)).child(text(state))
+    }
+}
+
+#[derive(Default)]
+struct Notes {
+    first: Note,
+    second: Note,
+}
+
+#[derive(Clone)]
+enum Msg {
+    In(String, Do),
+}
+
+impl App for Notes {
+    type Msg = Msg;
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        let Msg::In(window, m) = m;
+        let note = if window.is_empty() { &mut self.first } else { &mut self.second };
+        let of = window.clone();
+        cx.in_window(window.clone(), |cx| cx.part(window, move |m| Msg::In(of.clone(), m), |cx| note.update(m, cx)));
+    }
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new("second", "Second", 400.0, 300.0)]
+    }
+    fn key_in(&self, window: &str, key: &Key, mods: Mods) -> Option<Msg> {
+        (mods.primary() && *key == Key::Char('f')).then(|| Msg::In(window.into(), Do::Search))
+    }
+    fn view(&self, env: &Env) -> El<Msg> {
+        let note = if env.window.is_empty() { &self.first } else { &self.second };
+        let of = env.window.clone();
+        note.view().map(move |m| Msg::In(of.clone(), m))
+    }
+}
+
+let mut s = everglass::test(Notes::default());
+assert_eq!(s.windows(), ["", "second"]);
+s.key("primary+f").unwrap();
+s.step("type hello").unwrap();
+s.wait(1.1);
+assert!(s.find("\"Saved\"").is_ok());
+s.step("window main").unwrap();
+assert!(s.find("\"Not saved\"").is_ok());
+```
+
+The first argument of `cx.part` is its name. It keeps the keys of timers, work and sounds apart: `save` in the part `second` is `second/save` for the app. `cx.stop_part` stops all of them, for a window that was closed.
+
+## Which window
+
+- `cx.in_window(key, |cx| …)` makes `focus`, `reveal`, `reveal_row`, `insert`, `select`, `web`, `show` and `hide` go to that window. The app may have opened it in the same update. Without it they go to the window where the message came from, or to the first one for a timer, work and the like. `show` and `hide` then always mean the first.
+- `cx.window()` says where the message came from, such as the window in front for a menu item. It is `None` for what comes from no window: a timer, work, a sound, the tray, an answer.
+- `App::key_in` and `App::menus_in` get the window's key. Without them `App::key` and `App::menus` are asked for all.
+- `App::closing` is only asked about the first window, and `App::closed` about the others. After `App::came_back`, `cx.window()` says which one is back.
+
+On Windows and Linux only the first window draws the menu bar. The keys of its items work in all of them.
+
+## Where a window is
+
+`App::placed` tells where a window is and how large, once it stays there. Keep it, and give it to `Window::placed` at the next start:
+
+```rust
+use everglass::prelude::*;
+use everglass::{Place, Point, Size};
+
+let kept = Place { at: Some(Point::new(200.0, 120.0)), size: Size::new(900.0, 640.0), maximized: false };
+let window = Window::new("second", "Second", 600.0, 400.0).placed(kept);
+assert_eq!(window.size.width, 900.0);
+```
+
+- When the screen it was on is gone, it opens on one that is there.
+- `at` is in the system's own measure. Give it back as it was told.
+- For a window as large as the screen, `at` and `size` are what it goes back to.
+- Wayland and phones don't tell where a window is, and choose the place themselves: `at` is `None`.
+- A test moves the window in front with `s.place(…)`. The step `set size 900x640` tells the app too, without a place.

@@ -4,6 +4,8 @@
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause` and `cx.listen`, and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
+- **Several windows**: a part of an app with messages of its own, `cx.part`; `cx.in_window` for what is done in another window, and `cx.window` for where a message came from; keys and menus for each window, `key_in` and `menus_in`; and opening a window where it was, `App::placed` and `Window::placed`. `cx.hide` and `cx.show` work for any window. See [the guide](docs/guide/windows.md).
+- **What a timer, work or a sound asks to do on screen** is done in the first window unless one is named. Before, it could be whichever was drawn first.
 - **A drawing in a line of text**, `Span::drawn`, for formulas and small pictures. It wraps with the words, and its label is read out and copied.
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests.
 - **A press outside** an element that leaves the keyboard where it is, `on_press_outside`.

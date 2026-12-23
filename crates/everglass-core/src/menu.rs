@@ -232,6 +232,23 @@ pub struct Window {
     pub full_screen: bool,
     /// It stays in front of other apps' windows.
     pub on_top: bool,
+    /// Where it opens: see [`Place::at`]. Without it, or when no screen is there any more, the system chooses. After that it
+    /// is the user's.
+    pub at: Option<kurbo::Point>,
+    /// It opens as large as the screen allows. After that it is the user's.
+    pub maximized: bool,
+}
+
+/// Where a window is, from [`App::placed`](crate::App::placed). Keep the numbers, and [`Window::placed`] opens one there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Its upper left corner among all screens, in the system's own measure. None where the system doesn't tell, as on
+    /// Wayland and on phones.
+    pub at: Option<kurbo::Point>,
+    /// How large it is, in logical pixels.
+    pub size: kurbo::Size,
+    /// It is as large as the screen allows. The rest is then where it goes back to.
+    pub maximized: bool,
 }
 
 impl Window {
@@ -245,7 +262,14 @@ impl Window {
             resizable: true,
             full_screen: false,
             on_top: false,
+            at: None,
+            maximized: false,
         }
+    }
+    /// Opens it where it was, as [`App::placed`](crate::App::placed) told.
+    pub fn placed(mut self, place: Place) -> Self {
+        (self.at, self.size, self.maximized) = (place.at, place.size, place.maximized);
+        self
     }
     /// Never smaller than this.
     pub fn least(mut self, width: f64, height: f64) -> Self {

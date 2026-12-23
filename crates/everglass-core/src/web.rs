@@ -180,7 +180,7 @@ impl Web {
 impl<M> Cx<M> {
     /// Tells the web view with this key what to do.
     pub fn web(&mut self, key: impl Into<String>, what: WebDo) {
-        self.effects.push(Effect::Web(key.into(), what));
+        self.effects.push(Effect::Web(self.to.clone(), key.into(), what));
     }
 }
 
@@ -265,11 +265,12 @@ impl<A: App> Runtime<A> {
             self.nodes.iter().filter(|n| matches!(n.el.kind, Kind::Web(_))).filter_map(|n| Some((n.el.key.clone()?, n.id))).collect();
         // One for a view that is nowhere would be done much later, when it comes.
         let last = self.env.window.is_empty() && self.shared.borrow().app.windows().is_empty();
+        let me = self.env.window.clone();
         let found = self.take_effects(|e| match e {
-            Effect::Web(key, what) => match here.iter().find(|(k, _)| *k == key) {
+            Effect::Web(to, key, what) if to.as_ref().is_none_or(|w| *w == me) => match here.iter().find(|(k, _)| *k == key) {
                 Some((_, id)) => Ok(Some((*id, what))),
-                None if last => Ok(None),
-                None => Err(Effect::Web(key, what)),
+                None if last || to.is_some() => Ok(None),
+                None => Err(Effect::Web(to, key, what)),
             },
             e => Err(e),
         });

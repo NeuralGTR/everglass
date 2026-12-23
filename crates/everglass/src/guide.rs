@@ -21,5 +21,6 @@ chapters! {
     desktop "docs/guide/desktop.md"
     web "docs/guide/web.md"
     sound "docs/guide/sound.md"
+    windows "docs/guide/windows.md"
     packaging "docs/guide/packaging.md"
 }

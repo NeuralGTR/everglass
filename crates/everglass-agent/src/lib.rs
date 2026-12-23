@@ -37,7 +37,8 @@ pub struct Session {
     clip: Option<clip::Clip>,
     dictionary: Option<Dictionary>,
     /// The app hid its first window.
-    hidden: bool,
+    /// The keys of the windows the app has hidden.
+    hidden: Vec<String>,
     /// The menus did what ends the app.
     ended: bool,
     does: Vec<Does>,
@@ -88,7 +89,7 @@ impl Session {
             opened: Vec::new(),
             clip: None,
             dictionary: None,
-            hidden: false,
+            hidden: Vec::new(),
             ended: false,
             does: Vec::new(),
             pages: Vec::new(),
@@ -137,7 +138,7 @@ impl Session {
 
     /// Whether the app hid its first window with [`Cx::hide`](everglass_core::Cx::hide).
     pub fn hidden(&self) -> bool {
-        self.hidden
+        self.hidden.iter().any(String::is_empty)
     }
 
     /// What the menus asked of the window or the system, such as to make it small. Nothing is really done.
@@ -257,12 +258,23 @@ impl Session {
         }
     }
 
-    /// The first window comes to the front, and the app is told when it was hidden.
-    fn come(&mut self) {
-        self.on = 0;
-        if std::mem::take(&mut self.hidden) {
+    /// A window comes to the front, and the app is told when it was hidden.
+    fn come(&mut self, i: usize) {
+        self.on = i;
+        let key = &self.windows[i].0;
+        let before = self.hidden.len();
+        self.hidden.retain(|k| k != key);
+        if self.hidden.len() < before {
             self.app().came_back();
         }
+    }
+
+    /// The user puts the window in front somewhere else, or makes it larger or smaller.
+    pub fn place(&mut self, place: everglass_core::Place) {
+        let env = Env { size: place.size, ..self.app().env().clone() };
+        self.app().set_env(env);
+        self.app().placed(place);
+        self.settle();
     }
 
     /// The user closes the window in front. False when that ends the app.
@@ -290,11 +302,12 @@ impl Session {
         let (opened, notices) = (self.app().take_opened(), self.app().take_notices());
         self.opened.extend(opened);
         self.notices.extend(notices);
-        if let Some(shown) = self.app().take_shown() {
-            if shown {
-                self.come();
-            } else {
-                self.hidden = true;
+        for i in 0..self.windows.len() {
+            let key = self.windows[i].0.clone();
+            match self.app().take_shown(&key) {
+                Some(true) => self.come(i),
+                Some(false) if !self.hidden.contains(&key) => self.hidden.push(key),
+                _ => {}
             }
         }
         let told = self.app().take_web();
@@ -340,6 +353,7 @@ impl Session {
         let wanted = self.windows[0].1.windows();
         let front = self.windows[self.on].0.clone();
         self.windows.retain(|(k, _)| k.is_empty() || wanted.iter().any(|w| w.key == *k));
+        self.hidden.retain(|h| self.windows.iter().any(|(k, _)| k == h));
         self.on = self.windows.iter().position(|w| w.0 == front).unwrap_or(0);
         for w in wanted {
             if self.windows.iter().all(|(k, _)| *k != w.key) {
@@ -561,7 +575,7 @@ impl Session {
                 | Step::Quit
                 | Step::Show
         );
-        if self.hidden && self.windows[self.on].0.is_empty() && !beside {
+        if self.hidden.contains(&self.windows[self.on].0) && !beside {
             return Err("The window is hidden. Bring it back with show, or as the app does.".into());
         }
         match &step {
@@ -655,10 +669,11 @@ impl Session {
                 self.app().choose_tray(n);
             }
             Step::Show => {
-                if !self.hidden {
-                    return Err("The window isn't hidden.".into());
-                }
-                self.come();
+                // The one in front, or else the first that is away.
+                let front = &self.windows[self.on].0;
+                let key = self.hidden.iter().find(|k| *k == front).or(self.hidden.first()).ok_or("The window isn't hidden.")?;
+                let i = self.windows.iter().position(|w| w.0 == *key).unwrap_or(0);
+                self.come(i);
             }
             Step::Alt => self.app().handle(Input::Alt),
             Step::Quit => {
@@ -728,7 +743,7 @@ impl Session {
                     return Err("Another copy of this app would run beside it.".into());
                 }
                 self.app().handle(Input::Opened(words.clone()));
-                self.come();
+                self.come(0);
             }
             Step::Wait(s) => self.wait(*s),
             Step::Zoom(s, by) => {
@@ -750,7 +765,11 @@ impl Session {
             }
             Step::Set(what) => {
                 let env = situation(self.app().env(), what)?;
+                let resized = (env.size != self.app().env().size).then_some(env.size);
                 self.app().set_env(env);
+                if let Some(size) = resized {
+                    self.app().placed(everglass_core::Place { at: None, size, maximized: false });
+                }
             }
         }
         if !matches!(step, Step::Wait(_)) {
@@ -832,8 +851,9 @@ impl Session {
             });
             out.push_str(&format!("windows {}\n", names.collect::<Vec<_>>().join(" ")));
         }
-        if self.hidden {
-            out.push_str("the first window is hidden. Bring it back with show, or as the app does\n");
+        for key in &self.hidden {
+            let name = if key.is_empty() { "the first window" } else { &format!("the window {key}") };
+            out.push_str(&format!("{name} is hidden. Bring it back with show, or as the app does\n"));
         }
         if let Some(a) = self.app().asked_files() {
             out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));

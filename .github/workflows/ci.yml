@@ -77,7 +77,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p everglass --locked --target ${{ matrix.target }}
       - run: cargo check -p everglass --features sound --locked --target ${{ matrix.target }}
-  # A page in a real window, and sound on a real device, which no test without them can see.
+  # A page in a real window, several windows in their places, and sound on a real device, which no test without them can see.
   pages:
     strategy:
       fail-fast: false
@@ -95,6 +95,8 @@ jobs:
           cargo clippy -p browser --features web --all-targets --locked -- -D warnings
           cargo build -p browser --features web --bin pages --locked
           xvfb-run -a target/debug/pages
+          cargo build -p gallery --bin windows --locked
+          xvfb-run -a target/debug/windows
           # A loudspeaker that no one hears, and a microphone that hears what it plays.
           cargo clippy -p voice --features sound --all-targets --locked -- -D warnings
           cargo build -p voice --features sound --bin sounds --locked
@@ -104,7 +106,7 @@ jobs:
           pactl set-default-source none.monitor
           EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds
       - if: runner.os != 'Linux'
-        run: cargo run -p browser --bin pages --locked
+        run: cargo run -p browser --bin pages --locked && cargo run -p gallery --bin windows --locked
   # The one check that `main` can require, whatever the jobs above are called.
   passed:
     name: CI passed

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
-    App, Does, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Point, Pointer, Runtime, Size, SpellAsk, Vec2, WheelUnit,
-    Window as WindowLike, choose_language, reads_right_to_left,
+    App, Does, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Place, Point, Pointer, Rect, Runtime, Size, SpellAsk, Vec2,
+    WheelUnit, Window as WindowLike, choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -235,6 +235,12 @@ struct Open {
     dropped: Vec<std::path::PathBuf>,
     /// Files are held over the window.
     held: bool,
+    /// Where it is, and where it goes back to when it is as large as the screen.
+    place: Place,
+    /// What the app knows of that.
+    told: Option<Place>,
+    /// It was moved or resized: when the app is told, unless it moves on.
+    moved: Option<Instant>,
     next_pulse: Instant,
 }
 
@@ -266,6 +272,21 @@ struct Shell {
     failed: Option<Error>,
 }
 
+/// For how long a window stays where it is before the app is told.
+const STAYS: Duration = Duration::from_millis(300);
+
+/// How many of the system's own units of place there are to a physical pixel's worth of `scale`: macOS places windows in
+/// logical pixels over all screens, the others in physical ones.
+fn unit(scale: f64) -> f64 {
+    if cfg!(target_os = "macos") { scale } else { 1.0 }
+}
+
+/// Whether enough of the top of a window can be seen there to take hold of it.
+fn within_reach(at: Point, wide: f64, screens: &[Rect]) -> bool {
+    let top = Rect::new(at.x, at.y, at.x + wide, at.y + 28.0);
+    screens.iter().map(|s| s.intersect(top)).any(|r| r.width() >= wide.min(100.0) && r.height() >= 14.0)
+}
+
 impl Open {
     fn new(
         events: &ActiveEventLoop,
@@ -283,6 +304,7 @@ impl Open {
             .with_inner_size(LogicalSize::new(like.size.width, like.size.height))
             .with_min_inner_size(LogicalSize::new(like.least.width, like.least.height))
             .with_resizable(like.resizable)
+            .with_maximized(like.maximized)
             .with_fullscreen(like.full_screen.then_some(Fullscreen::Borderless(None)))
             .with_window_level(level(like.on_top));
         let merged = app.merged_title_bar();
@@ -292,8 +314,12 @@ impl Open {
             title_bar::center_buttons(&window);
         }
         let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
+        put(&window, &like);
         let gpu = Gpu::new(window.clone())?;
         let mut open = Self {
+            place: Place { at: like.at, size: like.size, maximized: like.maximized },
+            told: None,
+            moved: Some(Instant::now() + STAYS),
             key,
             like,
             app,
@@ -323,7 +349,7 @@ impl Open {
         open.app.poll();
         open.fit();
         open.draw(now)?;
-        let hides = open.app.take_shown() == Some(false);
+        let hides = open.app.take_shown(&open.key) == Some(false);
         if hides && open.window.is_visible().is_some() {
             // It starts without a window.
             open.away = true;
@@ -386,6 +412,27 @@ impl Open {
         }
         if std::mem::take(&mut self.hid) {
             self.app.came_back();
+        }
+    }
+
+    /// Tells the app where the window is, when that has changed.
+    fn tell_place(&mut self) {
+        self.moved = None;
+        // Where it is while it fills the screen or is away is not where it belongs.
+        if self.away || self.window.fullscreen().is_some() || self.window.is_minimized() == Some(true) {
+            return;
+        }
+        self.place.maximized = self.window.is_maximized();
+        if !self.place.maximized {
+            let scale = self.window.scale_factor();
+            let size = self.window.inner_size().to_logical::<f64>(scale);
+            self.place.size = Size::new(size.width, size.height);
+            self.place.at =
+                self.window.outer_position().ok().map(|p| Point::new(f64::from(p.x) / unit(scale), f64::from(p.y) / unit(scale)));
+        }
+        if self.told != Some(self.place) {
+            self.told = Some(self.place);
+            self.app.placed(self.place);
         }
     }
 
@@ -498,6 +545,30 @@ impl Open {
     }
 }
 
+/// Puts a new window where the app wants it, if that is still on a screen.
+fn put(window: &Window, like: &WindowLike) {
+    let Some(at) = like.at else { return };
+    let screens = window.available_monitors().map(|m| {
+        let (p, s, u) = (m.position(), m.size(), unit(m.scale_factor()));
+        Rect::from_origin_size((f64::from(p.x) / u, f64::from(p.y) / u), (f64::from(s.width) / u, f64::from(s.height) / u))
+    });
+    let wide = like.size.width * window.scale_factor() / unit(window.scale_factor());
+    if within_reach(at, wide, &screens.collect::<Vec<_>>()) {
+        // Physical pixels are rounded by the system, so macOS gets its own.
+        window.set_outer_position(if cfg!(target_os = "macos") {
+            winit::dpi::Position::Logical(winit::dpi::LogicalPosition::new(at.x, at.y))
+        } else {
+            winit::dpi::Position::Physical(winit::dpi::PhysicalPosition::new(at.x as i32, at.y as i32))
+        });
+    } else if let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) {
+        // The screen it was on may have been larger.
+        let room = m.size().to_logical::<f64>(m.scale_factor());
+        if like.size.width > room.width || like.size.height > room.height {
+            let _ = window.request_inner_size(LogicalSize::new(like.size.width.min(room.width), like.size.height.min(room.height)));
+        }
+    }
+}
+
 fn level(on_top: bool) -> WindowLevel {
     if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
 }
@@ -601,16 +672,19 @@ impl Shell {
         for n in o.app.take_notices() {
             desktop::notify(&self.name, n);
         }
-        let (shown, does) = (o.app.take_shown(), o.app.take_does());
+        let does = o.app.take_does();
         for what in does {
             if self.does(events, front, what) {
                 return;
             }
         }
-        if let Some(yes) = shown {
-            let only = self.open.len() == 1;
-            let first = &mut self.open[0];
-            if yes { first.come() } else { first.hide(only) }
+        let only = self.open.len() == 1;
+        for o in &mut self.open {
+            match o.app.take_shown(&o.key) {
+                Some(true) => o.come(),
+                Some(false) => o.hide(only),
+                None => {}
+            }
         }
         let Some(o) = self.open.get_mut(front) else { return };
         self.speller.follow(&o.key, &mut *o.app);
@@ -622,8 +696,9 @@ impl Shell {
         let held = self.open.iter().any(|o| o.held).then(|| Instant::now() + HOLD);
         let dock = self.open.first().and_then(|o| if let Some(Dock::Later(at)) = o.dock { Some(at) } else { None });
         let pages = self.open.iter().any(|o| o.webs.busy()).then(|| Instant::now() + PAGES);
+        let moved = self.open.iter().filter_map(|o| o.moved).min();
         let retries = self.open.iter_mut().filter_map(Open::wake);
-        let again = retries.chain(timer).chain(held).chain(dock).chain(pages).min();
+        let again = retries.chain(moved).chain(timer).chain(held).chain(dock).chain(pages).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -658,8 +733,14 @@ impl Shell {
         false
     }
 
+    /// Tells the app where its windows are now, before it may end.
+    fn tell_places(&mut self) {
+        self.open.iter_mut().filter(|o| o.moved.is_some()).for_each(Open::tell_place);
+    }
+
     /// The user wants to quit, which may not be the same.
     fn quit(&mut self, events: &ActiveEventLoop) {
+        self.tell_places();
         if self.open.first_mut().is_none_or(|o| o.app.ask_quit()) {
             return events.exit();
         }
@@ -668,6 +749,7 @@ impl Shell {
 
     /// The user wants to close the app, which may have something to ask first.
     fn close(&mut self, events: &ActiveEventLoop) {
+        self.tell_places();
         if self.open.first_mut().is_none_or(|o| o.app.ask_close()) {
             return events.exit();
         }
@@ -721,6 +803,9 @@ impl ApplicationHandler<Event> for Shell {
             for o in &mut self.open {
                 o.app.tick(now);
                 o.missed = false;
+                if o.moved.is_some_and(|at| at <= Instant::now()) {
+                    o.tell_place();
+                }
                 // The system says that files are there, not where they go.
                 if o.held {
                     o.app.handle(Input::Over(title_bar::mouse(&o.window)));
@@ -850,7 +935,9 @@ impl ApplicationHandler<Event> for Shell {
                     return self.give_up(events, e);
                 }
             }
+            WindowEvent::Moved(_) => o.moved = Some(Instant::now() + STAYS),
             WindowEvent::Resized(size) => {
+                o.moved = Some(Instant::now() + STAYS);
                 if let Some(gpu) = &mut o.gpu {
                     gpu.resize(size.width, size.height);
                 }
@@ -988,4 +1075,21 @@ fn key(k: &WinitKey) -> Option<Key> {
         WinitKey::Character(c) => Key::Char(c.to_lowercase().chars().next()?),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_opens_only_where_it_can_be_taken_hold_of() {
+        // A second screen to the left of the first, and lower.
+        let screens = [Rect::new(0.0, 0.0, 1440.0, 900.0), Rect::new(-1920.0, 200.0, 0.0, 1280.0)];
+        let there = |x: f64, y: f64| within_reach(Point::new(x, y), 600.0, &screens);
+        assert!(there(100.0, 100.0) && there(-1900.0, 300.0) && there(-300.0, 400.0), "also across both");
+        assert!(there(1300.0, 100.0), "partly outside, as the user left it");
+        assert!(!there(1400.0, 100.0) && !there(100.0, 890.0) && !there(100.0, -40.0), "nothing to take hold of");
+        assert!(!there(-1900.0, 100.0) && !there(3000.0, 100.0), "beside every screen");
+        assert!(!within_reach(Point::ZERO, 600.0, &[]));
+    }
 }

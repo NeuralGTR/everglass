@@ -212,6 +212,17 @@ pub(crate) enum Ask<M> {
     Listen(String, Hears<M>),
 }
 
+impl<M: 'static> Ask<M> {
+    /// The same for the app that a part belongs to.
+    pub fn map<N>(self, key: impl Fn(String) -> String, f: impl Fn(M) -> N + 'static) -> Ask<N> {
+        match self {
+            Ask::Play(k, sound, then) => Ask::Play(key(k), sound, Box::new(move |r| f(then(r)))),
+            Ask::Pause(k, yes) => Ask::Pause(key(k), yes),
+            Ask::Listen(k, heard) => Ask::Listen(key(k), Box::new(move |h| f(heard(h)))),
+        }
+    }
+}
+
 enum Live<M> {
     Plays(Then<M>),
     Listens(Hears<M>),
@@ -238,6 +249,11 @@ impl<M> Sounds<M> {
             self.paused.retain(|k| k != key);
             self.todo.push(SoundDo::Stop(key.into()));
         }
+    }
+
+    pub fn stop_all(&mut self, begin: &str) {
+        let keys: Vec<String> = self.live.iter().map(|l| l.1.clone()).filter(|k| k.starts_with(begin)).collect();
+        keys.iter().for_each(|k| self.stop(k));
     }
 
     pub fn ask(&mut self, ask: Ask<M>) {
@@ -336,7 +352,7 @@ impl<A: App> Runtime<A> {
     pub(crate) fn sound_event(&mut self, id: u64, told: SoundTold) {
         let m = self.shared.borrow_mut().sounds.told(id, told);
         if let Some(m) = m {
-            self.send(m);
+            self.send_from(None, m);
         }
     }
 
