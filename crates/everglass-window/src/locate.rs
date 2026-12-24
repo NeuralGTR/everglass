@@ -71,13 +71,21 @@ impl Locator {
     fn ask(&mut self, _: u64, then: impl Fn(Located) + Send + 'static) {
         use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
         use windows::Foundation::TimeSpan;
+        use windows::Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus as Access};
 
+        // Once the user has decided, there is nothing to ask.
+        let known = AppCapability::Create(&"location".into()).and_then(|c| c.CheckAccess());
+        if matches!(known, Ok(Access::DeniedByUser | Access::DeniedBySystem)) {
+            return then(Located::Refused);
+        }
         // Windows wants to be asked on the thread of the window. Its answers may be waited for on any other.
-        let may = Geolocator::RequestAccessAsync();
+        let may = (known != Ok(Access::Allowed)).then(Geolocator::RequestAccessAsync);
         std::thread::spawn(move || {
             let seconds = |s: i64| TimeSpan { Duration: s * 10_000_000 };
             let find = || {
-                if may?.join()? == GeolocationAccessStatus::Denied {
+                if let Some(may) = may
+                    && may?.join()? == GeolocationAccessStatus::Denied
+                {
                     return Ok(Located::Refused);
                 }
                 // One that is up to an hour old will do.

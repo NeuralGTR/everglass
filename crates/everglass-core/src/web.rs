@@ -4,12 +4,17 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kurbo::Rect;
+use kurbo::{Rect, Size};
 
 use crate::app::{App, Cx, Effect};
 use crate::el::Kind;
+use crate::image::Image;
+use crate::input::Key;
 use crate::menu::Does;
 use crate::runtime::Runtime;
+
+/// The app's own files for its pages: a path, and what is there with its kind, such as `text/html`.
+pub type Serve = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 
 /// What decides about a page.
 pub type Allow = Rc<dyn Fn(&WebAsk) -> bool>;
@@ -26,6 +31,12 @@ pub struct Web {
     pub messages: bool,
     /// Decides about everything the page wants. Without it all of it is refused.
     pub allow: Option<Allow>,
+    /// Runs in the page before anything of its own does.
+    pub before: Option<Arc<str>>,
+    /// The app's own files.
+    pub served: Option<Serve>,
+    /// How large the page is while there is no place for it on screen.
+    pub unseen: Option<Size>,
 }
 
 /// What a web view shows first. Another one is loaded as soon as the view says so.
@@ -35,6 +46,8 @@ pub enum Page {
     Url(String),
     /// HTML of the app's own. Its address is `about:blank`.
     Html(Arc<str>),
+    /// One of the files that [`Web::served`] gives. Its address is `app://page/` and this.
+    Own(String),
 }
 
 /// Where a page keeps its cookies and data.
@@ -92,7 +105,30 @@ pub enum WebEvent {
         /// Whether all of it is there.
         worked: bool,
     },
-    /// The page can't be shown, and why. Also where there are no web views.
+    /// What a script gave back, for [`WebDo::Run`], or what went wrong in it.
+    Ran {
+        /// The number it was given.
+        id: u64,
+        /// The text.
+        answer: Result<String, String>,
+    },
+    /// What the page looks like, for [`WebDo::Picture`].
+    Pictured {
+        /// The number it was given.
+        id: u64,
+        /// The picture, or why there is none.
+        picture: Result<Image, String>,
+        /// How many dots of the picture are one of the page, as [`WebDo::Press`] counts them.
+        scale: f64,
+    },
+    /// Whether the words of [`WebDo::Find`] are there.
+    Found {
+        /// They are, and the page shows them.
+        any: bool,
+        /// How often, where the system counts.
+        matches: Option<u32>,
+    },
+    /// The page can't be shown, and why, or it can't do what it was told. Also where there are no web views.
     Failed(String),
 }
 
@@ -122,6 +158,45 @@ pub enum WebDo {
     Reload,
     /// Sends the page text. It gets an event: `addEventListener("everglass", e => e.detail)`. Only with [`Web::messages`].
     Say(String),
+    /// Runs the body of a function in the page, which may `await`. What it gives back with `return` comes as
+    /// [`WebEvent::Ran`]: text as it is, anything else as JSON. The page neither sees the script nor can change what it
+    /// uses, but what the script finds in the page is the page's. It doesn't look into frames.
+    Run {
+        /// Any number, to know the answer by.
+        id: u64,
+        /// The script.
+        script: String,
+    },
+    /// Takes a picture of what the page shows, which comes as [`WebEvent::Pictured`] with this number.
+    Picture(u64),
+    /// Presses here in the page, counted from its upper left corner, as the user would.
+    Press {
+        /// To the right.
+        x: f64,
+        /// Down.
+        y: f64,
+        /// Two take a word, three a paragraph.
+        clicks: u32,
+    },
+    /// Writes this where the caret of the page is.
+    Type(String),
+    /// Presses a key in the page: Enter, Tab, Escape, one that takes a letter or one that moves.
+    Key(Key),
+    /// Stops loading.
+    Stop,
+    /// Makes everything on the page larger or smaller, from 0.25 to 5. 1 is as it was made.
+    Zoom(f64),
+    /// Shows the next place with these words, or the one before. The answer is [`WebEvent::Found`].
+    Find {
+        /// The words. Capitals make no difference.
+        words: String,
+        /// The one before.
+        back: bool,
+    },
+    /// Leaves the words that were found.
+    FindStop,
+    /// Turns the sound of the page off, or on again.
+    Mute(bool),
     /// Copies, pastes and so on in the page. Its keys and the menus do this by themselves.
     Edit(Does),
 }
@@ -153,8 +228,26 @@ impl Web {
     pub fn html(html: impl Into<Arc<str>>) -> Self {
         Self::new(Page::Html(html.into()))
     }
+    /// A page made of the app's own files, beginning with this one. `file` is asked for each: it gets the path after
+    /// `app://page/`, as `style/main.css`, and gives what is there and its kind, or nothing. It never gets a path that goes
+    /// up. It is asked away from the app's own work, and may take its time.
+    pub fn served(first: impl Into<String>, file: impl Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync + 'static) -> Self {
+        Self { served: Some(Arc::new(file)), ..Self::new(Page::Own(first.into())) }
+    }
     fn new(page: Page) -> Self {
-        Self { page, profile: Profile::Throwaway, messages: false, allow: None }
+        Self { page, profile: Profile::Throwaway, messages: false, allow: None, before: None, served: None, unseen: None }
+    }
+    /// Runs a script in the page before anything of its own does, each time one is loaded. The page can see it. Another
+    /// script makes another view.
+    pub fn before(mut self, script: impl Into<Arc<str>>) -> Self {
+        self.before = Some(script.into());
+        self
+    }
+    /// Gives the page this size while it has no room on screen: when its element is as small as nothing, or scrolled out of
+    /// sight. It goes on, and can be read, pictured and pressed.
+    pub fn unseen(mut self, width: f64, height: f64) -> Self {
+        self.unseen = Some(Size::new(width, height));
+        self
     }
     /// Keeps cookies and data on disk, under this name.
     pub fn profile(mut self, name: impl Into<String>) -> Self {
@@ -209,6 +302,7 @@ impl<A: App> Runtime<A> {
         Some(went.filter(|u| !u.is_empty()).unwrap_or_else(|| match &web.page {
             Page::Url(u) => u.clone(),
             Page::Html(_) => "about:blank".into(),
+            Page::Own(path) => format!("app://page/{path}"),
         }))
     }
 

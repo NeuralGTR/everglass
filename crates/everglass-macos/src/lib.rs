@@ -12,9 +12,13 @@ mod place;
 #[cfg(feature = "location")]
 pub use place::{Locating, Whereabouts, locate};
 #[cfg(feature = "web")]
+mod page;
+#[cfg(feature = "web")]
+pub use page::Tap;
+#[cfg(feature = "web")]
 mod room;
 #[cfg(feature = "web")]
-pub use room::{Edit, Room, edit};
+pub use room::{Edit, Room};
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;

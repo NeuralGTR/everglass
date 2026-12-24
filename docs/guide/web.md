@@ -77,6 +77,77 @@ Pictures, scripts and requests of a page are not asked about. HTML of the app's 
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 ```
 
+## Steering a page
+
+An app can read a page, look at it and use it, which is what an agent with a browser needs. Each call is a `WebDo` for `cx.web`, and each answer a `WebEvent` for `on_web`:
+
+| | |
+| --- | --- |
+| `Run { id, script }` | runs the body of a function in the page, which may `await`. `Ran` brings what it gives back with `return`: text as it is, anything else as JSON, or what went wrong. The script has a world of its own: the page doesn't see it and can't change what it uses. What it reads there is still the page's word. It doesn't look into frames |
+| `Picture(id)` | takes a picture of what the page shows, for `Pictured`. `scale` says how many dots of it are one of the page |
+| `Press { x, y, clicks }`, `Type(text)`, `Key(key)` | press, write and use a key as the user would. The page can't tell the difference. The keyboard stays with who has it. What comes after waits until the page has taken it |
+| `Find { words, back }`, `FindStop` | shows the next place with these words, or the one before, for `Found` |
+| `Zoom(2.0)`, `Stop`, `Mute(true)` | makes everything larger, stops loading, turns the sound off |
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Reader {
+    heading: String,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Page(WebEvent),
+}
+
+impl App for Reader {
+    type Msg = Msg;
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        match m {
+            Msg::Page(WebEvent::Loaded) => {
+                let script = "return document.querySelector('h1').textContent".into();
+                cx.web("page", WebDo::Run { id: 1, script });
+            }
+            Msg::Page(WebEvent::Ran { id: 1, answer }) => self.heading = answer.unwrap_or_else(|why| why),
+            Msg::Page(_) => {}
+        }
+    }
+    fn view(&self, _: &Env) -> El<Msg> {
+        // It has no room on screen, so it goes on in this size.
+        let page = Web::url("https://docs.example.com/").unseen(1280.0, 860.0);
+        col().child(text(&self.heading)).child(web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page))
+    }
+}
+
+let mut s = everglass::test(Reader::default());
+s.page("#page", WebEvent::Loaded).unwrap();
+assert!(matches!(s.pages(), [WebDo::Run { id: 1, .. }]));
+s.page("#page", WebEvent::Ran { id: 1, answer: Ok("Welcome".into()) }).unwrap();
+assert!(s.look().contains("Welcome"));
+```
+
+With `Web::unseen` a page goes on in this size while its element has no room on screen, and all of the above works with it. On macOS its timers then tick about once a second, as in every page there that is out of sight.
+
+What each system can do so far:
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| `Run`, `Picture`, `Type`, `Find` | yes | yes | not yet |
+| `Press`, `Key` | yes | not yet: GTK has no safe call for it | not yet |
+| `Mute` | no: macOS has no call for it | yes | not yet |
+| `Zoom`, `Stop`, files of the app's own, `before` | yes | yes | yes |
+| How often `Find` found something | not told | told | not yet |
+
+What can't be done is told, never left out in silence: `Run` and `Picture` answer with why, and the others come back as `WebEvent::Failed`.
+
+## Files of the app's own
+
+`Web::served("index.html", |path| …)` shows a page made of files that the app gives: from its own memory, a folder or anywhere else. It is asked for each file and says what is there and what kind it is. Paths never go up and never begin at the root, but a link on disk can still lead out of a folder: the app has to look. The address of such a page is `app://page/index.html`. It may go to the app's other files without being asked about.
+
+`Web::before(script)` runs a script in the page before any of its own does, each time one is loaded. The page can see that one. With `messages` it can send the app what the page writes to its console.
+
 ## Cookies
 
 Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. On macOS 13 and before a named profile forgets too. On Windows and Linux the data is in the user's folder for app data, under the name of the program. The page of a throwaway one leaves nothing there but what the web view itself needs.

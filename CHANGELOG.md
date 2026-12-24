@@ -2,7 +2,7 @@
 
 ## Not yet published
 
-- **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
+- **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees, on macOS and Linux as far as they can. See [the guide](docs/guide/web.md).
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes what the app plays out of what it hears; and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
 - **Where the user is**, asked once, with the feature `location`: `cx.locate`, the step `locate`, and `location` for `everglass bundle`. See [the guide](docs/guide/desktop.md#where-the-user-is).
 - **Video**, `video` and `cx.seek`, and MP4 files with the feature `video`. An app can bring its own source of pictures and sound. See [the guide](docs/guide/video.md).

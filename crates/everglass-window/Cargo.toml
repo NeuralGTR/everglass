@@ -9,11 +9,11 @@ repository.workspace = true
 
 [features]
 # Where the user is.
-location = ["everglass-macos/location", "windows/Devices_Geolocation", "windows/Foundation"]
+location = ["everglass-macos/location", "windows/Devices_Geolocation", "windows/Security_Authorization_AppCapabilityAccess", "windows/Foundation"]
 # The microphone and the loudspeaker.
 sound = ["dep:cpal", "dep:sonora", "everglass-macos/sound"]
 # Web pages inside windows.
-web = ["dep:gdkx11", "dep:gtk", "dep:url", "dep:wry", "dep:x11rb", "everglass-macos/web"]
+web = ["dep:gdkx11", "dep:gtk", "dep:javascriptcore-rs", "dep:webkit2gtk", "dep:url", "dep:wry", "dep:x11rb", "everglass-macos/web"]
 
 [dependencies]
 everglass-core.workspace = true
@@ -46,6 +46,8 @@ wry = { version = "0.58", default-features = false, optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 gdkx11 = { version = "0.19", optional = true }
 gtk = { version = "0.19", optional = true }
+javascriptcore-rs = { version = "2", optional = true }
+webkit2gtk = { version = "3", features = ["v2_40"], optional = true }
 wry = { version = "0.58", optional = true }
 x11rb = { version = "0.14", default-features = false, features = ["shape"], optional = true }
 

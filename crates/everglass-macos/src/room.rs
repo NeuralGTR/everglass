@@ -1,8 +1,9 @@
 //! A box in a window that cuts off what is in it, for a view of the system's.
 
 use objc2::rc::Retained;
+use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{NSApplication, NSView};
+use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_web_kit::WKWebView;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
@@ -40,10 +41,15 @@ impl Room {
         self.view.setHidden(!yes);
     }
 
+    /// The web view in it.
+    pub(crate) fn page(&self) -> Option<Retained<WKWebView>> {
+        self.view.subviews().iter().find_map(|v| v.downcast::<WKWebView>().ok())
+    }
+
     /// Whether a web view in it is loading. It also ends when the page can't be reached.
     #[allow(unsafe_code)]
     pub fn loading(&self) -> bool {
-        self.view.subviews().iter().filter_map(|v| v.downcast::<WKWebView>().ok()).any(|v| {
+        self.page().is_some_and(|v| {
             // SAFETY: This only reads a property, on the main thread, where views are.
             unsafe { v.isLoading() }
         })
@@ -81,6 +87,15 @@ impl HasWindowHandle for Room {
     }
 }
 
+#[allow(unsafe_code)]
+impl Room {
+    /// Tells the page to do this, wherever the keyboard is. False when it can't.
+    pub fn edit(&self, what: Edit) -> bool {
+        // SAFETY: These are the system's own actions. They take who sends them, which may be no one.
+        self.page().is_some_and(|page| unsafe { page.tryToPerform_with(what.action(), None) })
+    }
+}
+
 /// What the system's own views do to a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -93,17 +108,15 @@ pub enum Edit {
     SelectAll,
 }
 
-/// Tells whatever the keyboard is on to do this, as the system's own menu would. False when it can't.
-#[allow(unsafe_code)]
-pub fn edit(main: MainThreadMarker, what: Edit) -> bool {
-    let action = match what {
-        Edit::Undo => sel!(undo:),
-        Edit::Redo => sel!(redo:),
-        Edit::Cut => sel!(cut:),
-        Edit::Copy => sel!(copy:),
-        Edit::Paste => sel!(paste:),
-        Edit::SelectAll => sel!(selectAll:),
-    };
-    // SAFETY: These are the system's own actions. They take who sends them, which may be no one.
-    unsafe { NSApplication::sharedApplication(main).sendAction_to_from(action, None, None) }
+impl Edit {
+    fn action(self) -> Sel {
+        match self {
+            Edit::Undo => sel!(undo:),
+            Edit::Redo => sel!(redo:),
+            Edit::Cut => sel!(cut:),
+            Edit::Copy => sel!(copy:),
+            Edit::Paste => sel!(paste:),
+            Edit::SelectAll => sel!(selectAll:),
+        }
+    }
 }

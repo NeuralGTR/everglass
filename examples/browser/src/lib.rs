@@ -56,7 +56,8 @@ impl App for Browser {
                 WebEvent::Window(url) => cx.web("page", WebDo::Go(url)),
                 WebEvent::Refused(ask) => self.note = Some(format!("Refused: {ask:?}")),
                 WebEvent::Failed(why) => self.note = Some(why),
-                WebEvent::Loaded | WebEvent::Message { .. } | WebEvent::Downloaded { .. } => {}
+                // Nothing else is asked for.
+                _ => {}
             },
         }
     }
@@ -71,7 +72,7 @@ impl App for Browser {
             .wrap()
             .child(button("Back", self.at.back, WebDo::Back))
             .child(button("Forward", self.at.forward, WebDo::Forward))
-            .child(button("Reload", true, WebDo::Reload))
+            .child(if self.at.loading { button("Stop", true, WebDo::Stop) } else { button("Reload", true, WebDo::Reload) })
             .child(
                 input(&self.typed)
                     .key("address")

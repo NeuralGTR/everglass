@@ -13,17 +13,23 @@ location = ["dep:objc2-core-location", "objc2-foundation/NSArray", "objc2-founda
 # Asking for the microphone.
 sound = ["dep:block2", "dep:objc2-av-foundation", "objc2-foundation/NSBundle"]
 # A place in a window for a web page.
-web = ["dep:objc2-app-kit", "dep:objc2-web-kit", "dep:raw-window-handle"]
+web = ["dep:block2", "dep:objc2-app-kit", "dep:objc2-web-kit", "dep:raw-window-handle", "objc2-foundation/NSData", "objc2-foundation/NSDate", "objc2-foundation/NSDictionary", "objc2-foundation/NSError", "objc2-foundation/NSArray", "objc2-foundation/NSEnumerator", "objc2-foundation/NSGeometry", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSRange", "objc2-foundation/NSRunLoop", "objc2-foundation/NSURL"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "objc2-core-services"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow"], optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSColorSpace", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
 objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLError", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"], optional = true }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"], optional = true }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKContentWorld", "WKFindConfiguration", "WKFindResult", "WKFrameInfo", "WKNavigation", "WKSnapshotConfiguration", "WKWebView", "WKWebViewConfiguration", "block2", "objc2-app-kit", "objc2-core-foundation"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+
+# On the main thread, where the system wants its views.
+[[test]]
+name = "page"
+harness = false
+required-features = ["web"]
 
 # The only crate that isn't under the workspace's ban. Every use says why it is sound.
 [lints.rust]

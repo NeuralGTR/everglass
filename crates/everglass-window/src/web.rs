@@ -55,10 +55,15 @@ mod none {
 #[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod real {
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex, PoisonError};
 
-    use everglass_core::{Drive, Page, Profile, Rect, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    #[cfg(target_os = "linux")]
+    use everglass_core::Vec2;
+    use everglass_core::{Drive, Page, Profile, Rect, Serve, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    #[cfg(target_os = "macos")]
+    use everglass_core::{Image, Key};
     use winit::window::Window;
     #[cfg(not(target_os = "macos"))]
     use wry::WebContext;
@@ -76,6 +81,8 @@ mod real {
         /// It was not allowed to go somewhere. Windows says that such a page is there all the same.
         stopped: bool,
         loading: bool,
+        /// The page is still busy with a press or a key. What it is told next has to wait.
+        busy: bool,
         /// Where each download goes, by where it comes from.
         downloads: Vec<(String, PathBuf)>,
     }
@@ -105,6 +112,56 @@ mod real {
         at_desk(n, |d| d.told.push(event));
     }
 
+    /// The app's own files, by the number of the view. They are asked for on any thread.
+    static SERVED: LazyLock<Mutex<HashMap<String, Serve>>> = LazyLock::new(Mutex::default);
+
+    fn served() -> std::sync::MutexGuard<'static, HashMap<String, Serve>> {
+        SERVED.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the app's own files are. Windows can't give them a kind of address of their own.
+    const OWN: &str = if cfg!(windows) { "http://app.page/" } else { "app://page/" };
+
+    /// An address as apps know it: that of the app's own files is the same everywhere.
+    fn named(url: String) -> String {
+        match url.strip_prefix(OWN) {
+            Some(path) if cfg!(windows) => format!("app://page/{path}"),
+            _ => url,
+        }
+    }
+
+    /// The path of one of the app's own files: without what an address adds, and never one that goes up.
+    pub(super) fn path(asked: &str) -> Option<String> {
+        let (mut out, mut rest) = (Vec::new(), asked.trim_start_matches('/').bytes());
+        while let Some(b) = rest.next() {
+            out.push(if b == b'%' {
+                let digit = |b: u8| char::from(b).to_digit(16);
+                (digit(rest.next()?)? * 16 + digit(rest.next()?)?) as u8
+            } else {
+                b
+            });
+        }
+        let path = String::from_utf8(out).ok()?;
+        let up = path.starts_with('/') || path.contains(['\\', '\0', ':']) || path.split('/').any(|p| p == "..");
+        (!up).then_some(path)
+    }
+
+    /// Gives a page one of the app's own files.
+    fn serve(id: &str, asked: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+        // The app's own code runs without the lock.
+        let from = served().get(id).cloned();
+        let file = from.zip(path(asked)).and_then(|(serve, path)| serve(&path));
+        let (status, (bytes, kind)) = file.map_or((404, (Vec::new(), "text/plain".to_owned())), |f| (200, f));
+        let answer = wry::http::Response::builder().status(status).header("Content-Type", kind).header("X-Content-Type-Options", "nosniff");
+        answer.body(bytes.into()).unwrap_or_default()
+    }
+
+    /// The body of a function around a script, which gives back text whatever the script gives.
+    #[cfg(not(target_os = "windows"))]
+    fn body(script: &str) -> String {
+        format!("const it = await (async () => {{\n{script}\n}})(); return typeof it === \"string\" ? it : JSON.stringify(it) ?? \"\";")
+    }
+
     /// The address as browsers write it, when it is one the app may give.
     pub(super) fn address(url: &str) -> Result<String, String> {
         let parsed = url::Url::parse(url).map_err(|e| format!("{url:?} is no web address: {e}."))?;
@@ -122,7 +179,8 @@ mod real {
                 d.given = Some(url.clone());
             }
         });
-        if matches!(url.as_str(), "about:blank" | "about:srcdoc") || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
+        let own = || url.starts_with(OWN) && at_desk(n, |d| d.web.served.is_some()) == Some(true);
+        if matches!(url.as_str(), "about:blank" | "about:srcdoc") || own() || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
             return true;
         }
         let yes = ask(n, WebAsk::Go(url));
@@ -180,17 +238,29 @@ mod real {
         #[cfg(target_os = "linux")]
         around: u32,
         page: Page,
-        kind: (Profile, bool),
+        kind: Kind,
         at: WebAt,
+        /// What the page is told once it is no longer busy.
+        waiting: VecDeque<WebDo>,
         /// Where it was put, and which part of that can be seen.
         placed: Option<(Rect, Rect)>,
         visible: bool,
+        /// Whether the system has it in the window, seen or not.
+        there: bool,
         /// Whether the app and the page had the keyboard on it when last looked.
         keyboard: (bool, bool),
     }
 
+    /// What only another view can have otherwise: its profile, messages, what runs before, and whether there are files.
+    type Kind = (Profile, bool, Option<std::sync::Arc<str>>, bool);
+
+    fn kind(web: &Web) -> Kind {
+        (web.profile.clone(), web.messages, web.before.clone(), web.served.is_some())
+    }
+
     impl Drop for Shown {
         fn drop(&mut self) {
+            served().remove(&self.n.to_string());
             DESKS.with_borrow_mut(|d| d.remove(&self.n));
         }
     }
@@ -212,8 +282,7 @@ mod real {
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
-            // Another profile, or messages, only come with another view.
-            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.kind == (w.web.profile.clone(), w.web.messages)));
+            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.kind == kind(&w.web)));
             let mut told = false;
             for w in &wanted {
                 if self.failed.contains(&w.id) {
@@ -238,9 +307,10 @@ mod real {
             }
             for (id, what) in app.take_web() {
                 if let Some(s) = self.shown.iter_mut().find(|s| s.id == id) {
-                    s.does(what);
+                    s.waiting.push_back(what);
                 }
             }
+            self.shown.iter_mut().for_each(Shown::go_on);
             for s in &mut self.shown {
                 told |= s.tell(app);
             }
@@ -280,10 +350,19 @@ mod real {
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             let web = &w.web;
-            let desk =
-                Desk { web: web.clone(), given: None, told: Vec::new(), own: false, stopped: false, loading: false, downloads: Vec::new() };
+            let desk = Desk {
+                web: web.clone(),
+                given: None,
+                told: Vec::new(),
+                own: false,
+                stopped: false,
+                loading: false,
+                busy: false,
+                downloads: Vec::new(),
+            };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
             Self::make(w, window, n).inspect_err(|_| {
+                served().remove(&n.to_string());
                 DESKS.with_borrow_mut(|d| d.remove(&n));
             })
         }
@@ -298,8 +377,12 @@ mod real {
             #[cfg(target_os = "linux")]
             linux::start(window)?;
             KEPT.with_borrow_mut(|kept| {
+                let new = !kept.contains_key(&w.web.profile);
                 let context = kept.entry(w.web.profile.clone()).or_insert_with(|| WebContext::new(folder(&w.web.profile)));
-                Self::build(WebViewBuilder::new_with_web_context(context), w, window, n)
+                let builder = WebViewBuilder::new_with_web_context(context);
+                // On Linux the views of a profile share this too, and it can be said only once.
+                let builder = if new && cfg!(target_os = "linux") { with_files(builder) } else { builder };
+                Self::build(builder, w, window, n)
             })
         }
 
@@ -351,12 +434,29 @@ mod real {
                 });
             let builder = if w.web.messages {
                 builder.with_ipc_handler(move |r| {
-                    tell(n, WebEvent::Message { from: r.uri().to_string(), text: r.body().clone() });
+                    tell(n, WebEvent::Message { from: named(r.uri().to_string()), text: r.body().clone() });
                 })
             } else {
                 builder
             };
-            let builder = keep(builder, &w.web.profile);
+            let name = n.to_string();
+            let builder = match &w.web.served {
+                Some(files) => {
+                    served().insert(name.clone(), files.clone());
+                    if cfg!(target_os = "linux") { builder } else { with_files(builder) }
+                }
+                None => builder,
+            };
+            let builder = match &w.web.before {
+                Some(script) => builder.with_initialization_script_for_main_only(&**script, true),
+                None => builder,
+            };
+            // macOS would stop a page that is not seen for some minutes.
+            let builder = match w.web.unseen {
+                Some(_) => builder.with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled),
+                None => builder,
+            };
+            let builder = keep(builder.with_id(&name), &w.web.profile);
             #[cfg(target_os = "macos")]
             let room = objc2::MainThreadMarker::new()
                 .and_then(|main| everglass_macos::Room::new(main, window))
@@ -366,6 +466,8 @@ mod real {
             #[cfg(not(target_os = "macos"))]
             let view = builder.build_as_child(window);
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
+            #[cfg(target_os = "linux")]
+            linux::listen(&wry::WebViewExtUnix::webview(&view), n);
             Ok(Self {
                 id: w.id,
                 n,
@@ -375,10 +477,12 @@ mod real {
                 #[cfg(target_os = "linux")]
                 around: linux::number(window),
                 page: w.web.page.clone(),
-                kind: (w.web.profile.clone(), w.web.messages),
+                kind: kind(&w.web),
                 at: WebAt::default(),
+                waiting: VecDeque::new(),
                 placed: None,
                 visible: false,
+                there: false,
                 keyboard: (false, false),
             })
         }
@@ -386,6 +490,12 @@ mod real {
         fn load(&self) {
             match &self.page {
                 Page::Url(url) => self.go(url),
+                Page::Own(path) => {
+                    at_desk(self.n, |d| (d.own, d.loading) = (false, true));
+                    if let Err(e) = self.view.load_url(&format!("{OWN}{}", path.trim_start_matches('/'))) {
+                        tell(self.n, WebEvent::Failed(e.to_string()));
+                    }
+                }
                 Page::Html(html) => {
                     at_desk(self.n, |d| d.own = cfg!(windows));
                     if let Err(e) = self.view.load_html(html) {
@@ -413,30 +523,45 @@ mod real {
             }
             // Whole points, as the system places it, so that it doesn't tremble.
             let (place, seen) = (w.place.round(), w.seen.round());
-            let visible = !w.covered && seen.width() >= 1.0 && seen.height() >= 1.0;
+            let any = seen.width() >= 1.0 && seen.height() >= 1.0;
+            let visible = !w.covered && any;
+            if let Some(size) = w.web.unseen.filter(|_| !any) {
+                let place = Rect::from_origin_size((0.0, 0.0), size.round());
+                if self.placed != Some((place, Rect::ZERO)) {
+                    self.placed = Some((place, Rect::ZERO));
+                    self.put(place, Rect::ZERO);
+                }
+            }
             if visible && self.placed != Some((place, seen)) {
                 self.placed = Some((place, seen));
                 self.put(place, seen);
             }
-            if visible != self.visible {
+            // On Linux a page that goes on unseen stays in the window, and all of it is cut off.
+            let there = visible || cfg!(target_os = "linux") && w.web.unseen.is_some();
+            if (visible, there) != (self.visible, self.there) {
+                self.there = there;
                 self.visible = visible;
                 if !visible {
                     self.give_back();
                 }
                 #[cfg(target_os = "macos")]
                 self.room.show(visible);
-                _ = self.view.set_visible(visible);
+                _ = self.view.set_visible(there);
                 #[cfg(target_os = "linux")]
                 if visible {
                     self.put(place, seen);
+                } else if let Some((place, _)) = self.placed.filter(|_| there) {
+                    self.put(place, Rect::ZERO);
                 }
             }
         }
 
         #[cfg(target_os = "macos")]
         fn put(&self, place: Rect, seen: Rect) {
-            self.room.place(seen.x0, seen.y0, seen.width(), seen.height());
-            _ = self.view.set_bounds(bounds(place - seen.origin().to_vec2()));
+            // What isn't seen is hidden, but a page has to have room to be drawn.
+            let box_ = if seen.is_zero_area() { place } else { seen };
+            self.room.place(box_.x0, box_.y0, box_.width(), box_.height());
+            _ = self.view.set_bounds(bounds(place - box_.origin().to_vec2()));
         }
 
         /// The view has a window of the system's for itself, in the app's. Its shape is the part that can be seen: nothing is
@@ -447,14 +572,17 @@ mod real {
             let page = wry::WebViewExtUnix::webview(&self.view);
             // GTK lays the page out again when it is shown, in the size it asks for.
             page.set_size_request(place.width() as i32, place.height() as i32);
-            _ = self.view.set_bounds(bounds(place));
-            linux::cut(&page, self.around, (seen != place).then(|| seen - place.origin().to_vec2()));
+            // Beside the window it can't flash up while it is made ready.
+            let at = if seen.is_zero_area() { place - Vec2::new(place.x1 + 10.0, 0.0) } else { place };
+            _ = self.view.set_bounds(bounds(at));
+            let part = if seen.is_zero_area() { Rect::ZERO } else { seen - place.origin().to_vec2() };
+            linux::cut(&page, self.around, (seen != place).then_some(part));
         }
 
         /// Without a box that cuts it off, the page gets the part that can be seen.
         #[cfg(target_os = "windows")]
-        fn put(&self, _: Rect, seen: Rect) {
-            _ = self.view.set_bounds(bounds(seen));
+        fn put(&self, place: Rect, seen: Rect) {
+            _ = self.view.set_bounds(bounds(if seen.is_zero_area() { place } else { seen }));
         }
 
         fn loading(&self) -> bool {
@@ -482,6 +610,105 @@ mod real {
             }
         }
 
+        /// Does what each system has calls of its own for.
+        fn steer(&self, what: WebDo) {
+            let n = self.n;
+            let done = self.steered(what);
+            if let Err(why) = done {
+                tell(n, WebEvent::Failed(why));
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        fn steered(&self, what: WebDo) -> Result<(), String> {
+            let n = self.n;
+            let main = objc2::MainThreadMarker::new().ok_or("Web pages are on the main thread.")?;
+            let done = move || {
+                at_desk(n, |d| d.busy = false);
+            };
+            match what {
+                WebDo::Run { id, script } => self.room.run(main, &body(&script), move |answer| tell(n, WebEvent::Ran { id, answer })),
+                WebDo::Picture(id) => {
+                    let wide = self.placed.map_or(0.0, |(place, _)| place.width());
+                    self.room.picture(main, move |png| {
+                        let picture = png.and_then(|png| Image::decode(&png));
+                        let scale = picture.as_ref().map_or(1.0, |p| if wide > 0.0 { f64::from(p.width()) / wide } else { 1.0 });
+                        tell(n, WebEvent::Pictured { id, picture, scale });
+                    });
+                }
+                WebDo::Press { x, y, clicks } => {
+                    at_desk(n, |d| d.busy = true);
+                    self.room.press(main, x, y, clicks, done).inspect_err(|_| done())?;
+                }
+                WebDo::Type(text) => self.room.write(&text)?,
+                WebDo::Key(key) => {
+                    use everglass_macos::Tap;
+                    let tap = match key {
+                        Key::Enter => Tap::Enter,
+                        Key::Tab => Tap::Tab,
+                        Key::Escape => Tap::Escape,
+                        Key::Backspace => Tap::Backspace,
+                        Key::Delete => Tap::Delete,
+                        Key::Left => Tap::Left,
+                        Key::Right => Tap::Right,
+                        Key::Up => Tap::Up,
+                        Key::Down => Tap::Down,
+                        Key::Home => Tap::Home,
+                        Key::End => Tap::End,
+                        Key::PageUp => Tap::PageUp,
+                        Key::PageDown => Tap::PageDown,
+                        _ => return Err(NO_KEY.into()),
+                    };
+                    at_desk(n, |d| d.busy = true);
+                    self.room.tap(main, tap, done).inspect_err(|_| done())?;
+                }
+                WebDo::Stop => self.room.stop(),
+                WebDo::Find { words, back } => {
+                    self.room.find(main, &words, back, move |any| tell(n, WebEvent::Found { any, matches: (!any).then_some(0) }));
+                }
+                // The words that were found are chosen, as if the user had done it.
+                WebDo::FindStop => self.room.run(main, "getSelection().removeAllRanges(); return ''", |_| {}),
+                WebDo::Mute(_) => return Err("macOS has no call that turns the sound of a page off.".into()),
+                WebDo::Edit(what) => edit(&self.room, what),
+                _ => {}
+            }
+            Ok(())
+        }
+
+        #[cfg(target_os = "linux")]
+        fn steered(&self, what: WebDo) -> Result<(), String> {
+            linux::steer(&wry::WebViewExtUnix::webview(&self.view), self.n, what)
+        }
+
+        #[cfg(target_os = "windows")]
+        fn steered(&self, what: WebDo) -> Result<(), String> {
+            const NOT_YET: &str = "Everglass can't do this to a page on Windows yet.";
+            match what {
+                WebDo::Run { id, .. } => tell(self.n, WebEvent::Ran { id, answer: Err(NOT_YET.into()) }),
+                WebDo::Picture(id) => tell(self.n, WebEvent::Pictured { id, picture: Err(NOT_YET.into()), scale: 1.0 }),
+                WebDo::Stop => self.view.evaluate_script("stop()").map_err(|e| e.to_string())?,
+                // The web view has the keys for this itself.
+                WebDo::Edit(_) => {}
+                _ => return Err(NOT_YET.into()),
+            }
+            Ok(())
+        }
+
+        /// Tells the page what waits, one after another.
+        fn go_on(&mut self) {
+            // Leaving a page doesn't wait for it.
+            let leaves = |w: &WebDo| matches!(w, WebDo::Go(_) | WebDo::Back | WebDo::Forward | WebDo::Reload | WebDo::Stop);
+            while let Some(i) = if at_desk(self.n, |d| d.busy) == Some(true) {
+                self.waiting.iter().position(leaves)
+            } else {
+                (!self.waiting.is_empty()).then_some(0)
+            } {
+                if let Some(what) = self.waiting.remove(i) {
+                    self.does(what);
+                }
+            }
+        }
+
         fn does(&mut self, what: WebDo) {
             let done = match what {
                 WebDo::Go(url) => return self.go(&url),
@@ -492,7 +719,8 @@ mod real {
                     self.view.evaluate_script(&format!("dispatchEvent(new CustomEvent(\"everglass\", {{ detail: {} }}))", quoted(&text)))
                 }
                 WebDo::Say(_) => return tell(self.n, WebEvent::Failed("Web::messages is off, so the page was told nothing.".into())),
-                WebDo::Edit(what) => return edit(what),
+                WebDo::Zoom(by) => self.view.zoom(if by.is_finite() { by.clamp(0.25, 5.0) } else { 1.0 }),
+                other => return self.steer(other),
             };
             if let Err(e) = done {
                 tell(self.n, WebEvent::Failed(e.to_string()));
@@ -501,7 +729,7 @@ mod real {
 
         /// Tells the app what happened. True when there was something.
         fn tell(&mut self, app: &mut dyn Drive) -> bool {
-            let url = self.view.url().unwrap_or_default();
+            let url = named(self.view.url().unwrap_or_default());
             let (back, forward) = (self.view.can_go_back().unwrap_or(false), self.view.can_go_forward().unwrap_or(false));
             let at = WebAt { url, loading: self.loading(), back, forward };
             let mut told = at_desk(self.n, |d| std::mem::take(&mut d.told)).unwrap_or_default();
@@ -543,6 +771,17 @@ mod real {
 
     fn bounds(r: Rect) -> wry::Rect {
         wry::Rect { position: LogicalPosition::new(r.x0, r.y0).into(), size: LogicalSize::new(r.width(), r.height()).into() }
+    }
+
+    #[cfg(target_os = "macos")]
+    const NO_KEY: &str = "This key can't be pressed in a page. Use WebDo::Type for text.";
+
+    /// The app's own files get addresses.
+    fn with_files(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+        builder.with_asynchronous_custom_protocol("app".into(), |id, asked, answer| {
+            let (id, path) = (id.to_owned(), asked.uri().path().to_owned());
+            std::thread::spawn(move || answer.respond(serve(&id, &path)));
+        })
     }
 
     /// Where the page keeps its data.
@@ -592,8 +831,11 @@ mod real {
     mod linux {
         use std::cell::Cell;
 
-        use everglass_core::Rect;
+        use everglass_core::{Does, Image, Rect, WebDo, WebEvent};
+        use gtk::cairo::ImageSurface;
         use gtk::prelude::{Cast, WidgetExt};
+        use javascriptcore::ValueExt;
+        use webkit2gtk::{FindControllerExt, FindOptions, SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
         use x11rb::connection::Connection;
@@ -658,15 +900,93 @@ mod real {
                     own = tree.parent;
                 }
                 let (x0, y0, x1, y1) = seen.map_or((0.0, 0.0, 0.0, 0.0), |r| (r.x0, r.y0, r.x1, r.y1));
-                let part = Rectangle { x: x0 as i16, y: y0 as i16, width: (x1 - x0) as u16, height: (y1 - y0) as u16 };
+                let part = [Rectangle { x: x0 as i16, y: y0 as i16, width: (x1 - x0) as u16, height: (y1 - y0) as u16 }];
+                // Without any part nothing of it is seen or pressed.
+                let part = if x1 - x0 < 1.0 { &[] } else { &part[..] };
                 for kind in [SK::BOUNDING, SK::INPUT] {
                     match seen {
-                        Some(_) => x.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, own, 0, 0, &[part])?.check()?,
+                        Some(_) => x.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, own, 0, 0, part)?.check()?,
                         None => x.shape_mask(SO::SET, kind, own, 0, 0, x11rb::NONE)?.check()?,
                     }
                 }
                 Ok(x.flush()?)
             })
+        }
+
+        /// How many places with the same words are counted.
+        const MOST: u32 = 1000;
+
+        /// Tells the app what a search found.
+        pub fn listen(page: &WebView, n: u64) {
+            let Some(find) = page.find_controller() else { return };
+            find.connect_found_text(move |_, many| super::tell(n, WebEvent::Found { any: true, matches: Some(many) }));
+            find.connect_failed_to_find_text(move |_| super::tell(n, WebEvent::Found { any: false, matches: Some(0) }));
+        }
+
+        /// Does what WebKitGTK has calls for.
+        pub fn steer(page: &WebView, n: u64, what: WebDo) -> Result<(), String> {
+            const NEVER: Option<&gtk::gio::Cancellable> = None;
+            match what {
+                WebDo::Run { id, script } => {
+                    page.call_async_javascript_function(&super::body(&script), None, Some("everglass"), None, NEVER, move |r| {
+                        super::tell(n, WebEvent::Ran { id, answer: r.map(|v| v.to_str().into()).map_err(|e| e.message().to_owned()) });
+                    });
+                }
+                WebDo::Picture(id) => {
+                    let wide = f64::from(page.allocated_width().max(1));
+                    page.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, NEVER, move |r| {
+                        let picture = r.map_err(|e| e.message().to_owned()).and_then(picture);
+                        let scale = picture.as_ref().map_or(1.0, |p| f64::from(p.width()) / wide);
+                        super::tell(n, WebEvent::Pictured { id, picture, scale });
+                    });
+                }
+                WebDo::Type(text) => page.execute_editing_command_with_argument("InsertText", &text),
+                WebDo::Press { .. } | WebDo::Key(_) => {
+                    return Err("GTK has no safe call that presses something in a page, so Everglass can't on Linux yet.".into());
+                }
+                WebDo::Stop => page.stop_loading(),
+                WebDo::Find { words, back } => {
+                    let find = page.find_controller().ok_or("This page can't be searched.")?;
+                    let again = find.search_text().is_some_and(|t| t == words);
+                    match (again, back) {
+                        (true, false) => find.search_next(),
+                        (true, true) => find.search_previous(),
+                        (false, _) => {
+                            let mut how = FindOptions::CASE_INSENSITIVE | FindOptions::WRAP_AROUND;
+                            how.set(FindOptions::BACKWARDS, back);
+                            find.search(&words, how.bits(), MOST);
+                        }
+                    }
+                }
+                WebDo::FindStop => {
+                    if let Some(find) = page.find_controller() {
+                        find.search_finish();
+                    }
+                }
+                WebDo::Mute(yes) => page.set_is_muted(yes),
+                WebDo::Edit(what) => page.execute_editing_command(match what {
+                    Does::Undo => "Undo",
+                    Does::Redo => "Redo",
+                    Does::Cut => "Cut",
+                    Does::Copy => "Copy",
+                    Does::Paste => "Paste",
+                    Does::SelectAll => "SelectAll",
+                    _ => return Ok(()),
+                }),
+                _ => {}
+            }
+            Ok(())
+        }
+
+        /// The colours of a page's picture, which come as blue, green and red, already covered by how clear they are.
+        fn picture(drawn: gtk::cairo::Surface) -> Result<Image, String> {
+            let mut drawn = ImageSurface::try_from(drawn).map_err(|_| "The picture isn't made of dots.")?;
+            let (wide, high, line) = (drawn.width() as usize, drawn.height() as usize, drawn.stride() as usize);
+            let from = drawn.data().map_err(|e| e.to_string())?;
+            let dots = from.chunks(line.max(1)).take(high).flat_map(|l| l[..wide * 4].as_chunks::<4>().0);
+            let whole = |c: u8, a: u8| if a == 0 { 0 } else { (u32::from(c) * 255 / u32::from(a)).min(255) as u8 };
+            let pixels = dots.flat_map(|&[b, g, r, a]| [whole(r, a), whole(g, a), whole(b, a), a]).collect();
+            Image::from_rgba(wide as u32, high as u32, pixels).ok_or_else(|| "The picture is empty.".into())
         }
 
         /// Waits until X11 has done all that GTK has asked for.
@@ -691,27 +1011,21 @@ mod real {
         }
     }
 
-    /// Copies, pastes and so on in the page. On Windows and Linux the web view has these keys itself.
-    fn edit(what: everglass_core::Does) {
-        #[cfg(target_os = "macos")]
-        {
-            use everglass_core::Does;
-            use everglass_macos::{Edit, edit};
-            let what = match what {
-                Does::Undo => Edit::Undo,
-                Does::Redo => Edit::Redo,
-                Does::Cut => Edit::Cut,
-                Does::Copy => Edit::Copy,
-                Does::Paste => Edit::Paste,
-                Does::SelectAll => Edit::SelectAll,
-                _ => return,
-            };
-            if let Some(main) = objc2::MainThreadMarker::new() {
-                edit(main, what);
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = what;
+    /// Copies, pastes and so on in the page.
+    #[cfg(target_os = "macos")]
+    fn edit(room: &everglass_macos::Room, what: everglass_core::Does) {
+        use everglass_core::Does;
+        use everglass_macos::Edit;
+        let what = match what {
+            Does::Undo => Edit::Undo,
+            Does::Redo => Edit::Redo,
+            Does::Cut => Edit::Cut,
+            Does::Copy => Edit::Copy,
+            Does::Paste => Edit::Paste,
+            Does::SelectAll => Edit::SelectAll,
+            _ => return,
+        };
+        room.edit(what);
     }
 }
 
@@ -726,6 +1040,15 @@ mod tests {
         assert_eq!(address("https://Example.com").as_deref(), Ok("https://example.com/"));
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "example.com", ""] {
             assert!(address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_path_leaves_the_app_s_files() {
+        assert_eq!(path("/a/b%20c.html").as_deref(), Some("a/b c.html"));
+        assert_eq!(path("/%C3%BC..css").as_deref(), Some("ü..css"));
+        for bad in ["/../a", "/a/%2e%2e/b", "/a%2f..%2fb", "/a%5C..%5Cb", "/%2Fetc/passwd", "/C%3A/a", "/a%00", "/%f", "/%zz", "/%ff"] {
+            assert_eq!(path(bad), None, "{bad}");
         }
     }
 
