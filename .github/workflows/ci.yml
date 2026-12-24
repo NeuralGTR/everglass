@@ -91,12 +91,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick
+          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
           cargo clippy -p browser --features web --all-targets --locked -- -D warnings
           cargo build -p browser --features web --bin pages --locked
           .github/scripts/cut.sh target/debug/pages
           cargo build -p gallery --bin windows --locked
           xvfb-run -a target/debug/windows
+          cargo build -p bench --locked
+          xvfb-run -a dbus-run-session -- .github/scripts/still.sh target/debug/bench
           # A loudspeaker that no one hears, and a microphone that hears what it plays.
           cargo clippy -p voice --features sound --all-targets --locked -- -D warnings
           cargo build -p voice --features sound --bin sounds --locked
@@ -107,6 +109,9 @@ jobs:
           EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds
       - if: runner.os != 'Linux'
         run: cargo run -p browser --bin pages --locked && cargo run -p gallery --bin windows --locked
+      - if: runner.os != 'Linux'
+        shell: bash
+        run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench
   # The one check that `main` can require, whatever the jobs above are called.
   passed:
     name: CI passed

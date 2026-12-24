@@ -6,8 +6,8 @@
 use super::{Msg as Row, line, paragraphs};
 use everglass::prelude::*;
 
-/// How long something stays before it moves again.
-const EACH: f64 = 0.7;
+/// How long until something turns around, so soon that it is seen to move all the time.
+const EACH: f64 = 0.35;
 
 pub struct Moves {
     what: String,
