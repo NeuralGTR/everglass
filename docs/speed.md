@@ -38,11 +38,31 @@ The machine was busy, and starts are what that disturbs most: on a quieter one t
 
 Each with its default features and the same build settings. Rune's program includes parts that Everglass doesn't have, and it documents [a smaller build](https://github.com/anomalyco/rune/blob/4762d047af43629891502c215ed64cdec85bec95/scripts/build-release-lean.sh) that was not measured. About 3 MB of Everglass are the dictionaries that find words in Chinese, Japanese, Thai, Khmer, Lao and Burmese. An app from `everglass new` is built with `lto` and one unit, which takes this program to 14.1 MB.
 
+## Things that move
+
+The same 48 cards in a window in front, on the screen's 120 frames a second, measured on 2026-12-24 while no one used the machine. A box springs from side to side, or a drawer with a shadow and twelve paragraphs slides in and out, and turns around every 0.35 seconds, so that something is seen to move all the time. Apple's Metal HUD writes down when each frame came, the same way for each framework. About ten seconds each; the first 40 frames and the last 20 are left out.
+
+| Scene | | Everglass | Rune | GPUI |
+| --- | --- | --- | --- | --- |
+| A box that springs | frames missed | 3 of 1,119 | 4 of 1,120 | 3 of 1,119 |
+| | slowest 1% of frames | 8.3 ms | 8.3 ms | 8.3 ms |
+| | graphics card, a frame | 2.5 ms | 1.3 ms | **0.5 ms** |
+| | processor, all in all | 3.5 s | **1.3 s** | 1.7 s |
+| A drawer | frames missed | 4 of 1,218 | 4 of 1,214 | **0 of 1,116** |
+| | slowest 1% of frames | 8.3 ms | 8.3 ms | 8.3 ms |
+| | graphics card, a frame | 2.7 ms | 1.6 ms | **0.5 ms** |
+| | processor, all in all | 5.0 s | **3.4 s** | **3.4 s** |
+
+To the eye they are the same: a few frames in a thousand are missed, and which of them misses one more is chance. But **Everglass works harder for it**: it takes the graphics card nearly two to five times as long, and the processor one and a half to nearly three times. That costs battery. The processor's time includes the start of the program. It was measured once, so small differences say little.
+
 ## Do it again
 
 ```bash
 cargo run --release -p bench
 cargo run --release -p bench -- window
+MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 cargo run --release -p bench -- motion spring
 ```
+
+The last one also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
 
 [`examples/bench`](../examples/bench/src/main.rs) holds the scenes. The same ones were written for the others with their public API; their code is not in this repository.

@@ -81,7 +81,13 @@ The time one frame takes from a change to what is to be drawn, on an Apple M4 on
 | memory | 49 to 50 MB | 49 MB | **39 to 40 MB** |
 | size of the program | 16.9 MB | 40.8 MB | **8.4 MB** |
 
-[docs/speed.md](docs/speed.md) says how this was measured, why GPUI is only in the second table, and how to do it again.
+| A box that springs, 120 frames a second | Everglass | Rune | GPUI |
+| --- | --- | --- | --- |
+| frames missed, of about 1,120 | 3 | 4 | 3 |
+| graphics card, a frame | 2.5 ms | 1.3 ms | **0.5 ms** |
+| processor, ten seconds | 3.5 s | **1.3 s** | 1.7 s |
+
+[docs/speed.md](docs/speed.md) says how this was measured, why GPUI is not in the first table, and how to do it again.
 
 Other frameworks are older and do things this one can't yet. [docs/compare.md](docs/compare.md) says which, and when to pick them.
 

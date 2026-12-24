@@ -28,7 +28,7 @@ What Everglass puts together, with nothing to add to an app:
 
 ## Beside Rune
 
-Rune is the nearest to Everglass and does much more: see the table above and [its own overview](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md), read at commit `4762d04`. Its window [opens sooner](speed.md), and it is faster when a thousand rows are all built again. What speaks for Everglass:
+Rune is the nearest to Everglass and does much more: see the table above and [its own overview](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md), read at commit `4762d04`. Its window [opens sooner](speed.md), it is faster when a thousand rows are all built again, and what moves [costs it less](speed.md#things-that-move) of the processor and the graphics card. What speaks for Everglass:
 
 - It is on crates.io. Rune [asks to pin a commit](https://github.com/anomalyco/rune/blob/dev/README.md#add-it) and calls itself pre-release.
 - It takes pull requests. Rune [doesn't](https://github.com/anomalyco/rune/blob/dev/README.md#contributing).
