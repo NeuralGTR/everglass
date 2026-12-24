@@ -54,7 +54,7 @@ enum Event {
     /// Keys that work everywhere.
     Global(String),
     /// What the dictionary said to a window's question.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only there it takes a while"))]
+    #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), expect(dead_code, reason = "only there it takes a while"))]
     Spelled(String, SpellAsk, Vec<String>),
     /// Another copy was started with these words.
     Opened(Vec<String>),

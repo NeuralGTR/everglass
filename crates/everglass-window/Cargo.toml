@@ -64,6 +64,8 @@ features = ["default-rt", "proxy"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", default-features = false, features = ["std", "UI_ViewManagement"] }
+# The system's dictionary.
+spellkit = "0.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }

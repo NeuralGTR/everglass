@@ -10,7 +10,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 
 1. **Files that macOS opens with an app**, by a double click or on its icon in the Dock. Links are there.
 2. **Shipping.** An installer for Windows, an `.rpm` for Linux, a new version fetched by the app.
-3. **Spell checking** on Windows and phones, and in the editor. In fields on macOS and Linux it is there.
+3. **Spell checking** on phones, and in the editor. In fields on macOS, Windows and Linux it is there.
 4. **Text.** Wrapped lines in the editor.
 5. **Zoom in charts.**
 6. **A preview in a window** that follows the code. In a picture it is there: `--overview`.

@@ -130,7 +130,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Lines of Thai, Lao, Khmer and Burmese broken between words | tested for Thai |
 | Several languages: Fluent files with plurals, dates and numbers as each writes them, right to left, the system's language | tested without a window; choosing the system's language not yet tried by hand. Number fields always take a point |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
-| Misspelled words marked in a field, with others offered in its menu, `spelled` | tested without a window, and with the system's dictionary on macOS and `aspell` on Linux; not yet tried by hand. Linux needs `aspell` or `hunspell` installed. Nothing is marked on Windows, phones or in `code` yet |
+| Misspelled words marked in a field, with others offered in its menu, `spelled` | tested without a window, and with the dictionaries of macOS and Windows and `aspell` on Linux; not yet tried by hand. Linux needs `aspell` or `hunspell` installed. Nothing is marked on phones or in `code` yet |
 | An editor for code: colours, line numbers, indenting, undo, moving lines, long lines and many thousand of them | tested without a window; not yet tried by hand. Lines aren't wrapped |
 | Text you can select across elements, links, and a menu to cut, copy and paste | works with a mouse. By touch, and the menu: tested without a window, not yet tried by hand |
 | An app's own colours and fonts, code chips in text | works |

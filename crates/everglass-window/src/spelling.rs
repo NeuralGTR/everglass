@@ -5,13 +5,13 @@ use everglass_core::{Drive, SpellAsk};
 use crate::{Event, EventLoopProxy};
 
 /// Whether this system has one that can be asked.
-const HERE: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+const HERE: bool = cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"));
 
 pub struct Speller {
     /// Where answers go that take a while.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "macOS answers at once"))]
+    #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), expect(dead_code, reason = "macOS answers at once"))]
     proxy: EventLoopProxy<Event>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     to: Option<std::sync::mpsc::Sender<(String, SpellAsk)>>,
 }
 
@@ -19,7 +19,7 @@ impl Speller {
     pub fn new(proxy: EventLoopProxy<Event>) -> Self {
         Self {
             proxy,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             to: None,
         }
     }
@@ -38,14 +38,19 @@ impl Speller {
         app.learn_spelling(ask, found);
     }
 
-    /// Starting a program and reading a dictionary takes too long to wait for here.
-    #[cfg(target_os = "linux")]
+    /// Starting a program or a service and reading a dictionary takes too long to wait for here.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn look_up(&mut self, window: &str, _: &mut dyn Drive, ask: SpellAsk) {
         let to = self.to.get_or_insert_with(|| {
             let (to, asked) = std::sync::mpsc::channel::<(String, SpellAsk)>();
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
+                #[cfg(target_os = "windows")]
+                let mut windows = windows::Windows::default();
                 for (window, ask) in asked {
+                    #[cfg(target_os = "windows")]
+                    let found = windows.look_up(&ask);
+                    #[cfg(target_os = "linux")]
                     let found = program::look_up(&ask);
                     if proxy.send_event(Event::Spelled(window, ask, found)).is_err() {
                         return;
@@ -58,7 +63,7 @@ impl Speller {
         let _ = to.send((window.to_owned(), ask));
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     fn look_up(&mut self, _: &str, _: &mut dyn Drive, _: SpellAsk) {}
 }
 
@@ -109,6 +114,53 @@ mod mac {
             assert_eq!(of("nothing wrong here", "en-US"), [""; 0]);
             assert_eq!(of("wrod", "xx"), [""; 0], "a language it doesn't know");
             let meant = look_up(&SpellAsk::Word { word: "speling".into(), language: "en".into() });
+            assert!(meant.iter().any(|w| w == "spelling"), "{meant:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use everglass_core::SpellAsk;
+    use spellkit::Checker;
+
+    /// The dictionary that was asked last, and its language. None for a language that Windows has no dictionary for.
+    #[derive(Default)]
+    pub struct Windows(Option<(String, Option<Checker>)>);
+
+    impl Windows {
+        pub fn look_up(&mut self, ask: &SpellAsk) -> Vec<String> {
+            let (SpellAsk::Text { text, language } | SpellAsk::Word { word: text, language }) = ask;
+            if self.0.as_ref().is_none_or(|(l, _)| l != language) {
+                self.0 = Some((language.clone(), open(language)));
+            }
+            let Some((_, Some(checker))) = &self.0 else { return Vec::new() };
+            match ask {
+                SpellAsk::Text { .. } => checker.check(text).map(|e| e.text().to_owned()).collect(),
+                SpellAsk::Word { .. } => checker.suggest(text),
+            }
+        }
+    }
+
+    /// Windows has dictionaries for countries: `en` alone may be none.
+    fn open(language: &str) -> Option<Checker> {
+        let short = language.split('-').next().unwrap_or_default();
+        let country = if short == "en" { "US".to_owned() } else { short.to_uppercase() };
+        [language, &format!("{short}-{country}"), short].into_iter().find_map(|l| Checker::with_locale(l).ok())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn windows_finds_mistakes() {
+            let mut w = Windows::default();
+            let mut of = |text: &str, language: &str| w.look_up(&SpellAsk::Text { text: text.into(), language: language.into() });
+            assert_eq!(of("😀 I made a speling mistake in the texxt", "en"), ["speling", "texxt"]);
+            assert_eq!(of("nothing wrong here", "en-US"), [""; 0]);
+            assert_eq!(of("wrod", "xx"), [""; 0], "a language it doesn't know");
+            let meant = w.look_up(&SpellAsk::Word { word: "speling".into(), language: "en".into() });
             assert!(meant.iter().any(|w| w == "spelling"), "{meant:?}");
         }
     }
