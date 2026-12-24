@@ -1,4 +1,4 @@
-use everglass_core::Mods;
+use everglass_core::{Located, Mods};
 
 /// Where something is let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +58,8 @@ pub enum Step {
     PastePicture(String),
     /// Lets the app hear a WAV file where it listens with this key.
     Hear(String, String),
+    /// Answers the app's question where the user is: `locate 52.52 13.4`, `locate refused` or `locate failed`.
+    Locate(Located),
     /// Answers the app's question for files; none cancels.
     Files(Vec<String>),
     /// Chooses from the menu bar: `File > Save`.
@@ -102,7 +104,8 @@ fn paths(s: &str) -> Vec<String> {
 impl Step {
     /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
     /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `point #chart 120 40`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
-    /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `hear voice = a.wav`, `files a.png`,
+    /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `hear voice = a.wav`, `locate 52.52 13.4`,
+    /// `files a.png`,
     /// `choose File > Save`, `tray Settings…`, `window settings`, `show`, `alt`, `close` or `quit`.
     pub fn parse(line: &str) -> Result<Step, String> {
         let line = line.trim();
@@ -186,13 +189,21 @@ impl Step {
                 Some((key, file)) => Step::Hear(key.trim().into(), file.trim().into()),
                 None => return bad("write hear voice = hello.wav, with the key the app listens with"),
             },
+            "locate" => match (rest, rest.split_once(' ').map(|(a, b)| (a.trim().parse::<f64>(), b.trim().parse::<f64>()))) {
+                ("refused", _) => Step::Locate(Located::Refused),
+                ("failed", _) => Step::Locate(Located::Failed("There is no answer".into())),
+                (_, Some((Ok(latitude), Ok(longitude)))) if latitude.abs() <= 90.0 && longitude.abs() <= 180.0 => {
+                    Step::Locate(Located::Found { latitude, longitude })
+                }
+                _ => return bad("write locate 52.52 13.4, locate refused or locate failed"),
+            },
             "choose" => Step::Choose(rest.into()),
             "tray" => Step::Tray(rest.into()),
             "global" => Step::Global(rest.into()),
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, locate, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -244,6 +255,9 @@ impl std::fmt::Display for Step {
             Step::PasteFiles(p) => write!(f, "paste-files {}", p.join(", ")),
             Step::PastePicture(p) => write!(f, "paste-picture {p}"),
             Step::Hear(k, p) => write!(f, "hear {k} = {p}"),
+            Step::Locate(Located::Found { latitude, longitude }) => write!(f, "locate {latitude} {longitude}"),
+            Step::Locate(Located::Refused) => write!(f, "locate refused"),
+            Step::Locate(Located::Failed(_)) => write!(f, "locate failed"),
             Step::Files(p) => write!(f, "files {}", p.join(", ")),
             Step::Choose(p) => write!(f, "choose {p}"),
             Step::Global(k) => write!(f, "global {k}"),

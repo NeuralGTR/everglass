@@ -7,6 +7,10 @@
 mod microphone;
 #[cfg(feature = "sound")]
 pub use microphone::ask_microphone;
+#[cfg(feature = "location")]
+mod place;
+#[cfg(feature = "location")]
+pub use place::{Locating, Whereabouts, locate};
 #[cfg(feature = "web")]
 mod room;
 #[cfg(feature = "web")]

@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# Where the user is.
+location = ["everglass-macos/location", "windows/Devices_Geolocation", "windows/Foundation"]
 # The microphone and the loudspeaker.
 sound = ["dep:cpal", "dep:sonora", "everglass-macos/sound"]
 # Web pages inside windows.
@@ -56,7 +58,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIAccessibility"] }
 
-# Whether the user wants less motion.
+# Whether the user wants less motion, and where they are.
 [target.'cfg(target_os = "linux")'.dependencies.zbus]
 version = "6"
 default-features = false

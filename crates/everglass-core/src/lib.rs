@@ -23,6 +23,7 @@ mod input;
 mod language;
 #[cfg(feature = "languages")]
 pub mod local;
+mod located;
 #[cfg(feature = "markdown")]
 mod markdown;
 mod menu;
@@ -60,6 +61,7 @@ pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use language::{choose_language, reads_right_to_left};
+pub use located::Located;
 pub use menu::{AppMenu, Does, FileAsk, FileKind, Item, Menu, Place, TextMenu, Tray, Window};
 pub use motion::Spring;
 pub use pen::Pen;

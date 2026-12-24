@@ -332,6 +332,7 @@ pub(crate) enum Later<M> {
     /// Everything whose key begins like this.
     StopAll(String),
     Sound(crate::sound::Ask<M>),
+    Locate(String, crate::located::Then<M>),
 }
 
 /// The work that goes on, by its key. It is told to stop when the app ends.
@@ -347,6 +348,7 @@ impl<M: 'static> Later<M> {
             Later::Stop(k) => Later::Stop(within(name, &k)),
             Later::StopAll(k) => Later::StopAll(within(name, &k)),
             Later::Sound(ask) => Later::Sound(ask.map(|k| within(name, &k), f)),
+            Later::Locate(k, then) => Later::Locate(within(name, &k), Box::new(move |place| f(then(place)))),
         }
     }
 }
@@ -427,6 +429,7 @@ pub(crate) struct Shared<A: App> {
     pub wants: Vec<(String, Want)>,
     pub asks: VecDeque<Asked<A::Msg>>,
     pub sounds: crate::sound::Sounds<A::Msg>,
+    pub locating: crate::located::Locating<A::Msg>,
     pub proxy: Proxy<A::Msg>,
     pub rx: Receiver<Sent<A::Msg>>,
     pub tasks: Arc<AtomicUsize>,
@@ -528,7 +531,7 @@ impl<M: Send + 'static> Cx<M> {
         let w = Work { proxy: self.proxy.clone(), stop };
         std::thread::spawn(move || work(&w));
     }
-    /// Stops the timer, the work, the sound or the microphone with this key. Work finds out from [`Work::send`] or [`Work::stopped`].
+    /// Stops the timer, the work, the sound, the microphone or the question where the user is with this key. Work finds out from [`Work::send`] or [`Work::stopped`].
     pub fn stop(&mut self, key: impl Into<String>) {
         self.later.push(Later::Stop(key.into()));
     }

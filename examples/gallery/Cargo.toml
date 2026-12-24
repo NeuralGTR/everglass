@@ -6,6 +6,14 @@ license.workspace = true
 publish = false
 default-run = "gallery"
 
+[features]
+# For the program that asks where the user is.
+location = ["everglass/location"]
+
+[[bin]]
+name = "place"
+required-features = ["location"]
+
 [dependencies]
 everglass = { workspace = true, features = ["languages"] }
 

@@ -5,6 +5,11 @@ mod desktop;
 #[cfg(feature = "sound")]
 mod echo;
 mod gpu;
+#[cfg(feature = "location")]
+mod locate;
+#[cfg(not(feature = "location"))]
+#[path = "no_locate.rs"]
+mod locate;
 mod one;
 #[cfg(feature = "sound")]
 mod sound;
@@ -174,6 +179,11 @@ fn start(
             // No one is left to wake when the app is closing.
             move || drop(proxy.send_event(Event::Wake))
         }),
+        places: locate::Locator::new({
+            let proxy = proxy.clone();
+            // No one is left to wake when the app is closing.
+            move || drop(proxy.send_event(Event::Wake))
+        }),
         proxy,
         open: Vec::new(),
         mods: ModifiersState::empty(),
@@ -266,6 +276,7 @@ struct Shell {
     waiting: Option<Box<dyn Drive>>,
     speller: spelling::Speller,
     sounds: sound::Sounds,
+    places: locate::Locator,
     proxy: EventLoopProxy<Event>,
     started: Instant,
     /// The first is the app's main window.
@@ -671,6 +682,7 @@ impl Shell {
         let front = self.open.iter().position(|o| o.window.has_focus()).unwrap_or(0);
         let Some(o) = self.open.get_mut(front) else { return };
         self.sounds.follow(&mut *o.app);
+        self.places.follow(&mut *o.app);
         if let Some(t) = o.app.take_copied() {
             self.clipboard.set(t);
         }

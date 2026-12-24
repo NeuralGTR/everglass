@@ -14,8 +14,8 @@ mod step;
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Does, Drive, Env, Finding, Heard, Image, Input, Item, Key, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point, Role, Size,
-    Sound, SoundDo, SoundTold, SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
+    Change, Does, Drive, Env, Finding, Heard, Image, Input, Item, Key, Located, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point,
+    Role, Size, Sound, SoundDo, SoundTold, SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -200,6 +200,17 @@ impl Session {
             self.app().sound_told(id, SoundTold::Heard(Heard::Sound(part)));
             self.effects();
         }
+        self.settle();
+        Ok(())
+    }
+
+    /// Answers the app's question where the user is. The system is never asked without a window.
+    pub fn locate(&mut self, place: Located) -> Result<(), String> {
+        let waiting = self.app().locating();
+        if waiting.is_empty() {
+            return Err("The app isn't asking where the user is.".into());
+        }
+        waiting.into_iter().for_each(|(id, _)| self.app().located(id, place.clone()));
         self.settle();
         Ok(())
     }
@@ -659,6 +670,7 @@ impl Session {
                 let sound = Sound::wav(&bytes).ok_or_else(|| format!("{file} is no WAV file, or a compressed one."))?;
                 self.hear(key, &sound)?;
             }
+            Step::Locate(place) => self.locate(place.clone())?,
             Step::Files(files) => {
                 if self.app().asked_files().is_none() {
                     return Err("The app isn't asking for files.".into());
@@ -866,6 +878,9 @@ impl Session {
         }
         if let Some(a) = self.app().asked_files() {
             out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));
+        }
+        for (_, key) in self.app().locating() {
+            out.push_str(&format!("the app asks where the user is: {key}. Answer with locate 52.52 13.4, or locate refused\n"));
         }
         for s in self.app().sounds() {
             let what = if s.listens { "listens" } else { "plays a sound" };

@@ -53,7 +53,14 @@ The same 48 cards in a window in front, on the screen's 120 frames a second, mea
 | | graphics card, a frame | 2.7 ms | 1.6 ms | **0.5 ms** |
 | | processor, all in all | 5.0 s | **3.4 s** | **3.4 s** |
 
-To the eye they are the same: a few frames in a thousand are missed, and which of them misses one more is chance. But **Everglass works harder for it**: it takes the graphics card nearly two to five times as long, and the processor one and a half to nearly three times. That costs battery. The processor's time includes the start of the program. It was measured once, so small differences say little.
+| A list of 50,000 rows, turned by a wheel for eight seconds | frames missed | **0 of 822** | **0 of 822** | 3 of 531 |
+| | slowest 1% of frames | 8.3 ms | 8.3 ms | 8.3 ms |
+| | graphics card, a frame | 1.2 ms | **0.3 ms** | **0.3 ms** |
+| | processor, all in all | 1.8 s | 1.9 s | 1.3 s |
+
+GPUI drew fewer frames of the list than the others for the same turns of the wheel, so its processor time can't be compared there. Letters typed by a program were measured as well, but came too unevenly to say who shows them sooner.
+
+To the eye they are the same: a few frames in a thousand are missed at most, and which of them misses one more is chance. But **Everglass works harder for it**: it takes the graphics card nearly two to five times as long, and the processor one and a half to nearly three times where things move by themselves. That costs battery. The processor's time includes the start of the program. It was measured once, so small differences say little.
 
 ## Do it again
 

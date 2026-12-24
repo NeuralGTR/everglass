@@ -11,7 +11,7 @@ Read the first two chapters in order. The others stand alone. Every Rust example
 7. [Accessibility](accessibility.md)
 8. [Testing](testing.md)
 9. [Use with agents](agents.md)
-10. [Menus, the tray and going on without a window](desktop.md)
+10. [Menus, the tray, going on without a window, and where the user is](desktop.md)
 11. [Web pages in a window](web.md)
 12. [Sound](sound.md)
 13. [Video](video.md)

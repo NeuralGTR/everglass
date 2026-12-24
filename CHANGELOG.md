@@ -4,6 +4,7 @@
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes what the app plays out of what it hears; and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
+- **Where the user is**, asked once, with the feature `location`: `cx.locate`, the step `locate`, and `location` for `everglass bundle`. See [the guide](docs/guide/desktop.md#where-the-user-is).
 - **Video**, `video` and `cx.seek`, and MP4 files with the feature `video`. An app can bring its own source of pictures and sound. See [the guide](docs/guide/video.md).
 - **Several windows**: a part of an app with messages of its own, `cx.part`; `cx.in_window` for what is done in another window, and `cx.window` for where a message came from; keys and menus for each window, `key_in` and `menus_in`; and opening a window where it was, `App::placed` and `Window::placed`. `cx.hide` and `cx.show` work for any window. See [the guide](docs/guide/windows.md).
 - **What a timer, work or a sound asks to do on screen** is done in the first window unless one is named. Before, it could be whichever was drawn first.

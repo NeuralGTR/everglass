@@ -413,6 +413,12 @@ pub trait Drive {
     fn be_patient(&mut self, yes: bool);
     /// What plays and listens now.
     fn sounds(&self) -> Vec<crate::SoundNow>;
+    /// The questions where the user is that the system wasn't asked yet, once each.
+    fn take_locates(&mut self) -> Vec<u64>;
+    /// The answer to the question with this number.
+    fn located(&mut self, id: u64, place: crate::Located);
+    /// The questions that wait for an answer, with their keys.
+    fn locating(&self) -> Vec<(u64, String)>;
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
     fn ask_quit(&mut self) -> bool;
     /// Tells the app that this window is back after it hid it.
@@ -540,6 +546,7 @@ impl<A: App> Runtime<A> {
             wants: Vec::new(),
             asks: VecDeque::new(),
             sounds: Default::default(),
+            locating: Default::default(),
             proxy: Proxy::new(tx),
             rx,
             tasks: Arc::default(),
@@ -649,15 +656,18 @@ impl<A: App> Runtime<A> {
                 Later::Timer(t) => s.timers.push(t),
                 Later::Work(key, stop) => s.running.begin(key, stop),
                 Later::Sound(ask) => s.sounds.ask(ask),
+                Later::Locate(key, then) => s.locating.ask(key, then),
                 Later::Stop(key) => {
                     s.timers.retain(|t| t.key.as_deref() != Some(&key));
                     s.running.stop(&key);
                     s.sounds.stop(&key);
+                    s.locating.stop(&key);
                 }
                 Later::StopAll(begin) => {
                     s.timers.retain(|t| !t.key.as_ref().is_some_and(|k| k.starts_with(&begin)));
                     s.running.stop_all(&begin);
                     s.sounds.stop_all(&begin);
+                    s.locating.stop_all(&begin);
                 }
             }
         }
@@ -3200,6 +3210,15 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn sounds(&self) -> Vec<crate::SoundNow> {
         self.sounds_now()
+    }
+    fn take_locates(&mut self) -> Vec<u64> {
+        self.locate_orders()
+    }
+    fn located(&mut self, id: u64, place: crate::Located) {
+        self.located_at(id, place);
+    }
+    fn locating(&self) -> Vec<(u64, String)> {
+        self.who_locates()
     }
 
     fn take_opened(&mut self) -> Vec<String> {

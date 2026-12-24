@@ -1,4 +1,4 @@
-# Menus, the tray and going on without a window
+# Menus, the tray, going on without a window, and where the user is
 
 ## Menus
 
@@ -80,3 +80,64 @@ Wayland can neither hide a window nor bring one to the front: there `cx.hide()` 
 An app that calls `cx.hide()` in `App::start` begins without a window.
 
 `App::badge` puts a few letters on the icon in the Dock. A tray icon with `shape()` is drawn by macOS in black or white, as the menu bar needs it. Both do nothing elsewhere.
+
+## Where the user is
+
+`cx.locate` asks the system once where the user is, about to a kilometre. This needs the feature `location`:
+
+```toml
+everglass = { version = "0.2", features = ["location"] }
+```
+
+The system asks the user the first time, and not before you call it. So call it when they pressed something that says what it is for. One answer comes:
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Default)]
+struct Weather {
+    place: String,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Detect,
+    There(Located),
+}
+
+impl App for Weather {
+    type Msg = Msg;
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        match m {
+            Msg::Detect => cx.locate("weather", Msg::There),
+            Msg::There(Located::Found { latitude, longitude }) => self.place = format!("{latitude:.2}, {longitude:.2}"),
+            Msg::There(Located::Refused) => self.place = "You can type your city instead.".into(),
+            Msg::There(Located::Failed(why)) => self.place = why,
+        }
+    }
+    fn view(&self, env: &Env) -> El<Msg> {
+        col().gap(8.0).child(ui::button(&env.theme, "Detect", Msg::Detect)).child(text(&self.place))
+    }
+}
+
+let mut s = everglass::test(Weather::default());
+s.click("\"Detect\"").unwrap();
+s.step("locate 52.52 13.4").unwrap();
+assert!(s.find("\"52.52, 13.40\"").is_ok());
+```
+
+It gives up about ten seconds after the user said yes. `cx.stop` with the same key drops the question. Without a window the system is never asked: a test or an agent answers with `locate 52.52 13.4`, `locate refused` or `locate failed`.
+
+| | Who is asked | What a package needs |
+|---|---|---|
+| macOS | Core Location | the reason, below. Without a package the answer is `Failed` |
+| Windows | Geolocator. Windows has one switch for all desktop apps, and may not ask for each | nothing |
+| Linux | the desktop's portal, which asks GeoClue. `Failed` where there is none | nothing in a Flatpak. A Snap needs the plug `desktop` |
+| iOS, Android | no one yet: `Failed` | |
+
+`everglass bundle` puts the reason where macOS looks for it, and gives a signed app the right to ask:
+
+```toml
+[package.metadata.everglass]
+location = "To show the weather where you are."
+```

@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::Value;
+
 use crate::Package;
 
 /// Makes what a user opens.
@@ -27,7 +29,7 @@ pub fn bundle(p: &Package) -> Result<(), String> {
     match std::env::consts::OS {
         "macos" => {
             // Signed for this computer only when no one is named: then others have to allow the app by hand.
-            sign(&made, var("EVERGLASS_SIGN").as_deref(), microphone(p).is_some(), &out)?;
+            sign(&made, var("EVERGLASS_SIGN").as_deref(), &rights(&p.ours), &out)?;
             let image = disk_image(&made, name, &p.version, &out)?;
             if let Some(profile) = var("EVERGLASS_NOTARY") {
                 run("xcrun", &["notarytool", "submit", &image.to_string_lossy(), "--keychain-profile", &profile, "--wait"])?;
@@ -59,22 +61,38 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
     Err(format!("{program} {} failed:\n{said}", args.first().unwrap_or(&"")))
 }
 
-/// Why the app listens, in the words the system shows when it asks the user.
-fn microphone(p: &Package) -> Option<&str> {
-    p.ours["microphone"].as_str().filter(|w| !w.trim().is_empty())
+/// What the system asks the user about: what it is called in an app's `Cargo.toml`, where macOS looks for the words it shows,
+/// and what an app that is signed for others has to hold for it.
+const ASKED: [(&str, &[&str], &str); 2] = [
+    ("microphone", &["NSMicrophoneUsageDescription"], "com.apple.security.device.audio-input"),
+    (
+        "location",
+        &["NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription"],
+        "com.apple.security.personal-information.location",
+    ),
+];
+
+/// The questions this app says a reason for, with it.
+fn reasons(ours: &Value) -> impl Iterator<Item = (&str, &'static [&'static str], &'static str)> {
+    ASKED.iter().filter_map(|(name, keys, right)| Some((ours[*name].as_str().filter(|w| !w.trim().is_empty())?, *keys, *right)))
 }
 
-/// What an app that is signed for others may do besides what every app may.
-const LISTENS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  \
-                       <key>com.apple.security.device.audio-input</key><true/>\n</dict></plist>\n";
+/// What the app may do besides what every app may, as macOS reads it. Nothing when that is nothing.
+fn rights(ours: &Value) -> String {
+    let all: String = reasons(ours).map(|(_, _, right)| format!("  <key>{right}</key><true/>\n")).collect();
+    if all.is_empty() {
+        return all;
+    }
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n{all}</dict></plist>\n")
+}
 
-fn sign(app: &Path, who: Option<&str>, listens: bool, out: &Path) -> Result<(), String> {
+fn sign(app: &Path, who: Option<&str>, may: &str, out: &Path) -> Result<(), String> {
     let app = app.to_string_lossy();
     let rights = out.join("rights.plist");
     let said = rights.to_string_lossy();
     let mut args = vec!["--force"];
-    if listens {
-        fs::write(&rights, LISTENS).map_err(|e| format!("The bundle could not be written: {e}"))?;
+    if !may.is_empty() {
+        fs::write(&rights, may).map_err(|e| format!("The bundle could not be written: {e}"))?;
         args.extend(["--entitlements", &said]);
     }
     match who {
@@ -84,7 +102,7 @@ fn sign(app: &Path, who: Option<&str>, listens: bool, out: &Path) -> Result<(), 
     }
     args.push(&app);
     let signed = run("codesign", &args);
-    if listens {
+    if !may.is_empty() {
         // It is in the signature now.
         let _ = fs::remove_file(&rights);
     }
@@ -227,8 +245,8 @@ fn mac(p: &Package, program: &Path, name: &str, id: &str, icon: Option<&Path>, o
         copy(i, &app.join("Contents/Resources/icon.icns"))?;
         keys.push(("CFBundleIconFile", "icon"));
     }
-    if let Some(why) = microphone(p) {
-        keys.push(("NSMicrophoneUsageDescription", why));
+    for (why, names, _) in reasons(&p.ours) {
+        keys.extend(names.iter().map(|name| (*name, why)));
     }
     let keys: String = keys.iter().map(|(k, v)| format!("  <key>{k}</key><string>{}</string>\n", escaped(v))).collect();
     let plist = format!(
@@ -287,6 +305,16 @@ mod tests {
         assert_eq!(link_types("com.example.notes", [].into_iter()), "");
         let said = link_types("com.example.notes", ["notes", "notes-dev"].into_iter());
         assert!(said.contains("<key>CFBundleURLSchemes</key><array><string>notes</string><string>notes-dev</string></array>"), "{said}");
+    }
+
+    #[test]
+    fn an_app_may_what_it_gives_a_reason_for() {
+        let of = |ours: Value| (reasons(&ours).flat_map(|r| r.1.iter().map(move |k| (*k, r.0))).count(), rights(&ours));
+        assert_eq!(of(serde_json::json!({ "microphone": " " })), (0, String::new()));
+        let (words, may) = of(serde_json::json!({ "location": "To show your weather." }));
+        assert!(words == 2 && may.contains("personal-information.location") && !may.contains("audio-input"), "{may}");
+        let (words, may) = of(serde_json::json!({ "location": "a", "microphone": "b" }));
+        assert!(words == 3 && may.contains("audio-input</key><true/>"), "{may}");
     }
 
     #[test]

@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# Asking where the user is.
+location = ["dep:objc2-core-location", "objc2-foundation/NSArray", "objc2-foundation/NSBundle", "objc2-foundation/NSDictionary", "objc2-foundation/NSError"]
 # Asking for the microphone.
 sound = ["dep:block2", "dep:objc2-av-foundation", "objc2-foundation/NSBundle"]
 # A place in a window for a web page.
@@ -19,6 +21,7 @@ objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "objc2-core-services"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
+objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLError", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"], optional = true }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 
