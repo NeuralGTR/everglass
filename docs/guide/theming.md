@@ -43,7 +43,7 @@ The audit in the last lines measures the contrast of text in the light and in th
 
 ## Looks of your own
 
-`fill`, `gradient`, `glass`, `border`, `dashed`, `edge`, `radius`, `corners`, `shadow` and `opacity` are on every element, and `hover_fill` and `press_fill` answer the pointer. A control of your own is a function that returns an `El`. For anything else, `canvas` gives you a pen.
+`fill`, `gradient`, `glass`, `border`, `dashed`, `edge`, `radius`, `corners`, `shadow` and `opacity` are on every element, and `hover_fill` and `press_fill` answer the pointer. `focus_border` is the colour of the border while the keyboard is in a field, or in a box around one, and `placeholder_color` that of what an empty field says. A control of your own is a function that returns an `El`. For anything else, `canvas` gives you a pen.
 
 `glass` blurs what is behind an element. On `ui::dialog` that is the whole app: `ui::dialog(t, title, close, inside).glass(12.0)`. Twice the number of `blur()` in CSS looks the same. Glass in front of glass doesn't blur the one behind it.
 

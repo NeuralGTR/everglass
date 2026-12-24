@@ -411,6 +411,8 @@ pub(crate) struct Popup<M> {
     pub room: Option<(f64, f64)>,
     /// Its end is where the end of its owner is.
     pub end: bool,
+    /// It is no taller than there is room beside its owner.
+    pub fits: bool,
     /// Opened with the other mouse button, at the pointer.
     pub context: bool,
     pub make: Rc<dyn Fn() -> El<M>>,
@@ -486,6 +488,12 @@ pub(crate) struct Look {
     pub hover_fill: Option<Color>,
     pub press_fill: Option<Color>,
     pub border: Option<(f32, Color)>,
+    /// The colour of the border while the keyboard is in it.
+    pub focus_border: Option<Color>,
+    /// The colour of a field's placeholder.
+    pub hint: Option<Color>,
+    /// Shows how far it is scrolled.
+    pub bar: bool,
     /// How long the pieces of the border are, and the gaps between them.
     pub dash: Option<(f64, f64)>,
     pub radius: f64,
@@ -793,6 +801,9 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             paint: None,
             glass: None,
             hover_fill: None,
+            focus_border: None,
+            hint: None,
+            bar: true,
             press_fill: None,
             border: None,
             dash: None,
@@ -1303,6 +1314,13 @@ impl<M> El<M> {
         self.style.border = Rect::length(width);
         self
     }
+    /// The colour of its [`border`](Self::border) while the keyboard is in it: in a field, or in anything inside a box around
+    /// one. Without a border it is a line one pixel wide that takes no room. The ring that people who use the keyboard see
+    /// stays.
+    pub fn focus_border(mut self, c: Color) -> Self {
+        self.look.focus_border = Some(c);
+        self
+    }
     /// Makes its [`border`](Self::border) one of pieces this long with gaps this long, as around a place to drop files. They
     /// are made to fit, so that the line closes evenly.
     pub fn dashed(mut self, piece: f64, gap: f64) -> Self {
@@ -1524,6 +1542,11 @@ impl<M> El<M> {
         }
         self
     }
+    /// The colour of its [`placeholder`](Self::placeholder), instead of the theme's muted one.
+    pub fn placeholder_color(mut self, c: Color) -> Self {
+        self.look.hint = Some(c);
+        self
+    }
     /// A field with several lines, where Enter starts a new one.
     pub fn multiline(mut self) -> Self {
         if let Kind::Input { multiline, .. } = &mut self.kind {
@@ -1597,6 +1620,12 @@ impl<M> El<M> {
         self.style.min_size.width = length(0.0_f32);
         self
     }
+    /// Shows no bar for how far it is scrolled, such as for a row of suggestions that a finger moves. Let something else
+    /// show that there is more: a part that is cut off at the edge.
+    pub fn no_bar(mut self) -> Self {
+        self.look.bar = false;
+        self
+    }
     /// Cuts off what sticks out of it, along its round corners.
     pub fn clip(mut self) -> Self {
         self.clip = true;
@@ -1645,7 +1674,7 @@ impl<M> El<M> {
     /// Opens this next to it when it is pressed: a menu, a picker, a small form. It closes with Escape, with a press
     /// outside it, and when something in it sends a message. The app keeps no state for it.
     pub fn popup(mut self, side: Side, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side, beside: None, room: None, end: false, context: false, make: Rc::new(make) });
+        self.popup = Some(Popup { side, beside: None, room: None, end: false, fits: false, context: false, make: Rc::new(make) });
         self
     }
     /// Its [`popup`](Self::popup) opens beside the box with this key, which this element is in, such as a card beside a
@@ -1668,6 +1697,14 @@ impl<M> El<M> {
     pub fn popup_at_end(mut self) -> Self {
         if let Some(p) = &mut self.popup {
             p.end = true;
+        }
+        self
+    }
+    /// Its [`popup`](Self::popup) is never taller than the room above or below, whichever is more, so it doesn't cover what
+    /// it belongs to. What [`scroll`](Self::scroll)s in it gives way, or the popup itself when that scrolls.
+    pub fn popup_fits(mut self) -> Self {
+        if let Some(p) = &mut self.popup {
+            p.fits = true;
         }
         self
     }
@@ -1702,7 +1739,8 @@ impl<M> El<M> {
     }
     /// Opens this at the pointer when it is pressed with the other mouse button.
     pub fn context_menu(mut self, make: impl Fn() -> El<M> + 'static) -> Self {
-        self.popup = Some(Popup { side: Side::Below, beside: None, room: None, end: false, context: true, make: Rc::new(make) });
+        self.popup =
+            Some(Popup { side: Side::Below, beside: None, room: None, end: false, fits: false, context: true, make: Rc::new(make) });
         self
     }
     /// Messages from inside it don't close the popup it is in.
@@ -2003,6 +2041,7 @@ impl<M> El<M> {
                     beside: p.beside,
                     room: p.room,
                     end: p.end,
+                    fits: p.fits,
                     context: p.context,
                     make: Rc::new(move || (p.make)().map(f.clone())) as Rc<dyn Fn() -> El<N>>,
                 }

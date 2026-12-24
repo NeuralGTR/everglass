@@ -10,6 +10,8 @@
 - **A drawing in a line of text**, `Span::drawn`, for formulas and small pictures. It wraps with the words, and its label is read out and copied.
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests. `on_point_in` also tells how large the element is.
 - **Dashed borders**, `dashed`.
+- **Fields**: `focus_border`, for the field or a box around it, and `placeholder_color`.
+- **A popup that is never taller than the room beside it**, `popup_fits`, and scrolling without a bar, `no_bar`.
 - **Misspelled words** are marked on Windows too, with the dictionary that Windows has.
 - **Less motion**: windows follow what the user asked their system for, on macOS, Windows, Linux and iOS. Before, only an app that set `Env::reduced_motion` itself did.
 - **On Windows** a window that moves draws one frame for each of the screen, not as many as the graphics card can.

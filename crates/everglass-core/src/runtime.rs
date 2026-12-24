@@ -155,6 +155,8 @@ pub(crate) struct State {
     pub option: Option<usize>,
     /// Where it was last.
     pub place: Rect,
+    /// How tall its popup may be.
+    pub popup_room: Option<f64>,
     pub code: Seldom<Code>,
     /// What it last told the app is selected.
     told: Option<std::ops::Range<usize>>,
@@ -1539,6 +1541,7 @@ impl<A: App> Runtime<A> {
         let size = Size::new(f64::from(l.size.width), f64::from(l.size.height));
         if let Some(anchor) = self.nodes[i].el.anchor {
             local = self.anchored(i, anchor, size) - origin.to_vec2();
+            self.learn_room(i, anchor);
         }
         let rect = Rect::from_origin_size(origin + local.to_vec2(), size);
         let clip = if self.nodes[i].layer { Rect::from_origin_size(Point::ZERO, self.env.size) } else { clip };
@@ -1751,7 +1754,16 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn hover_within(&self, id: u64) -> bool {
-        let mut at = self.hover.and_then(|h| self.index(h));
+        self.is_within(self.hover, id)
+    }
+
+    /// The keyboard is on it or on something in it.
+    fn focus_within(&self, id: u64) -> bool {
+        self.is_within(self.focused, id)
+    }
+
+    fn is_within(&self, what: Option<u64>, id: u64) -> bool {
+        let mut at = what.and_then(|h| self.index(h));
         while let Some(i) = at {
             if self.nodes[i].id == id {
                 return true;
@@ -2483,7 +2495,8 @@ impl<A: App> Runtime<A> {
         if let Some(paint) = &look.paint {
             c.push(Op::Fill { rect, radius: radii, paint: paint.clone() });
         }
-        if let Some((w, color)) = look.border {
+        let near = look.focus_border.filter(|_| self.focus_within(n.id));
+        if let Some((w, color)) = near.map(|c| (look.border.map_or(1.0, |b| b.0), c)).or(look.border) {
             c.push(Op::Stroke { rect, radius: radii, width: f64::from(w), color, dash: look.dash });
         }
         for (side, w, color) in &look.edges {
@@ -2642,13 +2655,13 @@ impl<A: App> Runtime<A> {
             self.paint_node(*k, moved, c, mode, front);
         }
         let bar = theme.muted.with_alpha(0.3);
-        if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| *most > 0.0) {
+        if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| look.bar && *most > 0.0) {
             let tall = rect.height();
             let thumb = (tall * tall / n.content).max(28.0).min(tall);
             let top = rect.y0 + (tall - thumb) * (y / most);
             fill_with(c, Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0), 2.0, bar);
         }
-        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| *most > 0.0).filter(|_| {
+        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| look.bar && *most > 0.0).filter(|_| {
             // It would lie over the names of tabs.
             n.el.role != Some(Role::TabList) || self.hover_within(n.id)
         }) {
@@ -2790,7 +2803,9 @@ pub(crate) fn ask<'a, M>(n: &'a Node<M>, env: &Env) -> Ask<'a> {
             (Cow::Owned(spans), n.color)
         }
         Kind::Text(s) => (Cow::Borrowed(s.as_slice()), n.color),
-        Kind::Input { value, placeholder, .. } if value.is_empty() => (Cow::Owned(vec![Span::new(placeholder)]), env.theme.muted),
+        Kind::Input { value, placeholder, .. } if value.is_empty() => {
+            (Cow::Owned(vec![Span::new(placeholder)]), n.el.look.hint.unwrap_or(env.theme.muted))
+        }
         Kind::Input { value, .. } if n.el.secret => (Cow::Owned(vec![Span::new(DOT.repeat(value.chars().count()))]), n.color),
         Kind::Input { value, .. } => {
             let parts = n.el.parts.as_ref().map(|f| f(value));

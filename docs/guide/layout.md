@@ -69,7 +69,7 @@ assert!(s.find("label \"The side\"").is_err());
 
 ## What doesn't fit
 
-`scroll` makes a box that scrolls, and `scroll_x` one that scrolls sideways. For many rows use `list`, which makes only the rows that are seen, or `feed` when they differ in height:
+`scroll` makes a box that scrolls, and `scroll_x` one that scrolls sideways. `no_bar` hides how far. For many rows use `list`, which makes only the rows that are seen, or `feed` when they differ in height:
 
 ```rust
 use everglass::prelude::*;
@@ -95,4 +95,4 @@ For code or a table that scrolls sideways, put a `col().w_content()` in the box 
 
 ## Over everything
 
-`popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. With `popup_beside("key")` it opens beside a box around the element, and `popup_room` says how far away. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.
+`popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. With `popup_beside("key")` it opens beside a box around the element, and `popup_room` says how far away. With `popup_fits` it is no taller than the room above or below, and what scrolls in it gives way: for a long menu. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.

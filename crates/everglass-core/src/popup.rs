@@ -27,6 +27,13 @@ const TIP_AFTER: f64 = 0.5;
 const GAP: f64 = 6.0;
 const EDGE: f64 = 8.0;
 
+/// Makes it give way to the room there is, but for a line at least.
+fn no_taller<M>(el: &mut El<M>, room: f64) {
+    let own = el.style.max_size.height;
+    let own = if own.is_auto() { f32::MAX } else { own.into_raw().value() };
+    el.style.max_size.height = taffy::prelude::length(own.min(room.max(44.0) as f32));
+}
+
 impl Tip {
     pub fn due(&self) -> Option<f64> {
         (!self.shown).then_some(self.from + TIP_AFTER)
@@ -41,6 +48,9 @@ impl<A: App> Runtime<A> {
             popup.key.get_or_insert_with(|| "popup".into());
             popup.role.get_or_insert(Role::Menu);
             popup.anchor = Some(open.at.map_or(Anchor::Side(p.side, p.end), Anchor::At));
+            if let Some(room) = self.states.get(&id).and_then(|s| s.popup_room).filter(|_| p.fits) {
+                no_taller(&mut popup, room);
+            }
             children.push(popup);
         }
         if el.popup.is_none()
@@ -59,9 +69,7 @@ impl<A: App> Runtime<A> {
                 list.style.min_size.width = taffy::prelude::length(place.width() as f32);
                 // It never covers the field: it is as tall as there is room below or above it.
                 let room = (self.env.size.height - place.y1).max(place.y0) - GAP - EDGE;
-                let own = list.style.max_size.height;
-                let own = if own.is_auto() { f32::MAX } else { own.into_raw().value() };
-                list.style.max_size.height = taffy::prelude::length(own.min(room.max(44.0) as f32));
+                no_taller(&mut list, room);
                 (list.layer, list.beside, list.anchor) = (true, true, Some(Anchor::Side(Side::Below, false)));
                 children.push(list);
             }
@@ -100,6 +108,27 @@ impl<A: App> Runtime<A> {
                 self.nodes[k].popup_of = Some(id);
                 self.any_front = true;
             }
+        }
+    }
+
+    /// Remembers how much room there is beside the owner of a popup that wants to fit there. The popup is made once more
+    /// when it was made for another.
+    pub(crate) fn learn_room(&mut self, i: usize, anchor: Anchor) {
+        let Some(p) = self.nodes[i].parent.filter(|_| self.nodes[i].popup_of.is_some()) else { return };
+        let Some(popup) = self.nodes[p].el.popup.as_ref().filter(|p| p.fits) else { return };
+        let window = self.env.size.height;
+        let room = match anchor {
+            Anchor::Side(Side::Above | Side::Below, _) => {
+                let beside = popup.beside.as_ref().and_then(|key| self.up(p, |n| n.el.key.as_ref() == Some(key))).unwrap_or(p);
+                let by = self.nodes[beside].rect.intersect(self.nodes[beside].clip);
+                by.y0.max(window - by.y1) - popup.room.map_or(GAP, |r| r.0) - EDGE
+            }
+            _ => window - 2.0 * EDGE,
+        };
+        let id = self.nodes[p].id;
+        if let Some(s) = self.states.get_mut(&id).filter(|s| s.popup_room != Some(room)) {
+            s.popup_room = Some(room);
+            self.dirty = true;
         }
     }
 
