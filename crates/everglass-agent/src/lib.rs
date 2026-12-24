@@ -620,6 +620,12 @@ impl Session {
                 self.app().handle(Input::Move(at));
                 self.app().handle(Input::Context(at));
             }
+            Step::MiddleClick(s) => {
+                let (_, at) = self.reach(s)?;
+                self.app().handle(Input::Move(at));
+                self.app().handle(Input::Middle { at, down: true });
+                self.app().handle(Input::Middle { at, down: false });
+            }
             Step::Hover(s) => {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));

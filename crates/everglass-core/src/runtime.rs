@@ -220,6 +220,8 @@ pub struct NodeInfo {
     pub source: Source,
     /// Whether it can be pressed.
     pub pressable: bool,
+    /// Whether the middle mouse button does something on it.
+    pub middle: bool,
     /// Something was typed that the app is told when Enter is pressed or the keyboard leaves.
     pub unfinished: bool,
     /// It isn't seen until the pointer or the keyboard comes near.
@@ -470,6 +472,8 @@ pub struct Runtime<A: App> {
     down_mods: Mods,
     /// Who hears that the press was not in them, once it is let go.
     outside: Vec<u64>,
+    /// What the middle button went down on.
+    middle: Option<u64>,
     /// Where the pointer was when it last dragged.
     dragged: Option<Point>,
     pub(crate) carry: Option<Carry>,
@@ -593,6 +597,7 @@ impl<A: App> Runtime<A> {
             pressed: None,
             down_mods: Mods::default(),
             outside: Vec::new(),
+            middle: None,
             dragged: None,
             carry: None,
             pointer: None,
@@ -1146,7 +1151,10 @@ impl<A: App> Runtime<A> {
             pseudo(spans);
         }
         if self.env.right_to_left && !built {
-            el.style.direction = taffy::Direction::Rtl;
+            // Code and other grids of letters go from left to right everywhere.
+            if !el.look.cells {
+                el.style.direction = taffy::Direction::Rtl;
+            }
             // They are given from where reading starts.
             let style = &mut el.style;
             std::mem::swap(&mut style.padding.left, &mut style.padding.right);
@@ -1553,6 +1561,9 @@ impl<A: App> Runtime<A> {
             local = self.anchored(i, anchor, size) - origin.to_vec2();
             self.learn_room(i, anchor);
         }
+        if self.nodes[i].el.stays {
+            local.x += self.kept_in_sight(i, Rect::from_origin_size(origin + local.to_vec2(), size));
+        }
         let rect = Rect::from_origin_size(origin + local.to_vec2(), size);
         let clip = if self.nodes[i].layer { Rect::from_origin_size(Point::ZERO, self.env.size) } else { clip };
         let n = &mut self.nodes[i];
@@ -1570,11 +1581,20 @@ impl<A: App> Runtime<A> {
                 (!self.nodes[*c].el.layer).then_some(f64::from(l.location.x + l.size.width))
             });
             let own = self.own_size(i).map_or(0.0, |s| s.0 + f64::from(l.padding.left + l.border.left));
-            let wide = rights.fold(own, f64::max) + f64::from(l.padding.right + l.border.right);
+            let wide = if self.starts_right(i) {
+                // There it goes on to the left.
+                let lefts =
+                    children.iter().filter(|c| !self.nodes[**c].el.layer).filter_map(|c| self.tree.layout(self.nodes[*c].layout).ok());
+                let least = lefts.fold(f64::from(l.padding.left + l.border.left), |x, l| x.min(f64::from(l.location.x)));
+                (size.width - least).max(own + f64::from(l.padding.right + l.border.right)) + f64::from(l.padding.left + l.border.left)
+            } else {
+                rights.fold(own, f64::max) + f64::from(l.padding.right + l.border.right)
+            };
             self.nodes[i].wide = wide;
+            let from_right = self.starts_right(i);
             if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
                 s.scroll_x = s.scroll_x.clamp(0.0, (wide - size.width).max(0.0));
-                inner.x -= s.scroll_x;
+                inner.x += if from_right { s.scroll_x } else { -s.scroll_x };
             }
             inner_clip = clip.intersect(rect);
         }
@@ -1618,6 +1638,19 @@ impl<A: App> Runtime<A> {
             self.place(*c, inner + Vec2::new(0.0, down), inner_clip);
         }
         self.nodes[i].children = children;
+    }
+
+    /// How far something that stays at the start of a box has to move to be seen there, when it would be at this place.
+    fn kept_in_sight(&self, i: usize, at: Rect) -> f64 {
+        let Some(parent) = self.nodes[i].parent else { return 0.0 };
+        let Some(b) = self.up(parent, |n| n.el.scroll_x) else { return 0.0 };
+        let edge = self.nodes[b].el.look.border.map_or(0.0, |b| f64::from(b.0));
+        let (seen, row) = (self.nodes[b].rect.inflate(-edge, 0.0), self.nodes[parent].rect);
+        if self.starts_right(b) {
+            (seen.x1.max(row.x0 + at.width()) - at.x1).min(0.0)
+        } else {
+            (seen.x0.min(row.x1 - at.width()) - at.x0).max(0.0)
+        }
     }
 
     /// How far below the top of its parent the first line of text in an element stands.
@@ -1854,7 +1887,10 @@ impl<A: App> Runtime<A> {
                     continue;
                 }
                 out.push(i);
-                stack.extend(self.nodes[i].children.iter().rev());
+                // What stays in sight is over what goes by.
+                let children = || self.nodes[i].children.iter().rev().copied();
+                stack.extend(children().filter(|c| self.nodes[*c].el.stays));
+                stack.extend(children().filter(|c| !self.nodes[*c].el.stays));
             }
             layers.extend(
                 out.iter()
@@ -1884,6 +1920,7 @@ impl<A: App> Runtime<A> {
                 || e.on_zoom.is_some()
                 || e.on_hover.is_some()
                 || e.on_point.is_some()
+                || e.middle.is_some()
                 || e.on_drop.is_some()
                 || e.on_files_over.is_some()
                 || e.carries.is_some()
@@ -1969,15 +2006,25 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// Whether what is in it starts on the right and goes on to the left.
+    fn starts_right(&self, i: usize) -> bool {
+        self.env.right_to_left && !self.nodes[i].el.look.cells
+    }
+
+    /// How much of it is out of sight on the left, and how much could be.
     pub(crate) fn scroll_x_of(&self, i: usize) -> Option<(f64, f64)> {
         let n = &self.nodes[i];
-        n.el.scroll_x.then(|| (self.states.get(&n.id).map_or(0.0, |s| s.scroll_x), (n.wide - n.rect.width()).max(0.0)))
+        let most = (n.wide - n.rect.width()).max(0.0);
+        let gone = self.states.get(&n.id).map_or(0.0, |s| s.scroll_x);
+        n.el.scroll_x.then_some((if self.starts_right(i) { most - gone } else { gone }, most))
     }
 
     pub(crate) fn scroll_x_to(&mut self, i: usize, x: f64) {
         let Some((_, most)) = self.scroll_x_of(i) else { return };
+        let from_right = self.starts_right(i);
         if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
-            s.scroll_x = x.clamp(0.0, most);
+            let x = x.clamp(0.0, most);
+            s.scroll_x = if from_right { most - x } else { x };
             self.dirty = true;
         }
     }
@@ -2651,7 +2698,8 @@ impl<A: App> Runtime<A> {
         if matches!(n.el.kind, Kind::Code { .. }) {
             self.paint_code(i, moved, c, mode);
         }
-        for k in &n.children {
+        let stays = |k: &&usize| self.nodes[**k].el.stays;
+        for k in n.children.iter().filter(|k| !stays(k)).chain(n.children.iter().filter(stays)) {
             if self.nodes[*k].layer {
                 front.push((*k, moved));
                 continue;
@@ -3507,6 +3555,20 @@ impl<A: App> Runtime<A> {
                     self.text_menu_at(at);
                 }
                 self.refresh();
+            }
+            Input::Middle { at, down } => {
+                let on =
+                    self.hit(at).and_then(|i| self.up(i, |n| n.el.middle.is_some() || n.disabled)).filter(|i| !self.nodes[*i].disabled);
+                // What is behind a menu or a dialog isn't pressed.
+                let on = on.filter(|i| self.front().is_none_or(|f| self.up(*i, |n| n.id == self.nodes[f].id).is_some()));
+                let on = on.map(|i| (self.nodes[i].id, self.nodes[i].el.middle.clone()));
+                if down {
+                    self.middle = on.map(|o| o.0);
+                } else if let (Some(was), Some((id, Some(m)))) = (self.middle.take(), on)
+                    && was == id
+                {
+                    self.send(m);
+                }
             }
             Input::Zoom { at, by } => {
                 if let Some(i) = self.hit(at).and_then(|i| self.up(i, |n| n.el.on_zoom.is_some() && !n.disabled))

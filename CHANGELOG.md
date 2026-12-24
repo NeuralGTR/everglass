@@ -12,6 +12,9 @@
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests. `on_point_in` also tells how large the element is.
 - **Dashed borders**, `dashed`.
 - **Fields**: `focus_border`, for the field or a box around it, and `placeholder_color`.
+- **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
+- **Parts that stay in sight** at the start of a box that scrolls sideways, `stays_at_start`.
+- **From right to left**, a box that scrolls sideways can be scrolled to its end, which was out of reach, and blocks of code start on the left.
 - **A popup that is never taller than the room beside it**, `popup_fits`, and scrolling without a bar, `no_bar`.
 - **Misspelled words** are marked on Windows too, with the dictionary that Windows has.
 - **Less motion**: windows follow what the user asked their system for, on macOS, Windows, Linux and iOS. Before, only an app that set `Env::reduced_motion` itself did.

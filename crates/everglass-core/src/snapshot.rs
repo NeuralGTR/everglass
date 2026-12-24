@@ -183,6 +183,9 @@ impl std::fmt::Display for NodeInfo {
         if self.takes {
             marks.push("takes what is carried".to_owned());
         }
+        if self.middle {
+            marks.push("takes a middle-click".to_owned());
+        }
         if self.unfinished {
             marks.push("not entered yet".to_owned());
         }
@@ -312,6 +315,7 @@ impl<A: App> Runtime<A> {
             visible,
             source: n.el.source,
             pressable: pressable(n),
+            middle: n.el.middle.is_some(),
             unfinished: self.unfinished(n.id),
             waits: self.away(i),
             takes_text: takes_text(n),

@@ -69,7 +69,7 @@ assert!(s.find("label \"The side\"").is_err());
 
 ## What doesn't fit
 
-`scroll` makes a box that scrolls, and `scroll_x` one that scrolls sideways. `no_bar` hides how far. For many rows use `list`, which makes only the rows that are seen, or `feed` when they differ in height:
+`scroll` makes a box that scrolls, and `scroll_x` one that scrolls sideways. `no_bar` hides how far. What `stays_at_start` in a box with `scroll_x` stays in sight there while the rest of its row goes by, such as the number of a row. For many rows use `list`, which makes only the rows that are seen, or `feed` when they differ in height:
 
 ```rust
 use everglass::prelude::*;

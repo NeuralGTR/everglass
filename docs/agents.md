@@ -28,6 +28,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `until "Ready"` | waits in real time until this can be seen, ten seconds at most: for what comes from work that goes on |
 | `shift-click #row`, `primary-click #row` | presses it while Shift, or Command or Control, is held |
 | `right-click #file` | opens its context menu |
+| `middle-click #tab` | presses it with the middle mouse button, for what is marked `takes a middle-click` |
 | `hover #save` | puts the pointer over it, as for a tooltip |
 | `point #chart 120 40` | puts the pointer so many pixels right and down from its upper left corner |
 | `drag #handle 40 0` | drags it so many pixels right and down |

@@ -113,8 +113,8 @@ mod portal {
     use std::task::Poll;
     use std::time::Duration;
 
+    use zbus::OwnedObjectPath;
     use zbus::export::futures_core::Stream;
-    use zbus::zvariant::OwnedObjectPath;
     use zbus::{Connection, OwnedVariant, Proxy, Variant};
 
     use super::*;

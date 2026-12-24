@@ -77,6 +77,11 @@ impl Recorder {
                     self.write(Step::RightClick(selector(&nodes, &n)))?;
                 }
             }
+            Input::Middle { at, down: true } => {
+                if let Some(n) = user(app, *at) {
+                    self.write(Step::MiddleClick(selector(&nodes, &n)))?;
+                }
+            }
             Input::Text(t) | Input::Paste(t) => {
                 if field.is_some_and(|f| f.value.as_deref() == Some("[secret]")) {
                     if self.open.take().is_some() || self.down.is_none() {
@@ -128,7 +133,7 @@ impl Recorder {
             }
             // Its pixels aren't in a file that a step could name.
             Input::PasteThing(Pasted::Picture(_)) => self.note("a picture was pasted here")?,
-            Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit(_) => {}
+            Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit(_) | Input::Middle { .. } => {}
         }
         Ok(())
     }

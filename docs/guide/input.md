@@ -117,4 +117,6 @@ assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok())
 | two fingers or the wheel to zoom | `on_zoom` |
 | a menu for the right mouse button or a long press | `context_menu` |
 
+`on_middle_press` is for the middle mouse button, such as closing a tab. Not everyone has one, so give another way too.
+
 `on_press_with` is `on_press` for what depends on the keys that are held. `ui::Table` uses it to choose several rows, which the app keeps in a `ui::Chosen`.

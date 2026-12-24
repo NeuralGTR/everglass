@@ -1011,6 +1011,7 @@ impl ApplicationHandler<Event> for Shell {
                     ElementState::Pressed if other => Input::Context(at),
                     ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), mods },
                     ElementState::Released if button == MouseButton::Left => Input::Up(at),
+                    _ if button == MouseButton::Middle => Input::Middle { at, down: state == ElementState::Pressed },
                     _ => return,
                 };
                 self.handle(i, input);

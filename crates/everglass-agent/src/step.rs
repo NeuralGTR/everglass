@@ -38,6 +38,8 @@ pub enum Step {
     ClickWith(Mods, String),
     /// Opens the context menu of an element.
     RightClick(String),
+    /// Presses an element with the middle mouse button.
+    MiddleClick(String),
     /// Puts the pointer over an element.
     Hover(String),
     /// Puts the pointer so many pixels right and down from the upper left corner of an element.
@@ -154,6 +156,7 @@ impl Step {
             "until" => Step::Until(rest.into()),
             "set" => Step::Set(rest.into()),
             "right-click" => Step::RightClick(rest.into()),
+            "middle-click" => Step::MiddleClick(rest.into()),
             "hover" => Step::Hover(rest.into()),
             "drag" => {
                 let mut parts = rest.rsplitn(3, ' ');
@@ -203,7 +206,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, locate, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
+                    "the verbs are click, shift-click, primary-click, right-click, middle-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, locate, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -238,6 +241,7 @@ impl std::fmt::Display for Step {
             Step::Set(w) => write!(f, "set {w}"),
             Step::ClickWith(m, s) => write!(f, "{}-click {s}", if m.shift { "shift" } else { "primary" }),
             Step::RightClick(s) => write!(f, "right-click {s}"),
+            Step::MiddleClick(s) => write!(f, "middle-click {s}"),
             Step::Hover(s) => write!(f, "hover {s}"),
             Step::Point(s, x, y) => write!(f, "point {s} {x} {y}"),
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),

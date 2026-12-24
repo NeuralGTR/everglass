@@ -141,7 +141,17 @@ impl Page<'_> {
         let t = &self.env.theme;
         let words = text(words.trim_end_matches('\n').to_owned()).mono().font_size(13.0).fixed();
         // Its lines are as long as they are.
-        row().fixed().align(Align::Start).scroll_x().p(12.0).radius(9.0).fill(t.surface).border(1.0, t.border).role(Role::Code).child(words)
+        row()
+            .cells()
+            .fixed()
+            .align(Align::Start)
+            .scroll_x()
+            .p(12.0)
+            .radius(9.0)
+            .fill(t.surface)
+            .border(1.0, t.border)
+            .role(Role::Code)
+            .child(words)
     }
 
     fn list<M>(&mut self, first: Option<u64>) -> El<M> {

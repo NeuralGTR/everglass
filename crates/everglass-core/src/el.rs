@@ -649,6 +649,8 @@ impl<M> More<M> {
         on_hover: None,
         on_point: None,
         outside: None,
+        middle: None,
+        stays: false,
         on_drag: None,
         on_drop: None,
         on_rows: None,
@@ -754,6 +756,10 @@ pub struct More<M> {
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_point: Option<OnPoint<M>>,
     pub(crate) outside: Option<M>,
+    /// The middle mouse button.
+    pub(crate) middle: Option<M>,
+    /// It stays in sight while what it is in scrolls sideways.
+    pub(crate) stays: bool,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
     pub(crate) on_rows: Option<OnRows<M>>,
@@ -1620,6 +1626,13 @@ impl<M> El<M> {
         self.style.min_size.width = length(0.0_f32);
         self
     }
+    /// Stays in sight at the start of the nearest box with [`scroll_x`](Self::scroll_x) around it, while what is beside it
+    /// goes by behind it: the names or numbers of rows. It doesn't leave what it is directly in, so that has to be as wide
+    /// as the whole row. Give it a fill, or what goes by is seen through it.
+    pub fn stays_at_start(mut self) -> Self {
+        self.stays = true;
+        self
+    }
     /// Shows no bar for how far it is scrolled, such as for a row of suggestions that a finger moves. Let something else
     /// show that there is more: a part that is cut off at the edge.
     pub fn no_bar(mut self) -> Self {
@@ -1779,6 +1792,12 @@ impl<M> El<M> {
     /// [`on_dismiss`](Self::on_dismiss). Put it around the button that opens it too, or that button closes it and opens it again.
     pub fn on_press_outside(mut self, m: M) -> Self {
         self.outside = Some(m);
+        self
+    }
+    /// Pressed with the middle mouse button, which is usually the wheel: closing a tab, opening a link beside this one. There
+    /// is no such button on a touch screen, on most trackpads and on the keyboard, so give another way too.
+    pub fn on_middle_press(mut self, m: M) -> Self {
+        self.middle = Some(m);
         self
     }
     /// Dragging it moves the window, for the top edge of an app with [`App::merged_title_bar`](crate::App::merged_title_bar).
@@ -2075,6 +2094,8 @@ impl<M> El<M> {
                 on_hover,
                 on_point,
                 outside: m.outside.map(&f),
+                middle: m.middle.map(&f),
+                stays: m.stays,
                 on_drag,
                 on_drop,
                 on_rows,

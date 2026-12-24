@@ -4,6 +4,24 @@ What Everglass lacks that people who build real apps ask of a UI framework, most
 
 An item is done when it has a test that can fail, an example in the gallery where it fits, and a line in the README that says where it was checked.
 
+## First: what a large app on it needs
+
+Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It comes before the list below it.
+
+- [x] The colour of a field's border with the keyboard and of its placeholder, scrolling sideways without a bar, popups that are never taller than the window.
+- [x] Where the user is, asked once: `cx.locate`.
+- [x] The middle mouse button, `on_middle_press`, and parts that stay in sight while columns go by, `stays_at_start`.
+- [ ] **Web pages that can be steered**: a script with its answer, apart from the page's own; a picture of the page; presses and typing that the page takes for real; all of it also for a page nobody sees.
+- [ ] **Web pages as in a browser**: stopping, zoom, finding words, muting, the app's own files as a page, the page's console.
+- [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: WebRTC, looking up names ahead, connecting ahead. Which part of a page wants to go somewhere, and why an address couldn't be reached.
+- [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
+- [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
+- [ ] Pressing a notification tells the app which one it was.
+- [ ] Pasting without style, looking up a word and reading aloud in menus, zoom of the whole window.
+- [ ] The program ends when its last window closes on Wayland, and quitting from the Dock asks first.
+- [ ] Web pages on Wayland, through a way for an app to choose X11 at its start, with what that costs.
+- [ ] Less time of the graphics card and of the processor for each frame, [as measured](speed.md).
+
 ## To do
 
 Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first what an app on a computer needs to be shipped and used every day.

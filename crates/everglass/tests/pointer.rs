@@ -133,3 +133,127 @@ fn words_in_a_drawing_have_a_weight() {
 fn write(pen: &mut Pen<'_>) {
     pen.words(Point::new(5.0, 20.0), Align::Start, 20.0, pen.theme.text, "128");
 }
+
+#[test]
+fn the_middle_button_closes_a_tab_and_nothing_behind_a_menu() {
+    struct Tabs(Vec<usize>);
+    impl App for Tabs {
+        type Msg = Option<usize>;
+        fn update(&mut self, m: Option<usize>, _: &mut Cx<Option<usize>>) {
+            self.0.retain(|t| Some(*t) != m);
+        }
+        fn view(&self, env: &Env) -> El<Option<usize>> {
+            let t = &env.theme;
+            let tab = |i: &usize| row().key(format!("tab{i}")).w(120.0).p(8.0).child(text(format!("Tab {i}"))).on_middle_press(Some(*i));
+            let off = row().key("off").w(120.0).p(8.0).child(text("Off")).on_middle_press(Some(1)).disabled(true);
+            let menu = ui::button(t, "Menu", None).popup(Side::Below, || col().size(80.0, 40.0).child(text("Here")));
+            col().child(row().children(self.0.iter().map(tab))).child(off).child(menu)
+        }
+    }
+    let mut s = everglass::test(Tabs(vec![1, 2, 3]));
+    let tabs = |s: &mut everglass::agent::Session| (1..4).filter(|i| s.find(&format!("#tab{i}")).is_ok()).collect::<Vec<_>>();
+    assert!(s.look().contains("[takes a middle-click]"), "{}", s.look());
+    s.click("#tab1").unwrap();
+    s.step("middle-click #off").unwrap();
+    assert_eq!(tabs(&mut s), [1, 2, 3], "the main button is for something else");
+    // Let go on another one.
+    let [a, b] = ["#tab1", "#tab2"].map(|k| s.find(k).unwrap().rect.center());
+    s.app().handle(Input::Middle { at: a, down: true });
+    s.app().handle(Input::Middle { at: b, down: false });
+    assert_eq!(tabs(&mut s), [1, 2, 3]);
+    s.step("middle-click #tab2").unwrap();
+    assert_eq!(tabs(&mut s), [1, 3]);
+    s.click("\"Menu\"").unwrap();
+    s.app().handle(Input::Middle { at: a, down: true });
+    s.app().handle(Input::Middle { at: a, down: false });
+    assert_eq!(tabs(&mut s), [1, 3], "a menu is in front");
+}
+
+#[test]
+fn row_numbers_stay_in_sight_while_columns_go_by() {
+    struct Sheet;
+    impl App for Sheet {
+        type Msg = usize;
+        fn update(&mut self, _: usize, _: &mut Cx<usize>) {}
+        fn view(&self, env: &Env) -> El<usize> {
+            let fill = env.theme.background;
+            let rows = feed(500, 24.0, move |r| {
+                let number = row().key(format!("n{r}")).w(40.0).h(24.0).fixed().fill(fill).child(text(r.to_string())).stays_at_start();
+                let cell = |c: usize| row().key(format!("c{r}-{c}")).w(100.0).h(24.0).fixed().child(text(format!("{r}/{c}"))).on_press(c);
+                row().key(format!("r{r}")).child(number).children((0..20).map(cell))
+            });
+            let sheet = col().key("sheet").w(400.0).h(300.0).border(1.0, env.theme.border).scroll_x();
+            row().p(50.0).child(sheet.child(rows.key("rows").w(2040.0).fixed().h(298.0)))
+        }
+    }
+    let mut s = everglass::test(Sheet);
+    let at = |s: &mut everglass::agent::Session, k: &str| s.find(k).unwrap().rect;
+    assert_eq!((at(&mut s, "#n3").x0, at(&mut s, "#c3-0").x0), (51.0, 91.0));
+    let over = at(&mut s, "#n3").center();
+    s.app().handle(Input::Wheel { at: over, by: everglass::Vec2::new(130.0, 0.0), unit: everglass::WheelUnit::Pixels });
+    assert_eq!((at(&mut s, "#n3").x0, at(&mut s, "#c3-0").x0), (51.0, -39.0), "the number stays, the cell goes");
+    // What goes by is behind it: neither seen nor pressed.
+    let cell = at(&mut s, "#c3-1");
+    assert!(cell.x0 < 91.0 && cell.x1 > 91.0, "{cell}");
+    let lines = s.look();
+    assert!(lines.contains("#n3"), "{lines}");
+    let picture = |s: &mut everglass::agent::Session| {
+        let p = s.picture();
+        let row = (over.y as usize * p.width as usize + 51) * 4;
+        p.rgba[row..row + 36 * 4].to_vec()
+    };
+    let seen = picture(&mut s);
+    s.app().handle(Input::Wheel { at: over, by: everglass::Vec2::new(47.0, 0.0), unit: everglass::WheelUnit::Pixels });
+    assert_eq!(picture(&mut s), seen, "nothing shines through");
+    // Also in rows that come into sight later.
+    s.step("row #rows 300").unwrap();
+    assert_eq!(at(&mut s, "#n299").x0, 51.0);
+}
+
+#[test]
+fn from_right_to_left_they_stay_on_the_right() {
+    struct Line;
+    impl App for Line {
+        type Msg = ();
+        fn update(&mut self, _: (), _: &mut Cx<()>) {}
+        fn view(&self, env: &Env) -> El<()> {
+            let name = row().key("name").w(40.0).h(20.0).fixed().fill(env.theme.background).stays_at_start();
+            let cells = (0..10).map(|i| row().key(format!("c{i}")).w(100.0).h(20.0).fixed());
+            let all = col().key("box").w(300.0).scroll_x().child(row().w(1040.0).fixed().child(name).children(cells));
+            row().p(50.0).child(all)
+        }
+    }
+    let mut s = everglass::test(Line);
+    s.set("rtl").unwrap();
+    for by in [0.0, -200.0, -9000.0] {
+        let at = s.find("#box").unwrap().rect;
+        s.app().handle(Input::Wheel { at: at.center(), by: everglass::Vec2::new(by, 0.0), unit: everglass::WheelUnit::Pixels });
+        let (name, first) = (s.find("#name").unwrap().rect, s.find("#c0").unwrap().rect);
+        let own = first.x1 + 40.0;
+        assert_eq!(name.x1, own.min(at.x1), "{name} {first} {at}");
+    }
+    let (at, first) = (s.find("#box").unwrap().rect, s.find("#c0").unwrap().rect);
+    assert!(first.x1 > at.x1 + 100.0, "it did scroll: {first} {at}");
+    assert_eq!(s.find("#c9").unwrap().rect.x0, at.x0, "up to its end");
+}
+
+#[test]
+fn code_starts_on_the_left_in_an_app_from_right_to_left() {
+    struct Code;
+    impl App for Code {
+        type Msg = ();
+        fn update(&mut self, _: (), _: &mut Cx<()>) {}
+        fn view(&self, env: &Env) -> El<()> {
+            let words = text("let a = 1; ".repeat(20)).cells().key("words");
+            let block = row().cells().key("block").w(300.0).scroll_x().child(words.fixed());
+            row().p(50.0).fill(env.theme.background).child(block)
+        }
+    }
+    let mut s = everglass::test(Code);
+    s.set("rtl").unwrap();
+    let (block, words) = (s.find("#block").unwrap().rect, s.find("#words").unwrap().rect);
+    assert_eq!(words.x0, block.x0);
+    let by = everglass::Vec2::new(9000.0, 0.0);
+    s.app().handle(Input::Wheel { at: block.center(), by, unit: everglass::WheelUnit::Pixels });
+    assert_eq!(s.find("#words").unwrap().rect.x1, block.x1, "up to its end");
+}

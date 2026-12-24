@@ -31,6 +31,13 @@ pub enum Input {
     },
     /// The other mouse button, or a long press.
     Context(Point),
+    /// The middle mouse button, usually the wheel, went down here, or was let go.
+    Middle {
+        /// Where it is.
+        at: Point,
+        /// Whether it went down.
+        down: bool,
+    },
     /// Files are held over the window. Without a place the system didn't say where.
     Over(Option<Point>),
     /// They were taken away again.

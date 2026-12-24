@@ -409,6 +409,7 @@ impl<A: App> Runtime<A> {
                 unfinished: false,
                 waits: false,
                 pressable: true,
+                middle: false,
                 takes_text: false,
                 sorted: None,
                 level: None,
