@@ -71,6 +71,14 @@ A `Sound` is made from samples with `new` or `from_i16`, or from a WAV file that
 
 `Sound::join` puts pieces together, `mono(16000)` gives them the rate that speech is often wanted in, and `to_wav` makes a file of them. `loudness` is for a meter that moves while someone speaks. Always show that the app listens.
 
+## Talking with someone
+
+`cx.converse` is `cx.listen` for an app that speaks while it listens. What the app plays is taken out of what it hears, and so is steady noise. Without headphones it would hear itself otherwise, and take its own words for the user's.
+
+It learns the room from what is played, so the first second or two of speech can still come through quietly. It only knows what the app itself plays: music from another app stays in. For music, or anything that has to be kept as it sounds, use `cx.listen`.
+
+It works at every rate that has whole hundredths of a second, which are the usual ones. With any other microphone the app gets `Failed`.
+
 [`examples/voice`](../../examples/voice/src/lib.rs) records and plays back: `cargo run -p voice`, on Linux with `--features sound`.
 
 ## Tests and agents
@@ -88,7 +96,7 @@ Without a window no real microphone or loudspeaker is used. A piece is over when
 |---|---|
 | macOS | works. Playing was tried on a real loudspeaker. The microphone is only compiled and tested without a window |
 | Windows | only compiled, but for being told that there is no loudspeaker |
-| Linux | works: CI plays and listens through PulseAudio, with devices that no one hears. It uses ALSA, which PipeWire and PulseAudio stand in for. Building needs `libasound2-dev` |
+| Linux | works: CI plays, listens and takes out the echo through PulseAudio, with devices that no one hears. It uses ALSA, which PipeWire and PulseAudio stand in for. Building needs `libasound2-dev` |
 | iOS, Android | playing is only compiled. Listening gives `Failed` |
 
 On macOS a packaged app has to say why it listens, or macOS would end it. Everglass gives `Failed` before that happens. Write the reason in the app's `Cargo.toml`, and `everglass bundle` puts it where the system looks:
@@ -100,4 +108,4 @@ microphone = "To write down what you say."
 
 An app that is started from a terminal asks in the name of the terminal.
 
-Sound goes to what the system uses as its loudspeaker, and comes from what it uses as its microphone. An app can't choose others yet. An echo of what the app plays is not taken out of what it hears.
+Sound goes to what the system uses as its loudspeaker, and comes from what it uses as its microphone. An app can't choose others yet.

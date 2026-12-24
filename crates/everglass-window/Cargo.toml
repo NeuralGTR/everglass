@@ -9,9 +9,9 @@ repository.workspace = true
 
 [features]
 # The microphone and the loudspeaker.
-sound = ["dep:cpal", "everglass-macos/sound"]
+sound = ["dep:cpal", "dep:sonora", "everglass-macos/sound"]
 # Web pages inside windows.
-web = ["dep:gtk", "dep:url", "dep:wry", "everglass-macos/web"]
+web = ["dep:gdkx11", "dep:gtk", "dep:url", "dep:wry", "dep:x11rb", "everglass-macos/web"]
 
 [dependencies]
 everglass-core.workspace = true
@@ -20,6 +20,8 @@ accesskit_winit.workspace = true
 cpal = { version = "0.18", optional = true }
 kurbo.workspace = true
 pollster = "1.0"
+# Takes echo out of what a microphone hears.
+sonora = { version = "0.3", optional = true }
 sys-locale.workspace = true
 winit.workspace = true
 # The version vello_gpu draws with: the two share its types, so they move together (.github/dependabot.yml).
@@ -40,8 +42,10 @@ wry = { version = "0.58", default-features = false, optional = true }
 
 # There it only builds with WebKitGTK installed.
 [target.'cfg(target_os = "linux")'.dependencies]
+gdkx11 = { version = "0.19", optional = true }
 gtk = { version = "0.19", optional = true }
 wry = { version = "0.58", optional = true }
+x11rb = { version = "0.14", default-features = false, features = ["shape"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 everglass-macos.workspace = true

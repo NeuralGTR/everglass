@@ -15,6 +15,7 @@ enum Msg {
     Said(&'static str, Result<(), String>),
     Hold(bool),
     Listen,
+    Converse,
     Heard(Heard),
     Stop(&'static str),
 }
@@ -31,6 +32,7 @@ impl App for Talks {
             Msg::Said(what, r) => self.log.push(format!("{what} {r:?} at {:.1}", cx.now())),
             Msg::Hold(yes) => cx.pause("voice", yes),
             Msg::Listen => cx.listen("mic", Msg::Heard),
+            Msg::Converse => cx.converse("mic", Msg::Heard),
             Msg::Heard(Heard::Sound(s)) => self.heard.push(s),
             Msg::Heard(h) => self.log.push(format!("{h:?}")),
             Msg::Stop(key) => cx.stop(key),
@@ -44,6 +46,7 @@ impl App for Talks {
             .child(b("Hold", Msg::Hold(true)))
             .child(b("On", Msg::Hold(false)))
             .child(b("Listen", Msg::Listen))
+            .child(b("Converse", Msg::Converse))
             .child(b("Stop voice", Msg::Stop("voice")))
             .child(b("Stop mic", Msg::Stop("mic")))
             .child(text(self.log.join(", ")).key("log"))
@@ -125,4 +128,16 @@ fn a_no_ends_it_and_it_can_be_asked_again() {
     s.microphone(true);
     press(&mut s, &["Listen"]);
     assert_eq!(log(&mut s), "Refused, Started");
+}
+
+#[test]
+fn an_app_that_talks_hears_the_user_too() {
+    let mut s = everglass::test(Talks::default());
+    press(&mut s, &["Converse", "One"]);
+    let look = s.look();
+    assert!(look.contains("voice") && look.contains("mic"), "it plays and listens at once: {look}");
+    s.hear("mic", &tone(0.5)).unwrap();
+    assert_eq!(s.find("#heard").unwrap().name, "0.50");
+    press(&mut s, &["Stop mic"]);
+    assert!(s.hear("mic", &tone(0.5)).is_err());
 }

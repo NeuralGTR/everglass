@@ -241,7 +241,7 @@ impl Session {
                         self.playing.push(Playing { id, key: key.clone(), left: sound.seconds().max(1e-6) });
                         self.played.push((key, sound));
                     }
-                    SoundDo::Listen(id, key) => {
+                    SoundDo::Listen(id, key, _) => {
                         let heard = if self.microphone { Heard::Started } else { Heard::Refused };
                         if self.microphone {
                             self.listening.push((id, key));

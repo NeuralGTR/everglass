@@ -175,8 +175,8 @@ pub enum SoundDo {
     Play(u64, String, Sound),
     /// Hold what this key plays, or go on.
     Pause(String, bool),
-    /// Turn the microphone on.
-    Listen(u64, String),
+    /// Turn the microphone on. With true, what plays meanwhile is taken out of what it hears.
+    Listen(u64, String, bool),
     /// Drop what has this key, sounds and listening.
     Stop(String),
 }
@@ -209,7 +209,7 @@ type Then<M> = Box<dyn FnOnce(Result<(), String>) -> M>;
 pub(crate) enum Ask<M> {
     Play(String, Sound, Then<M>),
     Pause(String, bool),
-    Listen(String, Hears<M>),
+    Listen(String, bool, Hears<M>),
 }
 
 impl<M: 'static> Ask<M> {
@@ -218,7 +218,7 @@ impl<M: 'static> Ask<M> {
         match self {
             Ask::Play(k, sound, then) => Ask::Play(key(k), sound, Box::new(move |r| f(then(r)))),
             Ask::Pause(k, yes) => Ask::Pause(key(k), yes),
-            Ask::Listen(k, heard) => Ask::Listen(key(k), Box::new(move |h| f(heard(h)))),
+            Ask::Listen(k, clear, heard) => Ask::Listen(key(k), clear, Box::new(move |h| f(heard(h)))),
         }
     }
 }
@@ -275,10 +275,10 @@ impl<M> Sounds<M> {
                     self.todo.push(SoundDo::Pause(key, yes));
                 }
             }
-            Ask::Listen(key, hears) => {
+            Ask::Listen(key, clear, hears) => {
                 self.stop(&key);
                 self.live.push((id, key.clone(), Live::Listens(hears)));
-                self.todo.push(SoundDo::Listen(id, key));
+                self.todo.push(SoundDo::Listen(id, key, clear));
             }
         }
     }
@@ -340,7 +340,14 @@ impl<M: Send + 'static> Cx<M> {
     ///
     /// It needs the `sound` feature. On macOS a packaged app has to say why it listens: `microphone` in its `Cargo.toml`.
     pub fn listen(&mut self, key: impl Into<String>, heard: impl Fn(Heard) -> M + 'static) {
-        self.later.push(Later::Sound(Ask::Listen(key.into(), Box::new(heard))));
+        self.later.push(Later::Sound(Ask::Listen(key.into(), false, Box::new(heard))));
+    }
+
+    /// The same as [`listen`](Self::listen) for talking with someone: what the app plays meanwhile is taken out of what it
+    /// hears, and so is steady noise. Without headphones the app would hear itself speak otherwise. It takes a second or two
+    /// of playing to learn the room. For music, or whatever is to be kept as it sounds, use `listen`.
+    pub fn converse(&mut self, key: impl Into<String>, heard: impl Fn(Heard) -> M + 'static) {
+        self.later.push(Later::Sound(Ask::Listen(key.into(), true, Box::new(heard))));
     }
 }
 

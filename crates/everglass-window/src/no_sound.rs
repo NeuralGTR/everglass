@@ -12,7 +12,7 @@ impl Sounds {
     /// Tells the app that there is no sound.
     pub fn follow(&mut self, app: &mut dyn Drive) {
         for what in app.take_sounds() {
-            if let SoundDo::Play(id, ..) | SoundDo::Listen(id, _) = what {
+            if let SoundDo::Play(id, ..) | SoundDo::Listen(id, ..) = what {
                 app.sound_told(id, SoundTold::Failed("This app was built without the feature `sound`".into()));
             }
         }

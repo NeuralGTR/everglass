@@ -15,7 +15,7 @@ type Hearsay = Receiver<(u64, SoundTold)>;
 enum To {
     Do(SoundDo),
     /// The user answered whether the app may listen.
-    Allowed(u64, String, bool),
+    Allowed(u64, String, bool, bool),
     /// The loudspeaker had nothing to play for a while.
     Idle,
     /// The loudspeaker went away.
@@ -43,7 +43,10 @@ impl Sounds {
             let (to, _) = self.thread.get_or_insert_with(|| {
                 let ((to, todo), (tell, told)) = (channel(), channel());
                 let (again, wake) = (to.clone(), self.wake.clone());
-                std::thread::spawn(move || Desk { to: again, tell, wake, mix: Arc::default(), speaker: None, ears: Vec::new() }.run(&todo));
+                std::thread::spawn(move || {
+                    Desk { to: again, tell, wake, mix: Arc::default(), speaker: None, ears: Vec::new(), played: Default::default() }
+                        .run(&todo)
+                });
                 (to, told)
             });
             // The thread runs as long as the app.
@@ -127,6 +130,8 @@ struct Desk {
     speaker: Option<Stream>,
     /// Each microphone that is on or waits for the user, with its number and key.
     ears: Vec<(u64, String, Option<Stream>)>,
+    /// What the loudspeaker played, for a microphone that is not to hear it.
+    played: crate::echo::Shared,
 }
 
 impl Desk {
@@ -154,20 +159,20 @@ impl Desk {
                     lock(&self.mix).voices.retain(|v| v.key != key);
                     self.ears.retain(|e| e.1 != key);
                 }
-                To::Do(SoundDo::Listen(id, key)) => {
+                To::Do(SoundDo::Listen(id, key, clear)) => {
                     self.ears.push((id, key.clone(), None));
                     let to = self.to.clone();
                     // Whoever is gone by then doesn't need the answer.
-                    match allow(move |yes| drop(to.send(To::Allowed(id, key.clone(), yes)))) {
+                    match allow(move |yes| drop(to.send(To::Allowed(id, key.clone(), clear, yes)))) {
                         Ok(()) => {}
                         Err(why) => self.deaf(id, Heard::Failed(why)),
                     }
                 }
-                To::Allowed(id, _, false) => self.deaf(id, Heard::Refused),
-                To::Allowed(id, key, true) => {
+                To::Allowed(id, _, _, false) => self.deaf(id, Heard::Refused),
+                To::Allowed(id, key, clear, true) => {
                     // The app may have stopped it while the user was asked.
                     if let Some(at) = self.ears.iter().position(|e| e.0 == id && e.1 == key) {
-                        match self.listen(id) {
+                        match self.listen(id, clear) {
                             Ok(ear) => self.ears[at].2 = Some(ear),
                             Err(e) if e.kind() == ErrorKind::PermissionDenied => self.deaf(id, Heard::Refused),
                             Err(e) => self.deaf(id, Heard::Failed(e.to_string())),
@@ -178,11 +183,11 @@ impl Desk {
                     let mix = lock(&self.mix);
                     if mix.quiet > 0 {
                         drop(mix);
-                        self.speaker = None;
+                        self.speak_no_more();
                     }
                 }
                 To::Gone(why) => {
-                    self.speaker = None;
+                    self.speak_no_more();
                     // Another one may be there: headphones were pulled out.
                     if !lock(&self.mix).voices.is_empty() {
                         self.speak_or(&why);
@@ -207,6 +212,11 @@ impl Desk {
         }
     }
 
+    fn speak_no_more(&mut self) {
+        self.speaker = None;
+        crate::echo::lock(&self.played).on = false;
+    }
+
     fn speak(&mut self) {
         self.speak_or("");
     }
@@ -217,7 +227,10 @@ impl Desk {
             return;
         }
         match self.speaker() {
-            Ok(s) => self.speaker = Some(s),
+            Ok(s) => {
+                self.speaker = Some(s);
+                crate::echo::lock(&self.played).on = true;
+            }
             Err(e) => {
                 let why = if before.is_empty() { e.to_string() } else { format!("{before}; {e}") };
                 let left = lock(&self.mix).all();
@@ -250,6 +263,7 @@ impl Desk {
     fn speaker_of<T: SizedSample + FromSample<f32>>(&self, device: &cpal::Device, config: StreamConfig) -> Result<Stream, cpal::Error> {
         let (mix, tell, wake, to, gone) = (self.mix.clone(), self.tell.clone(), self.wake.clone(), self.to.clone(), self.to.clone());
         let (channels, rate) = (usize::from(config.channels), config.sample_rate);
+        let played = self.played.clone();
         let mut room = Vec::new();
         let mut idle = false;
         device.build_output_stream(
@@ -261,6 +275,7 @@ impl Desk {
                 // Long enough for the last sound to come out.
                 let done = mix.quiet > rate as usize;
                 drop(mix);
+                crate::echo::lock(&played).keep(&room, channels, rate);
                 out.iter_mut().zip(&room).for_each(|(o, s)| *o = T::from_sample(*s));
                 let any = !over.is_empty();
                 over.into_iter().for_each(|id| drop(tell.send((id, SoundTold::Played))));
@@ -281,20 +296,20 @@ impl Desk {
         )
     }
 
-    fn listen(&self, id: u64) -> Result<Stream, cpal::Error> {
+    fn listen(&self, id: u64, clear: bool) -> Result<Stream, cpal::Error> {
         let device = cpal::default_host().default_input_device();
         let device = device.ok_or_else(|| cpal::Error::with_message(ErrorKind::DeviceNotAvailable, "There is no microphone"))?;
         let like = device.default_input_config()?;
         let config: StreamConfig = like.into();
         let ear = match like.sample_format() {
-            SampleFormat::F32 => self.ear_of::<f32>(&device, config, id),
-            SampleFormat::F64 => self.ear_of::<f64>(&device, config, id),
-            SampleFormat::I8 => self.ear_of::<i8>(&device, config, id),
-            SampleFormat::I16 => self.ear_of::<i16>(&device, config, id),
-            SampleFormat::I24 => self.ear_of::<cpal::I24>(&device, config, id),
-            SampleFormat::I32 => self.ear_of::<i32>(&device, config, id),
-            SampleFormat::U8 => self.ear_of::<u8>(&device, config, id),
-            SampleFormat::U16 => self.ear_of::<u16>(&device, config, id),
+            SampleFormat::F32 => self.ear_of::<f32>(&device, config, id, clear),
+            SampleFormat::F64 => self.ear_of::<f64>(&device, config, id, clear),
+            SampleFormat::I8 => self.ear_of::<i8>(&device, config, id, clear),
+            SampleFormat::I16 => self.ear_of::<i16>(&device, config, id, clear),
+            SampleFormat::I24 => self.ear_of::<cpal::I24>(&device, config, id, clear),
+            SampleFormat::I32 => self.ear_of::<i32>(&device, config, id, clear),
+            SampleFormat::U8 => self.ear_of::<u8>(&device, config, id, clear),
+            SampleFormat::U16 => self.ear_of::<u16>(&device, config, id, clear),
             other => return Err(strange(other)),
         }?;
         // Before the first sound of it can come.
@@ -303,19 +318,24 @@ impl Desk {
         Ok(ear)
     }
 
-    fn ear_of<T: SizedSample>(&self, device: &cpal::Device, config: StreamConfig, id: u64) -> Result<Stream, cpal::Error>
+    fn ear_of<T: SizedSample>(&self, device: &cpal::Device, config: StreamConfig, id: u64, clear: bool) -> Result<Stream, cpal::Error>
     where
         f32: FromSample<T>,
     {
         let (tell, wake, gone) = (self.tell.clone(), self.wake.clone(), self.to.clone());
         let (channels, rate) = (usize::from(config.channels), config.sample_rate);
         let mut heard: Vec<f32> = Vec::new();
+        let mut echo = clear.then(|| crate::echo::Echo::new(rate, self.played.clone())).flatten();
+        if clear && echo.is_none() {
+            return Err(cpal::Error::with_message(ErrorKind::UnsupportedConfig, format!("An echo can't be taken out at {rate} Hz")));
+        }
         device.build_input_stream(
             config,
             move |data: &[T], _: &_| {
                 heard.extend(data.chunks_exact(channels).map(|m| m.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32));
                 if heard.len() >= rate as usize / 20 {
-                    let piece = Sound::new(rate, 1, std::mem::take(&mut heard));
+                    let piece = std::mem::take(&mut heard);
+                    let piece = Sound::new(rate, 1, echo.as_mut().map(|e| e.take_out(&piece)).unwrap_or(piece));
                     let _ = tell.send((id, SoundTold::Heard(Heard::Sound(piece))));
                     wake();
                 }

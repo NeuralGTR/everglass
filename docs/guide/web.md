@@ -98,7 +98,16 @@ The app gets `WebEvent::Message` and answers with `cx.web(key, WebDo::Say(text))
 
 The system draws the page in front of everything the app draws. While something of the app is over it, such as a menu or a dialog, the page goes away, and its address is seen on a plain surface. It comes back as it was. A page nobody can see goes on running: take it off the screen when it should stop.
 
-On macOS the page is cut off where it scrolls out of its box. On Windows and Linux it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
+On macOS and Linux the page is cut off where it scrolls out of its box. On Windows it becomes smaller instead. Tab doesn't leave the page yet: a click does, and `cx.focus`.
+
+## Why not on Wayland
+
+A program can put a window of its own into another one with Wayland, as a subsurface, but the page has to be drawn into it by the program itself. WebKitGTK only draws into windows of GTK, and it has no call for being put into a window made by something else. Two ways are left, and neither is good enough yet:
+
+- GTK draws the page where no one sees it, and the app copies the picture into its window. GTK has no safe call for giving such a page clicks and keys, and the picture would go through the processor for each frame.
+- WPE WebKit, which is made to be drawn by others. It is another library that people would have to install, there are no safe bindings for it, and wry doesn't use it.
+
+XWayland is there on the usual desktops, so starting an app that shows pages without `WAYLAND_DISPLAY` works today.
 
 ## Agents, pictures and tests
 
@@ -110,7 +119,7 @@ They get the label and the address, not what is on the page, and no page is load
 | --- | --- |
 | macOS | WebKit, part of the system. An app in a bundle may only load `http://` addresses when its `Info.plist` allows it |
 | Windows | WebView2, part of Windows 11. A page is opened in a real window in CI: messages, refusals, its size, going away and coming back. Not yet used by hand. HTML of the app's own can be 2 MB at most |
-| Linux | WebKitGTK, with X11. The same check in CI. On Wayland the app gets `WebEvent::Failed`, unless it was started without `WAYLAND_DISPLAY`: then it runs through XWayland. While a page is on screen, the app looks after it a hundred times a second |
+| Linux | WebKitGTK, with X11. The same check in CI, which also looks at the screen: the page is cut off where it scrolls out of its box, and nothing stays where it was. On Wayland the app gets `WebEvent::Failed`, unless it was started without `WAYLAND_DISPLAY`: then it runs through XWayland. While a page is on screen, the app looks after it a hundred times a second |
 | iOS, Android | not there |
 
 Where there is none, or without the feature, the app gets `WebEvent::Failed`, and the address is seen in its place.

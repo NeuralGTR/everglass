@@ -44,6 +44,11 @@ mod none {
         pub fn busy(&self) -> bool {
             false
         }
+
+        /// Nothing was in front of the window.
+        pub fn bared(&mut self) -> bool {
+            false
+        }
     }
 }
 
@@ -171,6 +176,9 @@ mod real {
         view: WebView,
         #[cfg(target_os = "macos")]
         room: everglass_macos::Room,
+        /// The number the app's window has in X11.
+        #[cfg(target_os = "linux")]
+        around: u32,
         page: Page,
         kind: (Profile, bool),
         at: WebAt,
@@ -193,6 +201,8 @@ mod real {
         shown: Vec<Shown>,
         /// Elements whose view can't be made, so that it isn't tried again and again.
         failed: Vec<u64>,
+        /// Where pages were seen when it was last asked.
+        lay: Vec<Rect>,
     }
 
     impl Webs {
@@ -249,6 +259,19 @@ mod real {
         /// Whether the pages need a look every few milliseconds: on Linux they have a loop of their own.
         pub fn busy(&self) -> bool {
             cfg!(target_os = "linux") && !self.shown.is_empty()
+        }
+
+        /// Whether a page left a place since the last time, and what the window showed there is gone. X11 keeps nothing of
+        /// what is behind a window, and doesn't say that it has to be drawn again.
+        pub fn bared(&mut self) -> bool {
+            let lie: Vec<Rect> = self.shown.iter().filter(|s| s.visible).filter_map(|s| Some(s.placed?.1)).collect();
+            let left = self.lay.iter().any(|was| !lie.contains(was));
+            self.lay = lie;
+            #[cfg(target_os = "linux")]
+            if left {
+                linux::settle();
+            }
+            left && cfg!(target_os = "linux")
         }
     }
 
@@ -349,6 +372,8 @@ mod real {
                 view,
                 #[cfg(target_os = "macos")]
                 room,
+                #[cfg(target_os = "linux")]
+                around: linux::number(window),
                 page: w.web.page.clone(),
                 kind: (w.web.profile.clone(), w.web.messages),
                 at: WebAt::default(),
@@ -414,12 +439,21 @@ mod real {
             _ = self.view.set_bounds(bounds(place - seen.origin().to_vec2()));
         }
 
-        /// Without a box that cuts it off, the page gets the part that can be seen.
-        #[cfg(not(target_os = "macos"))]
-        fn put(&self, _: Rect, seen: Rect) {
+        /// The view has a window of the system's for itself, in the app's. Its shape is the part that can be seen: nothing is
+        /// drawn or pressed outside of it.
+        #[cfg(target_os = "linux")]
+        fn put(&self, place: Rect, seen: Rect) {
+            use gtk::prelude::WidgetExt;
+            let page = wry::WebViewExtUnix::webview(&self.view);
             // GTK lays the page out again when it is shown, in the size it asks for.
-            #[cfg(target_os = "linux")]
-            gtk::prelude::WidgetExt::set_size_request(&wry::WebViewExtUnix::webview(&self.view), seen.width() as i32, seen.height() as i32);
+            page.set_size_request(place.width() as i32, place.height() as i32);
+            _ = self.view.set_bounds(bounds(place));
+            linux::cut(&page, self.around, (seen != place).then(|| seen - place.origin().to_vec2()));
+        }
+
+        /// Without a box that cuts it off, the page gets the part that can be seen.
+        #[cfg(target_os = "windows")]
+        fn put(&self, _: Rect, seen: Rect) {
             _ = self.view.set_bounds(bounds(seen));
         }
 
@@ -558,8 +592,14 @@ mod real {
     mod linux {
         use std::cell::Cell;
 
-        use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+        use everglass_core::Rect;
+        use gtk::prelude::{Cast, WidgetExt};
+        use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
+        use x11rb::connection::Connection;
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, Rectangle};
+        use x11rb::rust_connection::RustConnection;
 
         thread_local!(static STARTED: Cell<bool> = const { Cell::new(false) });
 
@@ -577,6 +617,63 @@ mod real {
             let own = display.display.map_or(0, |d| d.as_ptr() as usize);
             winit::platform::x11::register_xlib_error_hook(Box::new(move |from, _| from as usize != own));
             Ok(())
+        }
+
+        /// The number of the app's window.
+        pub fn number(window: &Window) -> u32 {
+            match window.window_handle().map(|h| h.as_raw()) {
+                Ok(RawWindowHandle::Xlib(w)) => w.window as u32,
+                _ => 0,
+            }
+        }
+
+        /// Leaves of a page only this part, or all of it. Nothing is drawn or pressed outside of that. GDK has a call for it
+        /// too, but that did nothing for a window that was made by someone else, as this one is.
+        pub fn cut(page: &impl WidgetExt, around: u32, seen: Option<Rect>) {
+            let scale = f64::from(page.scale_factor());
+            let Some(own) = page.window().and_then(|w| w.downcast::<gdkx11::X11Window>().ok()) else { return };
+            // What GTK has asked for so far has to have happened.
+            page.display().sync();
+            // Without an answer the page stays whole.
+            let _ = shape(own.xid() as u32, around, seen.map(|r| r.scale_from_origin(scale)));
+        }
+
+        fn shape(page: u32, around: u32, seen: Option<Rect>) -> Result<(), Box<dyn std::error::Error>> {
+            thread_local!(static X: std::cell::OnceCell<RustConnection> = const { std::cell::OnceCell::new() });
+            X.with(|x| {
+                if x.get().is_none() {
+                    let _ = x.set(x11rb::connect(None)?.0);
+                }
+                let x = x.get().ok_or("There is no connection.")?;
+                // The one that lies in the app's window, with everything else of the page inside.
+                let mut own = page;
+                loop {
+                    let tree = x.query_tree(own)?.reply()?;
+                    if tree.parent == around {
+                        break;
+                    }
+                    if tree.parent == tree.root || tree.parent == 0 {
+                        return Err("The page isn't in the app's window.".into());
+                    }
+                    own = tree.parent;
+                }
+                let (x0, y0, x1, y1) = seen.map_or((0.0, 0.0, 0.0, 0.0), |r| (r.x0, r.y0, r.x1, r.y1));
+                let part = Rectangle { x: x0 as i16, y: y0 as i16, width: (x1 - x0) as u16, height: (y1 - y0) as u16 };
+                for kind in [SK::BOUNDING, SK::INPUT] {
+                    match seen {
+                        Some(_) => x.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, own, 0, 0, &[part])?.check()?,
+                        None => x.shape_mask(SO::SET, kind, own, 0, 0, x11rb::NONE)?.check()?,
+                    }
+                }
+                Ok(x.flush()?)
+            })
+        }
+
+        /// Waits until X11 has done all that GTK has asked for.
+        pub fn settle() {
+            if let Some(d) = gtk::gdk::Display::default() {
+                d.sync();
+            }
         }
 
         /// Lets GTK do what is waiting.

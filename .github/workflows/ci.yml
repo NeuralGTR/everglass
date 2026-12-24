@@ -91,10 +91,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio
+          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick
           cargo clippy -p browser --features web --all-targets --locked -- -D warnings
           cargo build -p browser --features web --bin pages --locked
-          xvfb-run -a target/debug/pages
+          .github/scripts/cut.sh target/debug/pages
           cargo build -p gallery --bin windows --locked
           xvfb-run -a target/debug/windows
           # A loudspeaker that no one hears, and a microphone that hears what it plays.

@@ -2,6 +2,8 @@
 #![warn(missing_docs)]
 
 mod desktop;
+#[cfg(feature = "sound")]
+mod echo;
 mod gpu;
 mod one;
 #[cfg(feature = "sound")]
@@ -884,6 +886,10 @@ impl ApplicationHandler<Event> for Shell {
         let mut told = false;
         for o in &mut self.open {
             told |= o.webs.follow(&mut *o.app, &o.window);
+            if o.webs.bared() {
+                o.owed = true;
+                o.shown.clear();
+            }
         }
         if told {
             self.follow(events);

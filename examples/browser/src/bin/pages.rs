@@ -3,8 +3,9 @@
 
 use everglass::prelude::*;
 
-const HTML: &str = r##"<title>A page</title><body><script>
+const HTML: &str = r##"<title>A page</title><body style="background: linear-gradient(red 50%, blue 50%)"><script>
 addEventListener("everglass", e => {
+  if (e.detail == "size?") return window.ipc.postMessage("now " + innerWidth + "x" + innerHeight);
   window.ipc.postMessage("heard " + e.detail);
   window.open("https://window.example/");
   setTimeout(() => location.href = "https://elsewhere.example/", 100);
@@ -15,18 +16,21 @@ size();
 </script>"##;
 
 /// What has to happen.
-const WANTED: [&str; 7] = ["title", "loaded", "size", "heard", "window", "refused", "again"];
+const WANTED: [&str; 8] = ["title", "loaded", "size", "heard", "window", "refused", "again", "cut off"];
 
 #[derive(Default)]
 struct Pages {
     seen: Vec<&'static str>,
     covered: bool,
+    /// Half of the page is outside of the box it is in.
+    pushed: bool,
 }
 
 #[derive(Clone)]
 enum Msg {
     Page(WebEvent),
     Uncover,
+    Measure,
     Late,
 }
 
@@ -48,6 +52,7 @@ impl App for Pages {
                 self.covered = false;
                 return cx.web("page", WebDo::Say("again".into()));
             }
+            Msg::Measure => return cx.web("page", WebDo::Say("size?".into())),
             Msg::Page(e) => {
                 println!("{e:?}");
                 match e {
@@ -58,7 +63,14 @@ impl App for Pages {
                     }
                     WebEvent::Message { text, .. } if text == "size 400x300" => "size",
                     WebEvent::Message { text, .. } if text == "heard \"<ü>\"" => "heard",
-                    WebEvent::Message { text, .. } if text == "heard again" => "again",
+                    WebEvent::Message { text, .. } if text == "heard again" => {
+                        self.pushed = true;
+                        cx.reveal("end");
+                        cx.after(1.0, Msg::Measure);
+                        "again"
+                    }
+                    // Windows can't cut it off yet, so there it is smaller.
+                    WebEvent::Message { text, .. } if text == (if cfg!(windows) { "now 400x150" } else { "now 400x300" }) => "cut off",
                     WebEvent::Window(url) if url == "https://window.example/" => "window",
                     WebEvent::Refused(WebAsk::Go(url)) if url == "https://elsewhere.example/" && !self.seen.contains(&"refused") => {
                         // The page goes away behind something and comes back as it was.
@@ -84,7 +96,10 @@ impl App for Pages {
     fn view(&self, env: &Env) -> El<Msg> {
         let page = web(Web::html(HTML).messages()).key("page").label("Page").size(400.0, 300.0).on_web(Msg::Page);
         let cover = self.covered.then(|| text("In front").absolute(Some(20.0), None, None, Some(20.0)).p(8.0).fill(env.theme.raised));
-        stack().fill(env.theme.background).child(col().p(40.0).child(page)).maybe(cover)
+        // Scrolled to its end, the upper half of the page is outside.
+        let end = col().key("end").w(400.0).h(10.0).fixed();
+        let cut = col().key("box").w(400.0).h(if self.pushed { 160.0 } else { 300.0 }).scroll().child(page.fixed()).child(end);
+        stack().fill(env.theme.background).child(col().p(40.0).child(cut)).maybe(cover)
     }
 
     fn first_window(&self) -> Window {
