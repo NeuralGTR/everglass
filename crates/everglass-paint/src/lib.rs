@@ -30,6 +30,15 @@ fn gradient(rect: Rect, angle: f64, stops: &[(f32, everglass_core::Color)]) -> G
     g
 }
 
+/// A line in pieces, as many as go around the shape without a rest.
+fn dashes(line: Stroke, dash: Option<(f64, f64)>, around: &kurbo::BezPath) -> Stroke {
+    let Some((piece, gap)) = dash.filter(|(p, g)| *p > 0.0 && *g > 0.0) else { return line };
+    let long = kurbo::Shape::perimeter(around, 0.1);
+    let fit = long / (long / (piece + gap)).round().max(1.0) / (piece + gap);
+    // The first begins in the middle of a piece, so that corners look alike.
+    line.with_caps(kurbo::Cap::Butt).with_dashes(piece * fit / 2.0, [piece * fit, gap * fit])
+}
+
 /// How the pushes that are open at a point have to be undone.
 #[derive(Clone, Copy)]
 enum Open {
@@ -65,14 +74,15 @@ macro_rules! painter {
                             }
                             if round(radius) { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
                         }
-                        Op::Stroke { rect, radius, width, color } => {
+                        Op::Stroke { rect, radius, width, color, dash } => {
                             scene.set_paint(*color);
-                            scene.set_stroke(Stroke::new(*width));
                             // Inside the box, as its layout counts it.
-                            scene.stroke_path(&rounded(rect.inset(-width / 2.0), {
+                            let line = rounded(rect.inset(-width / 2.0), {
                                 let less = |r: f64| (r - width / 2.0).max(0.0);
                                 RoundedRectRadii::new(less(radius.top_left), less(radius.top_right), less(radius.bottom_right), less(radius.bottom_left))
-                            }));
+                            });
+                            scene.set_stroke(dashes(Stroke::new(*width), *dash, &line));
+                            scene.stroke_path(&line);
                         }
                         Op::Shadow { rect, radius, blur, color } => {
                             scene.set_paint(*color);
@@ -310,6 +320,30 @@ mod tests {
                 assert_eq!(a, b, "at {x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn a_dashed_border_closes_evenly() {
+        let edge = |dash| {
+            let rect = Rect::new(5.0, 5.0, 75.0, 35.0);
+            let p = draw(&vec![
+                Op::Fill { rect: Rect::new(0.0, 0.0, 80.0, 40.0), radius: 0.0.into(), paint: Paint::Solid(Color::WHITE) },
+                Op::Stroke { rect, radius: 0.0.into(), width: 2.0, color: Color::BLACK, dash },
+            ]);
+            // Once around, in the middle of the line, clockwise from the upper left corner.
+            let top = (6..74).map(|x| (x, 5)).chain((6..34).map(|y| (74, y)));
+            let all = top.chain((6..74).rev().map(|x| (x, 34))).chain((6..34).rev().map(|y| (5, y)));
+            all.map(|(x, y): (usize, usize)| p[y * 80 + x][0] < 128).collect::<Vec<_>>()
+        };
+        assert!(edge(None).iter().all(|on| *on));
+        let dashed = edge(Some((7.0, 4.0)));
+        // The middle of the line is 192 long: 17 pieces with their gaps.
+        let begins = (0..dashed.len()).filter(|i| dashed[*i] && !dashed[(*i + dashed.len() - 1) % dashed.len()]).count();
+        assert_eq!(begins, 17);
+        let share = dashed.iter().filter(|on| **on).count() as f64 / dashed.len() as f64;
+        assert!((0.55..0.72).contains(&share), "{share}");
+        // Nothing to divide by.
+        assert!(edge(Some((0.0, 0.0))).iter().all(|on| *on));
     }
 
     /// Nothing but `0` drawn in black on white, in a window of 200 by 60.

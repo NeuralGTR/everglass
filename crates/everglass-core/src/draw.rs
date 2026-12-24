@@ -92,6 +92,8 @@ pub enum Op {
         width: f64,
         /// The colour of the line.
         color: Color,
+        /// How long its pieces are and the gaps between them, when it is dashed.
+        dash: Option<(f64, f64)>,
     },
     /// A blurred shape behind a box.
     Shadow {
@@ -247,7 +249,7 @@ impl Words {
         for (b, chip) in self.chips() {
             c.push(fill(b, f64::from(chip.radius), paint(chip.fill)));
             if let Some(edge) = chip.edge {
-                c.push(Op::Stroke { rect: b, radius: f64::from(chip.radius).into(), width: 1.0, color: paint(edge) });
+                c.push(Op::Stroke { rect: b, radius: f64::from(chip.radius).into(), width: 1.0, color: paint(edge), dash: None });
             }
         }
         let waves = self.waves();

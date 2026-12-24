@@ -299,7 +299,13 @@ impl<A: App> Runtime<A> {
         if let Some(n) = over.map(|i| &self.nodes[i]).filter(|n| n.el.on_carry.is_none()) {
             c.push(Op::PushClip { rect: n.clip, radius: 0.0.into() });
             let rect = n.rect.inflate(-1.0, -1.0);
-            c.push(Op::Stroke { rect, radius: n.el.look.radii(self.env.right_to_left), width: 2.0, color: self.env.theme.accent });
+            c.push(Op::Stroke {
+                rect,
+                radius: n.el.look.radii(self.env.right_to_left),
+                width: 2.0,
+                color: self.env.theme.accent,
+                dash: None,
+            });
             c.push(Op::Pop);
         }
         let mut by = k.at - k.from;

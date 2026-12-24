@@ -141,7 +141,7 @@ pub(crate) struct State {
     pub web: Option<crate::WebAt>,
     pub hovered: bool,
     /// Where it was last told that the pointer is over it.
-    pub pointed: Option<Point>,
+    pub pointed: Option<(Point, Size)>,
     /// How many letters it was last told fit in it.
     letters: Option<(usize, usize)>,
     pub edit: Seldom<Edit>,
@@ -732,6 +732,7 @@ impl<A: App> Runtime<A> {
             self.follow_rows();
             self.follow_active();
             self.tell_rows();
+            self.tell_sizes();
         }
     }
 
@@ -2449,9 +2450,9 @@ impl<A: App> Runtime<A> {
             c.push(Op::PushMove(about(rect.center(), scale)));
             open += 1;
         }
-        // Glass has to see what is behind it, so it is drawn before its element fades.
+        // Glass has to see what is behind it, so it is drawn before its element fades, and blurs less while that fades.
         if let Some(blur) = look.glass {
-            c.push(Op::Glass { rect, radius: radii, blur });
+            c.push(Op::Glass { rect, radius: radii, blur: blur * f64::from(opacity) });
         }
         if opacity < 1.0 {
             c.push(Op::PushOpacity(opacity));
@@ -2475,7 +2476,7 @@ impl<A: App> Runtime<A> {
             c.push(Op::Fill { rect, radius: radii, paint: paint.clone() });
         }
         if let Some((w, color)) = look.border {
-            c.push(Op::Stroke { rect, radius: radii, width: f64::from(w), color });
+            c.push(Op::Stroke { rect, radius: radii, width: f64::from(w), color, dash: look.dash });
         }
         for (side, w, color) in &look.edges {
             let w = f64::from(*w);
@@ -2653,7 +2654,7 @@ impl<A: App> Runtime<A> {
         }
         if self.focus_shown {
             let ring = |c: &mut Drawing, r: Rect, radius: RoundedRectRadii| {
-                c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent })
+                c.push(Op::Stroke { rect: r, radius, width: 2.0, color: theme.accent, dash: None })
             };
             // Tabs have the keyboard as one, and show which of them is on.
             let tabs = self.focused == Some(n.id) && n.el.role == Some(Role::TabList);
@@ -2690,7 +2691,7 @@ impl<A: App> Runtime<A> {
         let (rect, info) = (self.nodes[i].rect, self.info(i));
         let mark = Color::from_rgba8(230, 60, 160, 255);
         fill_with(c, rect, 0.0, mark.with_alpha(0.12));
-        c.push(Op::Stroke { rect, radius: 0.0.into(), width: 1.0, color: mark });
+        c.push(Op::Stroke { rect, radius: 0.0.into(), width: 1.0, color: mark, dash: None });
         let words = vec![Span::new(format!("{info}\n{}", info.source))];
         let look = crate::el::text::<()>("").font_size(12.0).look.clone();
         let ask = Ask { spans: Cow::Owned(words), look: &look, color: Color::WHITE, scale: 1.0, link: Color::WHITE, right: false };

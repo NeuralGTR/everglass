@@ -395,6 +395,8 @@ pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
 }
 
 type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
+type OnPoint<M> = Rc<dyn Fn(Option<(Point, kurbo::Size)>) -> M>;
+
 type OnRows<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
 type Takes<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
 type OnCarry<M> = Rc<dyn Fn(Option<&Carried>) -> M>;
@@ -483,6 +485,8 @@ pub(crate) struct Look {
     pub hover_fill: Option<Color>,
     pub press_fill: Option<Color>,
     pub border: Option<(f32, Color)>,
+    /// How long the pieces of the border are, and the gaps between them.
+    pub dash: Option<(f64, f64)>,
     pub radius: f64,
     /// Its own for each corner, from the upper one at the start of a line, going round.
     pub corners: Option<[f64; 4]>,
@@ -730,7 +734,7 @@ pub struct More<M> {
     pub(crate) tooltip: Option<String>,
     pub(crate) on_link: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) on_hover: Option<Rc<dyn Fn(bool) -> M>>,
-    pub(crate) on_point: Option<Rc<dyn Fn(Option<Point>) -> M>>,
+    pub(crate) on_point: Option<OnPoint<M>>,
     pub(crate) outside: Option<M>,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) on_drop: Option<Rc<dyn Fn(Vec<PathBuf>) -> M>>,
@@ -781,6 +785,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             hover_fill: None,
             press_fill: None,
             border: None,
+            dash: None,
             radius: 0.0,
             corners: None,
             edges: Vec::new(),
@@ -1270,6 +1275,12 @@ impl<M> El<M> {
         self.style.border = Rect::length(width);
         self
     }
+    /// Makes its [`border`](Self::border) one of pieces this long with gaps this long, as around a place to drop files. They
+    /// are made to fit, so that the line closes evenly.
+    pub fn dashed(mut self, piece: f64, gap: f64) -> Self {
+        self.look.dash = Some((piece, gap));
+        self
+    }
     /// How round its corners are.
     pub fn radius(mut self, r: f64) -> Self {
         self.look.radius = r;
@@ -1554,7 +1565,8 @@ impl<M> El<M> {
         self.look.paint = Some(Paint::Linear { angle, stops: stops.into_iter().collect() });
         self
     }
-    /// Blurs what is behind it, like frosted glass. Give it a fill that can be seen through.
+    /// Blurs what is behind it, like frosted glass. Give it a fill that can be seen through. On [`ui::dialog`](crate::ui::dialog)
+    /// it blurs the whole app behind the dialog. Twice the number that `blur()` has in CSS looks the same.
     pub fn glass(mut self, blur: f64) -> Self {
         self.look.glass = Some(blur);
         self
@@ -1673,7 +1685,11 @@ impl<M> El<M> {
     /// Where the pointer is over it as it moves, and `None` once it left. In logical pixels from the upper left corner
     /// inside its padding, which are the places a [`canvas`] draws at. For what a chart shows about the bar under the
     /// pointer. Not everyone has a pointer: say the same in its label, or beside it.
-    pub fn on_point(mut self, f: impl Fn(Option<Point>) -> M + 'static) -> Self {
+    pub fn on_point(self, f: impl Fn(Option<Point>) -> M + 'static) -> Self {
+        self.on_point_in(move |at| f(at.map(|(p, _)| p)))
+    }
+    /// The same with how large it is inside its padding, for a chart that has to know which part of it is meant.
+    pub fn on_point_in(mut self, f: impl Fn(Option<(Point, kurbo::Size)>) -> M + 'static) -> Self {
         self.on_point = Some(Rc::new(f));
         self
     }
@@ -1883,7 +1899,7 @@ impl<M> El<M> {
             });
             let on_point = m.on_point.map(|g| {
                 let f = f.clone();
-                Rc::new(move |v| f(g(v))) as Rc<dyn Fn(Option<Point>) -> N>
+                Rc::new(move |v| f(g(v))) as OnPoint<N>
             });
             let on_drag = m.on_drag.map(|g| {
                 let f = f.clone();

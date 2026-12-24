@@ -305,13 +305,32 @@ impl<A: App> Runtime<A> {
         told.into_iter().for_each(|m| self.send(m));
     }
 
+    /// Something changed its size under the pointer, which stayed where it is.
+    pub(crate) fn tell_sizes(&mut self) {
+        let mut told = Vec::new();
+        for n in &self.nodes {
+            let Some(f) = &n.el.on_point else { continue };
+            let size = crate::runtime::inner(n).size();
+            if let Some((_, was)) = self.states.get_mut(&n.id).and_then(|s| s.pointed.as_mut())
+                && *was != size
+            {
+                *was = size;
+                told.extend(self.states.get(&n.id).map(|s| f(s.pointed)));
+            }
+        }
+        told.into_iter().for_each(|m| self.send(m));
+    }
+
     /// Tells who asked where the pointer is over them.
     pub(crate) fn tell_points(&mut self) {
         let mut told = Vec::new();
         for i in 0..self.nodes.len() {
             let Some(f) = self.nodes[i].el.on_point.clone() else { continue };
             let id = self.nodes[i].id;
-            let at = self.pointer.filter(|_| self.hover_within(id)).map(|p| p - crate::runtime::inner(&self.nodes[i]).origin().to_vec2());
+            let at = self.pointer.filter(|_| self.hover_within(id)).map(|p| {
+                let inside = crate::runtime::inner(&self.nodes[i]);
+                (p - inside.origin().to_vec2(), inside.size())
+            });
             if let Some(s) = self.states.get_mut(&id)
                 && s.pointed != at
             {
