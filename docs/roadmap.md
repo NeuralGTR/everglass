@@ -13,7 +13,8 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] The middle mouse button, `on_middle_press`, and parts that stay in sight while columns go by, `stays_at_start`.
 - [ ] **Web pages that can be steered**, on macOS done, on Linux all but presses and keys, on Windows still to do: a script with its answer, apart from the page's own; a picture of the page; presses and typing that the page takes for real; all of it also for a page nobody sees.
 - [ ] **Web pages as in a browser**, there but for Windows and for muting on macOS, which has no call for it: stopping, zoom, finding words, muting, the app's own files as a page, a script before the page's own.
-- [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: WebRTC, looking up names ahead, connecting ahead. Which part of a page wants to go somewhere, and why an address couldn't be reached.
+- [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: done on macOS and Linux, on Windows still to do.
+- [ ] **Why a page isn't there**: which part of a page wants to go somewhere, and why an address couldn't be reached.
 - [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
 - [ ] **Web pages with the user's own things**: putting cookies into a kept profile, and adding, listing, turning off and removing extensions, on the systems whose web view has them.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.

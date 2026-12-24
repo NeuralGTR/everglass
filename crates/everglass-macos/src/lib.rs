@@ -19,6 +19,8 @@ pub use page::Tap;
 mod room;
 #[cfg(feature = "web")]
 pub use room::{Edit, Room};
+#[cfg(feature = "web")]
+mod through;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;

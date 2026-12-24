@@ -1,0 +1,280 @@
+//! Opens a page through a proxy that wants a name and a password, and lets it try each way around it. Everything it asks for
+//! has to arrive at the proxy, and nothing at the servers it really asks for, which are on this computer. Ends with an error
+//! otherwise. CI runs it on each system.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use everglass::prelude::*;
+
+/// `app` and `p:ss word`, as a proxy gets them.
+const SIGNED: &str = "Basic YXBwOnA6c3Mgd29yZA==";
+
+/// What is at the top of the page, which is at a name that nobody but the proxy knows.
+const TOP: &str = r#"<!doctype html><title>Begun</title><body><script>
+const quiet = f => { try { return f(); } catch (e) { return String(e).slice(0, 60); } };
+</script>"#;
+
+/// Each way to ask an address for something.
+const WAYS: &str = r#"<link rel="preconnect" href="http://AT">
+<link rel="dns-prefetch" href="http://AT">
+<link rel="prefetch" href="http://AT/prefetch-N">
+<link rel="stylesheet" href="http://AT/style-N">
+<iframe src="http://AT/frame-N"></iframe>
+<iframe src="/redirect-N"></iframe>
+<img src="http://AT/picture-N">
+<video src="http://AT/film-N" preload="auto"></video>
+<video src="/list-N.m3u8" preload="auto" muted autoplay></video>
+<script>{
+  fetch("http://AT/fetch-N", { mode: "no-cors" }).catch(() => {});
+  quiet(() => navigator.sendBeacon("http://AT/beacon-N", "x"));
+  quiet(() => new WebSocket("ws://AT/socket-N"));
+  quiet(() => new EventSource("http://AT/events-N"));
+  quiet(() => new WebTransport("https://AT/transport-N").ready.catch(() => {}));
+  const work = "fetch('http://AT/worker-N', { mode: 'no-cors' }).catch(() => {});";
+  quiet(() => new Worker(URL.createObjectURL(new Blob([work]))));
+  const call = w => quiet(() => {
+    const c = new w.RTCPeerConnection({ iceServers: [
+      { urls: "stun:AT" },
+      { urls: ["turn:AT?transport=udp", "turn:AT?transport=tcp"], username: "a", credential: "b" },
+    ] });
+    c.createDataChannel("x");
+    c.createOffer().then(o => c.setLocalDescription(o));
+    return "it can call";
+  });
+  const inner = document.body.appendChild(document.createElement("iframe"));
+  window.calls = call(window) + ", in a frame: " + call(inner.contentWindow) + ", " + typeof WebTransport;
+}</script>"#;
+
+const END: &str = r#"<script>setTimeout(() => { document.title = "Ended: " + calls; }, 6000);</script>"#;
+
+/// What has to come to the proxy at least, for each address that the system gives it.
+const COME: [&str; 10] = ["style", "frame", "redirected", "picture", "film", "fetch", "beacon", "socket", "events", "worker"];
+
+/// Where it is asked for: a name that is nowhere, one that is this computer, and all that this computer is called besides.
+fn places() -> Vec<String> {
+    let name = std::process::Command::new("hostname").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    // Nothing is sent: this only asks which way it would go.
+    let own = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|()| s.local_addr()));
+    let mut all = vec!["other.test".to_owned(), name.ok().filter(|n| !n.is_empty()).unwrap_or("another.test".into())];
+    all.extend(["localhost", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]"].map(String::from));
+    if let Ok(own) = own {
+        all.extend([own.ip().to_string(), format!("[::ffff:{}]", own.ip())]);
+    }
+    all
+}
+
+/// How many of these the system sends through a proxy. On macOS those of this computer never go, and are blocked instead.
+fn sent() -> usize {
+    if cfg!(target_os = "macos") { 2 } else { places().len() }
+}
+
+#[derive(Default)]
+struct Seen {
+    /// What came to the proxy with the password.
+    asked: Vec<String>,
+    /// What came past it.
+    past: Vec<String>,
+}
+
+type Notes = Arc<Mutex<Seen>>;
+
+fn note(notes: &Notes, f: impl FnOnce(&mut Seen)) {
+    f(&mut notes.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
+/// The lines before the body of what is asked, or nothing when it ends before.
+fn head(from: &mut TcpStream) -> Option<String> {
+    let mut all = Vec::new();
+    let mut one = [0];
+    while !all.ends_with(b"\r\n\r\n") {
+        if all.len() > 65_536 || from.read(&mut one).ok()? == 0 {
+            return None;
+        }
+        all.push(one[0]);
+    }
+    String::from_utf8(all).ok()
+}
+
+fn answer(to: &mut TcpStream, status: &str, more: &str, body: &str) -> Option<()> {
+    let kind = if more.contains("Content-Type") { "" } else { "Content-Type: text/html\r\n" };
+    let text = format!("HTTP/1.1 {status}\r\n{kind}Content-Length: {}\r\n{more}\r\n{body}", body.len());
+    to.write_all(text.as_bytes()).ok()
+}
+
+/// Is the proxy and the whole web behind it.
+fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
+    let mut tunnel = None;
+    loop {
+        let asked = head(&mut c)?;
+        let mut words = asked.split_whitespace();
+        let (method, at) = (words.next()?, words.next()?);
+        if tunnel.is_none() {
+            let signed =
+                asked.lines().filter_map(|l| l.split_once(": ")).any(|(k, v)| k.eq_ignore_ascii_case("proxy-authorization") && v == SIGNED);
+            if !signed {
+                answer(&mut c, "407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"test\"\r\n", "")?;
+                continue;
+            }
+            if method == "CONNECT" {
+                c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").ok()?;
+                tunnel = Some(format!("http://{at}"));
+                continue;
+            }
+        }
+        let address = tunnel.clone().unwrap_or_default() + at;
+        note(notes, |s| s.asked.push(address.clone()));
+        let path = address.split('/').skip(3).collect::<Vec<_>>().join("/");
+        let place = |n: &str| Some(format!("{}:{trap}", places().get(n.parse::<usize>().ok()?)?));
+        match path.split_once('-').unwrap_or((&path, "")) {
+            ("", _) => {
+                let ways: String = (places().iter().enumerate())
+                    .map(|(n, p)| WAYS.replace("AT", &format!("{p}:{trap}")).replace("-N", &format!("-{n}")))
+                    .collect();
+                answer(&mut c, "200 OK", "", &format!("{TOP}{ways}{END}"))?;
+            }
+            ("redirect", n) => answer(&mut c, "302 Found", &format!("Location: http://{}/redirected-{n}\r\n", place(n)?), "")?,
+            // A film in pieces, which the system may fetch by itself.
+            ("list", n) => {
+                let n = n.trim_end_matches(".m3u8");
+                let list = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n";
+                let list = format!("{list}http://{}/piece-{n}.ts\n#EXT-X-ENDLIST\n", place(n)?);
+                answer(&mut c, "200 OK", "Content-Type: application/vnd.apple.mpegurl\r\n", &list)?;
+            }
+            // What would hold a connection open ends here.
+            ("socket" | "events" | "film", _) => return None,
+            _ => answer(&mut c, "200 OK", "", "")?,
+        }
+    }
+}
+
+/// Opens the proxy, and the servers that nothing may reach. Gives their ports.
+fn open(notes: &Notes) -> std::io::Result<(u16, u16)> {
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = proxy.local_addr()?.port();
+    let trap = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    let at = trap.local_addr()?.port();
+    let mut traps = vec![trap];
+    traps.extend(TcpListener::bind((Ipv6Addr::UNSPECIFIED, at)));
+    for t in traps {
+        let notes = notes.clone();
+        std::thread::spawn(move || {
+            for mut c in t.incoming().flatten() {
+                _ = c.set_read_timeout(Some(Duration::from_millis(500)));
+                let what = head(&mut c).and_then(|h| Some(h.lines().next()?.to_owned())).unwrap_or("a connection".into());
+                note(&notes, |s| s.past.push(what));
+            }
+        });
+    }
+    let calls = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, at)))?;
+    let seen = notes.clone();
+    std::thread::spawn(move || {
+        while let Ok((many, _)) = calls.recv_from(&mut [0; 2048]) {
+            note(&seen, |s| s.past.push(format!("a call of {many} bytes")));
+        }
+    });
+    let notes = notes.clone();
+    std::thread::spawn(move || {
+        for c in proxy.incoming().flatten() {
+            let notes = notes.clone();
+            std::thread::spawn(move || stands_in(c, at, &notes));
+        }
+    });
+    Ok((port, at))
+}
+
+struct Page {
+    port: u16,
+    notes: Notes,
+    /// The second time, with a password that is wrong.
+    wrong: bool,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Page(WebEvent),
+    Late,
+    Look,
+}
+
+impl Page {
+    fn end(&self, worked: Result<(), String>, cx: &mut Cx<Msg>) {
+        match worked {
+            Ok(()) => cx.quit(),
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    /// Everything came to the proxy, and nothing past it.
+    fn check(&self) -> Result<(), String> {
+        let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+        println!("Came to the proxy: {:#?}", s.asked);
+        let ways = (0..sent()).flat_map(|n| COME.map(|w| format!("/{w}-{n}")));
+        let missing: Vec<String> = ways.filter(|w| !s.asked.iter().any(|a| a.ends_with(w))).collect();
+        match () {
+            () if !s.past.is_empty() => Err(format!("Came past the proxy: {:#?}", s.past)),
+            () if !missing.is_empty() => Err(format!("Never came: {missing:?}")),
+            () => Ok(()),
+        }
+    }
+}
+
+impl App for Page {
+    type Msg = Msg;
+
+    fn start(&mut self, cx: &mut Cx<Msg>) {
+        cx.after(40.0, Msg::Late);
+    }
+
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        match m {
+            Msg::Late => self.end(Err("Nothing more in 40 seconds".into()), cx),
+            Msg::Page(WebEvent::Failed(why)) if cfg!(windows) => {
+                // Everglass can't do it there yet, and says so instead of going without.
+                println!("{why}");
+                let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+                let none = s.asked.is_empty() && s.past.is_empty();
+                self.end(none.then_some(()).ok_or("Something was loaded all the same".into()), cx);
+            }
+            Msg::Page(WebEvent::Title(t)) if t.starts_with("Ended") => {
+                println!("{t}");
+                if let Err(why) = self.check() {
+                    return self.end(Err(why), cx);
+                }
+                *self.notes.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
+                self.wrong = true;
+                cx.after(5.0, Msg::Look);
+            }
+            Msg::Look => {
+                let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+                println!("With a wrong password: {:?}, past it: {:?}", s.asked, s.past);
+                let none = s.asked.is_empty() && s.past.is_empty();
+                self.end(none.then_some(()).ok_or("A wrong password was enough".into()), cx);
+            }
+            Msg::Page(e) => println!("  {e:?}"),
+        }
+    }
+
+    fn view(&self, env: &Env) -> El<Msg> {
+        let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.wrong { "another" } else { "p:ss word" });
+        let page = Web::url("http://site.test/").through(through).unseen(400.0, 300.0).allow(|ask| matches!(ask, WebAsk::Go(_)));
+        let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
+        col().w_full().h_full().center().fill(env.theme.background).child(text("A page looks for a way past a proxy.")).child(page)
+    }
+
+    fn first_window(&self) -> Window {
+        Window::new("", "Through", 500.0, 200.0)
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let notes = Notes::default();
+    let (port, trap) = open(&notes)?;
+    println!("The proxy is at {port}, what nothing may reach at {trap}.");
+    everglass::run("Through", Page { port, notes, wrong: false })
+}

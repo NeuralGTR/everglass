@@ -142,6 +142,32 @@ What each system can do so far:
 
 What can't be done is told, never left out in silence: `Run` and `Picture` answer with why, and the others come back as `WebEvent::Failed`.
 
+## Through a proxy
+
+`Web::through` sends everything a page asks for through an HTTP proxy, with a name and a password if it wants them:
+
+```rust
+use everglass::prelude::*;
+
+fn page(port: u16, password: &str) -> El<()> {
+    let proxy = Through::new("127.0.0.1", port).sign_in("app", password);
+    web(Web::url("https://example.com").through(proxy).allow(|ask| matches!(ask, WebAsk::Go(_)))).key("page").label("Page")
+}
+```
+
+That is for an app that wants to decide where pages may go, by a proxy of its own. So it either holds or nothing is loaded: when the proxy can't be reached, doesn't take the password, or the system can't do it, the page stays empty. The password is never written out, also not by `Debug`.
+
+| | macOS 14 and later | Linux | Windows, older macOS |
+| --- | --- | --- | --- |
+| Pages, frames, files, films in pieces, redirects, sockets, events, beacons, workers | through the proxy | through the proxy | `WebEvent::Failed` |
+| Names | the proxy looks them up | the proxy looks them up | |
+| Addresses of this computer | blocked, as the system would never send them through a proxy: `localhost` and every address made of numbers | through the proxy | |
+| Calls between pages, WebRTC | off | off | |
+
+On macOS two of the calls that close the ways around are Apple's own and not in its manual. An app for the App Store may be refused for them. Without a proxy they are never made. Views with the same named profile go through one proxy.
+
+[`examples/browser/src/bin/through.rs`](../../examples/browser/src/bin/through.rs) opens a page that tries each of these ways, for a name that leads to this computer and for its numbers, and fails when anything arrives past the proxy. CI runs it. What it doesn't try: HTTP/3 to a real website, and names being looked up ahead without anything being asked of them. The system is told not to do the second.
+
 ## Files of the app's own
 
 `Web::served("index.html", |path| …)` shows a page made of files that the app gives: from its own memory, a folder or anywhere else. It is asked for each file and says what is there and what kind it is. Paths never go up and never begin at the root, but a link on disk can still lead out of a folder: the app has to look. The address of such a page is `app://page/index.html`. It may go to the app's other files without being asked about.

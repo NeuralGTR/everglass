@@ -61,7 +61,7 @@ mod real {
 
     #[cfg(target_os = "linux")]
     use everglass_core::Vec2;
-    use everglass_core::{Drive, Page, Profile, Rect, Serve, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    use everglass_core::{Drive, Page, Profile, Rect, Serve, Through, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
     #[cfg(target_os = "macos")]
     use everglass_core::{Image, Key};
     use winit::window::Window;
@@ -81,6 +81,9 @@ mod real {
         /// It was not allowed to go somewhere. Windows says that such a page is there all the same.
         stopped: bool,
         loading: bool,
+        /// Nothing may be loaded yet, as its proxy isn't ready, or ever, as it can't be had.
+        #[cfg(target_os = "macos")]
+        held: bool,
         /// The page is still busy with a press or a key. What it is told next has to wait.
         busy: bool,
         /// Where each download goes, by where it comes from.
@@ -172,6 +175,24 @@ mod real {
         }
     }
 
+    const PAST: &str =
+        "macOS doesn't send addresses made of numbers, or this computer's own names, through a proxy. Behind one they are blocked.";
+
+    /// Whether the system would go to this address past a proxy.
+    pub(super) fn past_proxy(url: &str) -> bool {
+        if !cfg!(target_os = "macos") {
+            return false;
+        }
+        match url::Url::parse(url).ok().as_ref().and_then(|u| u.host()) {
+            Some(url::Host::Domain(name)) => {
+                let name = name.trim_end_matches('.');
+                name == "localhost" || name.ends_with(".localhost")
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
     /// Whether a page may go to an address. The app's own pages are at `about:blank`.
     fn goes(n: u64, url: String) -> bool {
         at_desk(n, |d| {
@@ -182,6 +203,10 @@ mod real {
         let own = || url.starts_with(OWN) && at_desk(n, |d| d.web.served.is_some()) == Some(true);
         if matches!(url.as_str(), "about:blank" | "about:srcdoc") || own() || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
             return true;
+        }
+        if past_proxy(&url) && at_desk(n, |d| d.web.through.is_some()) == Some(true) {
+            tell(n, WebEvent::Refused(WebAsk::Go(url)));
+            return false;
         }
         let yes = ask(n, WebAsk::Go(url));
         at_desk(n, |d| d.stopped = cfg!(windows) && !yes);
@@ -245,17 +270,20 @@ mod real {
         /// Where it was put, and which part of that can be seen.
         placed: Option<(Rect, Rect)>,
         visible: bool,
+        /// Its first page was asked for.
+        begun: bool,
         /// Whether the system has it in the window, seen or not.
         there: bool,
         /// Whether the app and the page had the keyboard on it when last looked.
         keyboard: (bool, bool),
     }
 
-    /// What only another view can have otherwise: its profile, messages, what runs before, and whether there are files.
-    type Kind = (Profile, bool, Option<std::sync::Arc<str>>, bool);
+    /// What only another view can have otherwise: its profile, messages, what runs before, whether there are files, and its
+    /// proxy.
+    type Kind = (Profile, bool, Option<std::sync::Arc<str>>, bool, Option<Through>);
 
     fn kind(web: &Web) -> Kind {
-        (web.profile.clone(), web.messages, web.before.clone(), web.served.is_some())
+        (web.profile.clone(), web.messages, web.before.clone(), web.served.is_some(), web.through.clone())
     }
 
     impl Drop for Shown {
@@ -294,7 +322,10 @@ mod real {
                         Ok(mut s) => {
                             // Placed first, so that the page finds itself in its size.
                             s.become_like(w);
-                            s.load();
+                            s.begun = !s.held();
+                            if s.begun {
+                                s.load();
+                            }
                             self.shown.push(s);
                         }
                         Err(why) => {
@@ -357,6 +388,8 @@ mod real {
                 own: false,
                 stopped: false,
                 loading: false,
+                #[cfg(target_os = "macos")]
+                held: web.through.is_some(),
                 busy: false,
                 downloads: Vec::new(),
             };
@@ -387,6 +420,16 @@ mod real {
         }
 
         fn build(builder: WebViewBuilder<'_>, w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+            #[cfg(target_os = "windows")]
+            if w.web.through.is_some() {
+                return Err("Everglass can't send a page through a proxy on Windows yet, so it isn't loaded.".into());
+            }
+            #[cfg(target_os = "linux")]
+            let builder = match &w.web.through {
+                Some(t) => builder
+                    .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint { host: with_password(t), port: t.port.to_string() })),
+                None => builder,
+            };
             let builder = builder
                 .with_visible(false)
                 .with_focused(false)
@@ -466,8 +509,12 @@ mod real {
             #[cfg(not(target_os = "macos"))]
             let view = builder.build_as_child(window);
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
+            #[cfg(target_os = "macos")]
+            if let Some(t) = &w.web.through {
+                go_through(&room, &w.web.profile, t, n)?;
+            }
             #[cfg(target_os = "linux")]
-            linux::listen(&wry::WebViewExtUnix::webview(&view), n);
+            linux::listen(&wry::WebViewExtUnix::webview(&view), n, w.web.through.is_some());
             Ok(Self {
                 id: w.id,
                 n,
@@ -482,9 +529,18 @@ mod real {
                 waiting: VecDeque::new(),
                 placed: None,
                 visible: false,
+                begun: false,
                 there: false,
                 keyboard: (false, false),
             })
+        }
+
+        /// Whether nothing may be loaded yet, or ever.
+        fn held(&self) -> bool {
+            #[cfg(target_os = "macos")]
+            return at_desk(self.n, |d| d.held).unwrap_or(true);
+            #[cfg(not(target_os = "macos"))]
+            false
         }
 
         fn load(&self) {
@@ -507,6 +563,9 @@ mod real {
 
         fn go(&self, url: &str) {
             let gone = address(url).and_then(|url| {
+                if self.kind.4.is_some() && past_proxy(&url) {
+                    return Err(PAST.into());
+                }
                 at_desk(self.n, |d| (d.given, d.own, d.loading) = (Some(url.clone()), false, true));
                 self.view.load_url(&url).map_err(|e| e.to_string())
             });
@@ -519,7 +578,9 @@ mod real {
             at_desk(self.n, |d| d.web = w.web.clone());
             if self.page != w.web.page {
                 self.page = w.web.page.clone();
-                self.load();
+                if self.begun {
+                    self.load();
+                }
             }
             // Whole points, as the system places it, so that it doesn't tremble.
             let (place, seen) = (w.place.round(), w.seen.round());
@@ -696,6 +757,13 @@ mod real {
 
         /// Tells the page what waits, one after another.
         fn go_on(&mut self) {
+            if self.held() {
+                return;
+            }
+            if !self.begun {
+                self.begun = true;
+                self.load();
+            }
             // Leaving a page doesn't wait for it.
             let leaves = |w: &WebDo| matches!(w, WebDo::Go(_) | WebDo::Back | WebDo::Forward | WebDo::Reload | WebDo::Stop);
             while let Some(i) = if at_desk(self.n, |d| d.busy) == Some(true) {
@@ -773,6 +841,37 @@ mod real {
         wry::Rect { position: LogicalPosition::new(r.x0, r.y0).into(), size: LogicalSize::new(r.width(), r.height()).into() }
     }
 
+    /// The proxy's address with the name and the password in it, which is where WebKitGTK's network library looks for them. Only
+    /// the proxy gets them.
+    #[cfg(target_os = "linux")]
+    fn with_password(t: &Through) -> String {
+        let safe = |s: &str| {
+            s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect::<String>()
+        };
+        t.sign_in.as_ref().map_or(t.host.clone(), |(name, password)| format!("{}:{}@{}", safe(name), safe(password), t.host))
+    }
+
+    /// Sends a new view's pages through a proxy. Views of a profile have one together, and saying it again would break off
+    /// what the others load.
+    #[cfg(target_os = "macos")]
+    fn go_through(room: &everglass_macos::Room, profile: &Profile, t: &Through, n: u64) -> Result<(), String> {
+        thread_local!(static SAID: RefCell<HashMap<Profile, Through>> = RefCell::default());
+        let main = objc2::MainThreadMarker::new().ok_or("Web pages are on the main thread.")?;
+        let same = SAID.with_borrow(|s| *profile != Profile::Throwaway && s.get(profile) == Some(t));
+        let then = move |done: Result<(), String>| {
+            at_desk(n, |d| {
+                d.held = done.is_err();
+                d.told.extend(done.err().map(WebEvent::Failed));
+            });
+        };
+        if same && room.goes_through(main) {
+            return room.close_ways_around(main, then);
+        }
+        room.through(main, &t.host, t.port, t.sign_in.as_ref().map(|(name, password)| (&**name, &**password)), then)?;
+        SAID.with_borrow_mut(|s| s.insert(profile.clone(), t.clone()));
+        Ok(())
+    }
+
     #[cfg(target_os = "macos")]
     const NO_KEY: &str = "This key can't be pressed in a page. Use WebDo::Type for text.";
 
@@ -835,7 +934,9 @@ mod real {
         use gtk::cairo::ImageSurface;
         use gtk::prelude::{Cast, WidgetExt};
         use javascriptcore::ValueExt;
-        use webkit2gtk::{FindControllerExt, FindOptions, SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
+        use webkit2gtk::{
+            AuthenticationRequestExt, FindControllerExt, FindOptions, SettingsExt, SnapshotOptions, SnapshotRegion, WebView, WebViewExt,
+        };
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
         use x11rb::connection::Connection;
@@ -916,8 +1017,28 @@ mod real {
         /// How many places with the same words are counted.
         const MOST: u32 = 1000;
 
+        /// Closes the ways around the proxy.
+        fn go_through(page: &WebView, n: u64) {
+            if let Some(s) = WebViewExt::settings(page) {
+                s.set_enable_webrtc(false);
+                s.set_enable_dns_prefetching(false);
+            }
+            // It had the name and the password with its address, so what still asks doesn't take them.
+            page.connect_authenticate(move |_, asked| {
+                if !asked.is_for_proxy() {
+                    return false;
+                }
+                asked.cancel();
+                super::tell(n, WebEvent::Failed("The proxy doesn't take this name and password.".into()));
+                true
+            });
+        }
+
         /// Tells the app what a search found.
-        pub fn listen(page: &WebView, n: u64) {
+        pub fn listen(page: &WebView, n: u64, through: bool) {
+            if through {
+                go_through(page, n);
+            }
             let Some(find) = page.find_controller() else { return };
             find.connect_found_text(move |_, many| super::tell(n, WebEvent::Found { any: true, matches: Some(many) }));
             find.connect_failed_to_find_text(move |_| super::tell(n, WebEvent::Found { any: false, matches: Some(0) }));
@@ -1040,6 +1161,19 @@ mod tests {
         assert_eq!(address("https://Example.com").as_deref(), Ok("https://example.com/"));
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "example.com", ""] {
             assert!(address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_page_behind_a_proxy_stays_away_from_this_computer() {
+        for bad in
+            ["127.0.0.1:80", "0x7f.1", "2130706433", "[::1]", "[::ffff:10.0.0.1]", "10.0.0.1", "LOCALHOST", "a.localhost.", "u:p@1.2.3.4"]
+        {
+            assert!(past_proxy(&format!("http://{bad}/")), "{bad}");
+        }
+        for good in ["example.com", "localhost.example.com", "1.2.3.4.example.com", "notlocalhost"] {
+            assert!(!past_proxy(&format!("http://{good}/")), "{good}");
         }
     }
 

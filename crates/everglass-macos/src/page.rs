@@ -58,7 +58,7 @@ impl Tap {
 const GONE: &str = "There is no page.";
 
 /// What went wrong, in the system's words.
-fn why(error: *mut NSError) -> String {
+pub(crate) fn why(error: *mut NSError) -> String {
     // SAFETY: The system hands its answers nothing or an error that lives as long as the call.
     #[allow(unsafe_code)]
     let error = unsafe { error.as_ref() };

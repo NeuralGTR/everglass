@@ -33,10 +33,42 @@ pub struct Web {
     pub allow: Option<Allow>,
     /// Runs in the page before anything of its own does.
     pub before: Option<Arc<str>>,
+    /// The proxy that everything of the page goes through.
+    pub through: Option<Through>,
     /// The app's own files.
     pub served: Option<Serve>,
     /// How large the page is while there is no place for it on screen.
     pub unseen: Option<Size>,
+}
+
+/// An HTTP proxy for [`Web::through`].
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Through {
+    /// Its name or number.
+    pub host: String,
+    /// Its port.
+    pub port: u16,
+    /// The name and the password it wants.
+    pub sign_in: Option<(String, String)>,
+}
+
+impl Through {
+    /// The proxy at this name or number.
+    pub fn new(host: impl Into<String>, port: u16) -> Self {
+        Self { host: host.into(), port, sign_in: None }
+    }
+    /// The name and the password for it. Only the proxy gets them, when it asks.
+    pub fn sign_in(mut self, name: impl Into<String>, password: impl Into<String>) -> Self {
+        self.sign_in = Some((name.into(), password.into()));
+        self
+    }
+}
+
+impl std::fmt::Debug for Through {
+    /// Without the name and the password, which would end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}{}", self.host, self.port, if self.sign_in.is_some() { " with a password" } else { "" })
+    }
 }
 
 /// What a web view shows first. Another one is loaded as soon as the view says so.
@@ -235,7 +267,7 @@ impl Web {
         Self { served: Some(Arc::new(file)), ..Self::new(Page::Own(first.into())) }
     }
     fn new(page: Page) -> Self {
-        Self { page, profile: Profile::Throwaway, messages: false, allow: None, before: None, served: None, unseen: None }
+        Self { page, profile: Profile::Throwaway, messages: false, allow: None, before: None, through: None, served: None, unseen: None }
     }
     /// Runs a script in the page before anything of its own does, each time one is loaded. The page can see it. Another
     /// script makes another view.
@@ -247,6 +279,12 @@ impl Web {
     /// sight. It goes on, and can be read, pictured and pressed.
     pub fn unseen(mut self, width: f64, height: f64) -> Self {
         self.unseen = Some(Size::new(width, height));
+        self
+    }
+    /// Sends everything the page asks for through this proxy, also what is for this computer itself. Where that can't be, it
+    /// fails and loads nothing. Views with the same named profile go through the same one. Another proxy makes another view.
+    pub fn through(mut self, proxy: Through) -> Self {
+        self.through = Some(proxy);
         self
     }
     /// Keeps cookies and data on disk, under this name.
@@ -275,6 +313,12 @@ impl<M> Cx<M> {
     pub fn web(&mut self, key: impl Into<String>, what: WebDo) {
         self.effects.push(Effect::Web(self.to.clone(), key.into(), what));
     }
+}
+
+#[test]
+fn a_password_is_never_written_down() {
+    let proxy = Through::new("127.0.0.1", 8080).sign_in("someone", "a secret");
+    assert_eq!(format!("{proxy:?}"), "127.0.0.1:8080 with a password");
 }
 
 /// What a key does to a text.
