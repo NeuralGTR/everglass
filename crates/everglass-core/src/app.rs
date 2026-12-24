@@ -187,6 +187,8 @@ pub struct Env {
     pub pseudo: bool,
     /// The app draws its menu bar itself, as the system has none.
     pub menu_bar: bool,
+    /// A window can be hidden while the app goes on. Wayland and phones can't.
+    pub hides: bool,
     /// What the window's own buttons cover at the start of the top edge: how wide and how tall. Nothing unless
     /// [`App::merged_title_bar`] is on and the system has it.
     pub title_room: Size,
@@ -207,6 +209,7 @@ impl Default for Env {
             reduced_motion: false,
             pseudo: false,
             menu_bar: false,
+            hides: true,
             title_room: Size::ZERO,
         }
     }
@@ -252,6 +255,8 @@ pub(crate) enum Effect {
     Open(String),
     Notify(Notice),
     Quit,
+    /// Hides the first window, or ends the app where that can't be.
+    HideOrQuit,
     /// The window with this key is shown and comes to the front, or is hidden.
     Show(String, bool),
     /// What the window does by itself.
@@ -605,6 +610,11 @@ impl<M: Send + 'static> Cx<M> {
     /// the Dock. Wayland can't hide a window: there it is only made small.
     pub fn hide(&mut self) {
         self.effects.push(Effect::Show(self.to.clone().unwrap_or_default(), false));
+    }
+    /// Hides the first window as [`hide`](Self::hide) does, for an app that goes on beside its window. Where a window can't be
+    /// hidden, on Wayland and phones, it ends the app: it would stay in the task bar otherwise, though the user closed it.
+    pub fn hide_or_quit(&mut self) {
+        self.effects.push(Effect::HideOrQuit);
     }
     /// Ends the app, without asking [`App::closing`].
     pub fn quit(&mut self) {

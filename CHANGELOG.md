@@ -13,6 +13,8 @@
 - **Dashed borders**, `dashed`.
 - **Fields**: `focus_border`, for the field or a box around it, and `placeholder_color`.
 - **A notification that was pressed** sends a message, `cx.notify_then`, and the step `notification`.
+- **`cx.hide_or_quit`** hides the window, or ends the app where that can't be, as on Wayland.
+- **Quitting from the Dock**, or by logging out, asks `App::leaving` as the menu does.
 - **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
 - **Parts that stay in sight** at the start of a box that scrolls sideways, `stays_at_start`.
 - **From right to left**, a box that scrolls sideways can be scrolled to its end, which was out of reach, and blocks of code start on the left.

@@ -490,6 +490,7 @@ impl Open {
             dark,
             title_room,
             reduced_motion: still::still(),
+            hides: self.window.is_visible().is_some(),
             ..self.app.env().clone()
         };
         self.app.set_env(env);
@@ -821,6 +822,12 @@ impl Shell {
 
 impl ApplicationHandler<Event> for Shell {
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+            let to = self.proxy.clone();
+            // No one is left to tell when the app is closing.
+            everglass_macos::on_quit(main, move || drop(to.send_event(Event::Quit)));
+        }
         if let Err(e) = self.open(events) {
             self.give_up(events, e);
         }

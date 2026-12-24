@@ -136,6 +136,29 @@ fn the_app_is_told_when_its_window_is_back() {
 }
 
 #[test]
+fn closing_ends_the_app_where_a_window_can_t_be_hidden() {
+    struct Beside;
+    impl App for Beside {
+        type Msg = ();
+        fn update(&mut self, (): (), cx: &mut Cx<()>) {
+            cx.hide_or_quit();
+        }
+        fn view(&self, _: &Env) -> El<()> {
+            text("Here")
+        }
+        fn closing(&self) -> Option<()> {
+            Some(())
+        }
+    }
+    for (set, ends) in [("hides", false), ("no hides", true)] {
+        let mut s = everglass::test(Beside);
+        s.set(set).unwrap();
+        s.step("close").unwrap();
+        assert_eq!((s.ended(), s.hidden()), (ends, !ends), "{set}");
+    }
+}
+
+#[test]
 fn quitting_is_not_closing() {
     let mut s = everglass::test(Mail::default());
     assert!(s.step("quit").unwrap_err().contains("end here"), "nothing to ask");

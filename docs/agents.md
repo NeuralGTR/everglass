@@ -51,7 +51,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `close` | closes the window in front; the first one only when the app asks something before it closes |
 | `quit` | quits as with the menu or its keys, only when the app asks something first |
 | `show` | brings back a window after the app hid it, as a click in the Dock does |
-| `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `language tr`, `touch`, `pseudo`, `rtl`, `still`; `no dark` undoes one |
+| `set size 375x812, dark` | changes the situation: `size`, `scale`, `text`, `dark`, `language tr`, `touch`, `pseudo`, `rtl`, `still`, `hides` (a window can be hidden); `no dark` undoes one |
 
 After each step the app runs until nothing moves and its background work is back, for at most ten seconds. Work that goes on (`cx.work`) isn't waited for: use `until`.
 

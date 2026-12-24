@@ -1140,6 +1140,7 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
                 env.language = value.into();
             }
             "touch" => env.touch = on,
+            "hides" => env.hides = on,
             "pseudo" => env.pseudo = on,
             "rtl" => env.right_to_left = on,
             "still" => env.reduced_motion = on,

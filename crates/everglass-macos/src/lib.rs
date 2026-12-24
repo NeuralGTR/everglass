@@ -34,9 +34,13 @@ const fn code(letters: [u8; 4]) -> u32 {
 const GET_URL: u32 = code(*b"GURL");
 /// What an event is about.
 const DIRECT: u32 = code(*b"----");
+/// What every app is told, and "Quit" of that.
+const APP: u32 = code(*b"aevt");
+const QUIT: u32 = code(*b"quit");
 
 struct Told {
     link: Box<dyn Fn(String)>,
+    quit: Box<dyn Fn()>,
 }
 
 #[allow(unsafe_code)]
@@ -58,6 +62,12 @@ mod listener {
                     (self.ivars().link)(link.to_string());
                 }
             }
+
+            // SAFETY: As above.
+            #[unsafe(method(quit:reply:))]
+            fn quit(&self, _event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+                (self.ivars().quit)();
+            }
         }
     );
 
@@ -69,19 +79,26 @@ mod listener {
         }
     }
 
-    pub(super) fn listen(links: Retained<Links>) {
+    pub(super) fn listen(links: Retained<Links>, quit: bool) {
         let events = NSAppleEventManager::sharedAppleEventManager();
         // The manager doesn't keep it, so it is never given back: it listens as long as the app runs.
         let links: &'static Links = Box::leak(Box::new(links));
-        // SAFETY: `open:reply:` is a method of this class that takes the two descriptors, and the object lives on.
-        unsafe { events.setEventHandler_andSelector_forEventClass_andEventID(links, sel!(open:reply:), GET_URL, GET_URL) };
+        let (what, class, event) = if quit { (sel!(quit:reply:), APP, QUIT) } else { (sel!(open:reply:), GET_URL, GET_URL) };
+        // SAFETY: Both are methods of this class that take the two descriptors, and the object lives on.
+        unsafe { events.setEventHandler_andSelector_forEventClass_andEventID(links, what, class, event) };
     }
 }
 
 /// Tells about every link of the app's own kind that macOS opens with this app. The one that started it comes too, when
 /// this is called before the app runs. The latest call counts.
 pub fn on_link(_: MainThreadMarker, link: impl Fn(String) + 'static) {
-    listener::listen(listener::Links::new(Told { link: Box::new(link) }));
+    listener::listen(listener::Links::new(Told { link: Box::new(link), quit: Box::new(|| {}) }), false);
+}
+
+/// Tells when the system wants the app to quit: from the Dock, or as the user logs out. The app then ends itself, or asks
+/// first. Call it once the app runs, as the system puts its own answer there when it starts: that would end the app at once.
+pub fn on_quit(_: MainThreadMarker, quit: impl Fn() + 'static) {
+    listener::listen(listener::Links::new(Told { link: Box::new(|_| {}), quit: Box::new(quit) }), true);
 }
 
 #[cfg(test)]
@@ -98,7 +115,7 @@ mod tests {
     fn a_link_is_told_and_nothing_else() {
         let got = Rc::new(RefCell::new(Vec::new()));
         let to = got.clone();
-        let links = listener::Links::new(Told { link: Box::new(move |l| to.borrow_mut().push(l)) });
+        let links = listener::Links::new(Told { link: Box::new(move |l| to.borrow_mut().push(l)), quit: Box::new(|| {}) });
         let event = || {
             NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(GET_URL, GET_URL, None, -1, 0)
         };

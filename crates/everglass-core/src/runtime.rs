@@ -687,7 +687,12 @@ impl<A: App> Runtime<A> {
                 }
             }
         }
-        s.effects.extend(cx.effects);
+        let hides = self.env.hides;
+        s.effects.extend(cx.effects.into_iter().map(|e| match e {
+            Effect::HideOrQuit if hides => Effect::Show(String::new(), false),
+            Effect::HideOrQuit => Effect::Quit,
+            e => e,
+        }));
         s.asks.extend(cx.asks);
         let here = cx.window.unwrap_or_default();
         s.wants.extend(cx.wants.into_iter().map(|(to, what)| (to.unwrap_or_else(|| here.clone()), what)));

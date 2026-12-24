@@ -121,7 +121,9 @@ jobs:
         run: cargo clippy -p gallery --features location --all-targets --locked -- -D warnings && cargo build -p gallery --bin place --features location --locked
       # Any answer will do there: no one is at the machine to say yes.
       - if: runner.os == 'macOS'
-        run: target/debug/place
+        run: |
+          target/debug/place
+          cargo build -p gallery --bin quit --locked && .github/scripts/quit.sh target/debug/quit
       # Windows would wait for someone who answers, so its settings say no first, and then yes. It may still not know where it is.
       - if: runner.os == 'Windows'
         run: |

@@ -69,11 +69,11 @@ With `App::menu_bar_waits` the drawn bar stays away until Alt is pressed by itse
 
 ## Without a window
 
-`App::closing` is asked when the window is closed, and `App::leaving` when the user quits from a menu or with its keys. Without `leaving`, both are the same. Above, closing hides the window and quitting ends the app.
+`App::closing` is asked when the window is closed, and `App::leaving` when the user quits from a menu, with its keys, or on macOS from the Dock or by logging out. Without `leaving`, both are the same. Above, closing hides the window and quitting ends the app.
 
 After `cx.hide()` messages, timers, menus and the tray go on, and nothing is drawn. The window comes back with `cx.show()`, when an app with `one_copy` is started again, and on macOS with a click in the Dock. `cx.show()` also brings a window to the front that is minimized or behind others. The system may keep the app in front that the user is in.
 
-Wayland can neither hide a window nor bring one to the front: there `cx.hide()` minimizes it, and the user brings it back.
+Wayland can neither hide a window nor bring one to the front: there `cx.hide()` minimizes it, and the user brings it back. `cx.hide_or_quit()` ends the app there instead, which is what most users expect of a window they closed. The view finds `env.hides`.
 
 `App::came_back` tells the app that the window is back, whoever brought it.
 
