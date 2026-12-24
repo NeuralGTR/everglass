@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use everglass_core::{Drawing, Image};
-use everglass_paint::vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId};
+use everglass_paint::vello_gpu::{
+    MemorySettings, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId,
+};
 
 use winit::window::Window;
 
@@ -52,7 +54,12 @@ impl Painter {
 
     fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let (width, height) = (side(width), side(height));
-        let (renderer, resources) = Renderer::new(&device, &queue, &RenderTargetConfig { format, width, height });
+        // Letters are drawn once and kept on one page of 8 MB. What finds no room there is drawn each time.
+        let mut memory = MemorySettings::default();
+        (memory.glyph_atlas_config.max_atlases, memory.glyph_atlas_config.atlas_size) = (1, (1024, 2048));
+        let settings = RenderSettings::default().with_memory_settings(memory);
+        let target = RenderTargetConfig { format, width, height };
+        let (renderer, resources) = Renderer::new_with(&device, &queue, &target, settings);
         Self { device, queue, renderer, resources, scene: Scene::new(width, height), pictures: HashMap::new() }
     }
 
@@ -259,6 +266,78 @@ mod tests {
         }
     }
 
+    /// The pixels of a drawing. The width has to be a multiple of 64.
+    fn drawn(painter: &mut Painter, drawing: &Drawing, width: u32, height: u32) -> Vec<u8> {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        painter.draw(drawing, 2.0, &texture).unwrap();
+        let buffer = painter.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(width * height * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut commands = painter.device.create_command_encoder(&Default::default());
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None };
+        commands.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, size);
+        painter.queue.submit([commands.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        painter.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        buffer.slice(..).get_mapped_range().unwrap().to_vec()
+    }
+
+    /// Every message shows the same words a little larger.
+    struct Sizes(f32);
+    impl App for Sizes {
+        type Msg = ();
+        fn update(&mut self, _: (), _: &mut Cx<()>) {
+            self.0 += 0.37;
+        }
+        fn view(&self, env: &Env) -> El<()> {
+            let t = &env.theme;
+            let words = "The quick brown fox jumps over the lazy dog, 0123456789 times & more. ÄÖÜ äöü ß éèê ñ ç Жизнь прекрасна Ελλάδα";
+            let lines = (0..12).map(|k| {
+                let line = text(words).font_size(self.0 + k as f32 * 4.1).color(if k % 2 == 0 { t.text } else { t.accent });
+                if k % 3 == 0 { line.bold() } else { line }
+            });
+            col().w_full().h_full().fill(t.background).children(lines)
+        }
+    }
+
+    /// Letters are kept on the graphics card. However many there have been, those that are shown are the right ones.
+    #[test]
+    fn letters_that_are_kept_are_the_right_ones() {
+        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("skipped: no graphics card");
+            return;
+        };
+        let env = Env { size: everglass_core::Size::new(640.0, 480.0), scale: 2.0, ..Env::default() };
+        let mut app = Runtime::new(Sizes(8.0), env, Fonts::Bundled);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut painter = Painter::new(&adapter, format, 1280, 960).unwrap();
+        for k in 0..150 {
+            app.send(());
+            app.tick(f64::from(k) / 60.0);
+            let drawing = app.paint(PaintMode::Screen);
+            let kept = drawn(&mut painter, &drawing, 1280, 960);
+            // One that has kept nothing.
+            if k % 30 == 29 {
+                let new = drawn(&mut Painter::new(&adapter, format, 1280, 960).unwrap(), &drawing, 1280, 960);
+                let most = kept.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(most < Some(16), "frame {k}: {most:?}");
+            }
+        }
+    }
+
     /// What a person sees in the window is what an agent sees without one.
     #[test]
     fn the_graphics_card_draws_what_the_processor_draws() {
@@ -275,32 +354,7 @@ mod tests {
         let (width, height) = (u32::from(cpu.width), u32::from(cpu.height));
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut painter = Painter::new(&adapter, format, width, height).unwrap();
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-        let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        painter.draw(&app.paint(PaintMode::Screen), 2.0, &texture).unwrap();
-        // 768 pixels of 4 bytes is a multiple of the 256 a copied row has to be.
-        let buffer = painter.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(width * height * 4),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut commands = painter.device.create_command_encoder(&Default::default());
-        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None };
-        commands.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, size);
-        painter.queue.submit([commands.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
-        painter.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let gpu = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+        let gpu = drawn(&mut painter, &app.paint(PaintMode::Screen), width, height);
         let apart = |(a, b): (&[u8], &[u8])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 24);
         let off = cpu.rgba.chunks(4).zip(gpu.chunks(4)).filter(|p| apart(*p)).count();
         let share = off as f64 / f64::from(width * height);

@@ -39,6 +39,17 @@ fn dashes(line: Stroke, dash: Option<(f64, f64)>, around: &kurbo::BezPath) -> St
     line.with_caps(kurbo::Cap::Butt).with_dashes(piece * fit / 2.0, [piece * fit, gap * fit])
 }
 
+/// Where a letter goes: on a whole pixel from top to bottom, and on a quarter of one from left to right. A letter that was
+/// drawn before can be shown again there, and letters stand on one line however they are drawn.
+fn snapped(to: Affine, x: f32, y: f32) -> (f32, f32) {
+    let [scale, _, _, _, left, top] = to.as_coeffs();
+    // A hair to the right, so that no rounding later on falls below it.
+    const HAIR: f64 = 0.01;
+    let x = ((f64::from(x) * scale + left) * 4.0).round() / 4.0 + HAIR;
+    let y = (f64::from(y) * scale + top).round() + HAIR;
+    (((x - left) / scale) as f32, ((y - top) / scale) as f32)
+}
+
 /// How the pushes that are open at a point have to be undone.
 #[derive(Clone, Copy)]
 enum Open {
@@ -54,6 +65,7 @@ macro_rules! painter {
             use $vello::filter_effects::{EdgeMode, Filter, FilterPrimitive};
             type Scene = $vello::Scene2;
             type Resources = $vello::Resources;
+            use $vello::KEEPS;
 
             fn play(scene: &mut Scene, resources: &mut Resources, scale: f64, ops: &[Op], only: Option<Rect>, depth: u8) {
                 let base = Affine::scale(scale);
@@ -93,11 +105,13 @@ macro_rules! painter {
                         }
                         Op::Words(words) => {
                             let mut lines = Vec::new();
+                            // Letters are drawn once and kept, but not each size that they pass through while something grows.
+                            let kept = to.as_coeffs()[..4] == base.as_coeffs()[..4];
                             words.each(
                                 |run| {
                                     scene.set_paint(run.color);
-                                    let mut b =
-                                        scene.glyph_run(resources, run.font).font_size(run.size).hint(false).normalized_coords(run.coords);
+                                    let mut b = scene.glyph_run(resources, run.font).atlas_cache(kept && KEEPS);
+                                    b = b.font_size(run.size).hint(false).normalized_coords(run.coords);
                                     if let Some(degrees) = run.skew {
                                         // Down is positive here, so leaning right is a negative skew.
                                         b = b.glyph_transform(Affine::skew(-f64::from(degrees).to_radians().tan(), 0.0));
@@ -107,7 +121,10 @@ macro_rules! painter {
                                         b = b.font_embolden(glifo::FontEmbolden::new(Diagonal2::new(by, by)));
                                     }
                                     // A letter that can't be drawn leaves a gap; the rest of the text still shows.
-                                    let _ = b.fill_glyphs(run.glyphs.iter().map(|(id, x, y)| glifo::Glyph { id: *id, x: *x, y: *y }));
+                                    let _ = b.fill_glyphs(run.glyphs.iter().map(|(id, x, y)| {
+                                        let (x, y) = if kept { snapped(to, *x, *y) } else { (*x, *y) };
+                                        glifo::Glyph { id: *id, x, y }
+                                    }));
                                 },
                                 |rect, color| lines.push((rect, color)),
                             );
@@ -201,6 +218,8 @@ macro_rules! painter {
 
 #[cfg(feature = "cpu")]
 mod cpu {
+    /// One picture is all that is made with it, so there is nothing to keep letters for.
+    pub const KEEPS: bool = false;
     pub use vello_cpu::*;
     pub type Scene2 = vello_cpu::RenderContext;
 
@@ -213,6 +232,7 @@ mod cpu {
 
 #[cfg(feature = "gpu")]
 mod gpu {
+    pub const KEEPS: bool = true;
     pub use vello_gpu::*;
     pub type Scene2 = vello_gpu::Scene;
 
