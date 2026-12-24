@@ -4,11 +4,15 @@
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. See [the guide](docs/guide/web.md).
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes what the app plays out of what it hears; and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
+- **Video**, `video` and `cx.seek`, and MP4 files with the feature `video`. An app can bring its own source of pictures and sound. See [the guide](docs/guide/video.md).
 - **Several windows**: a part of an app with messages of its own, `cx.part`; `cx.in_window` for what is done in another window, and `cx.window` for where a message came from; keys and menus for each window, `key_in` and `menus_in`; and opening a window where it was, `App::placed` and `Window::placed`. `cx.hide` and `cx.show` work for any window. See [the guide](docs/guide/windows.md).
 - **What a timer, work or a sound asks to do on screen** is done in the first window unless one is named. Before, it could be whichever was drawn first.
 - **A drawing in a line of text**, `Span::drawn`, for formulas and small pictures. It wraps with the words, and its label is read out and copied.
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests. `on_point_in` also tells how large the element is.
 - **Dashed borders**, `dashed`.
+- **Less motion**: windows follow what the user asked their system for, on macOS, Windows, Linux and iOS. Before, only an app that set `Env::reduced_motion` itself did.
+- **On Windows** a window that moves draws one frame for each of the screen, not as many as the graphics card can.
+- **`grow`** keeps a `min_w` or `min_h` that was set before it.
 - **Glass** blurs less while its element fades in or out, so a dialog that blurs the app doesn't do it all at once.
 - **A web page that scrolls out of its box** is cut off on Linux too, and no longer becomes smaller.
 - **A press outside** an element that leaves the keyboard where it is, `on_press_outside`.

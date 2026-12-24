@@ -407,6 +407,8 @@ pub trait Drive {
     fn take_sounds(&mut self) -> Vec<crate::SoundDo>;
     /// What became of the piece or the listening with this number.
     fn sound_told(&mut self, id: u64, told: crate::SoundTold);
+    /// Whether to wait for the pictures of a video, so that every moment looks the same each time. A window doesn't wait.
+    fn be_patient(&mut self, yes: bool);
     /// What plays and listens now.
     fn sounds(&self) -> Vec<crate::SoundNow>;
     /// The user wants to quit. False when the app has something to ask first, or something else to do.
@@ -487,7 +489,10 @@ pub struct Runtime<A: App> {
     /// Popups and tooltips, laid out beside everything else.
     loose: Vec<NodeId>,
     /// The elements that move or show a film.
-    moving: Vec<usize>,
+    pub(crate) moving: Vec<usize>,
+    pub(crate) videos: Vec<crate::video::Playing>,
+    /// A picture of a video is waited for.
+    pub(crate) patient: bool,
     /// Whether a menu or a dialog is open.
     pub(crate) any_front: bool,
     /// The elements of the last build, while the next one is made.
@@ -598,6 +603,8 @@ impl<A: App> Runtime<A> {
             fronts: Vec::new(),
             loose: Vec::new(),
             moving: Vec::new(),
+            videos: Vec::new(),
+            patient: false,
             any_front: false,
             before: Vec::new(),
             special: Vec::new(),
@@ -660,7 +667,8 @@ impl<A: App> Runtime<A> {
         let there: Vec<String> = s.app.windows().into_iter().map(|w| w.key).collect();
         let gone = |key: &str| !key.is_empty() && there.iter().all(|k| k != key);
         s.wants.retain(|(key, _)| !gone(key));
-        s.effects.retain(|e| !matches!(e, Effect::Show(key, _) | Effect::Web(Some(key), ..) if gone(key)));
+        s.effects.retain(|e| !matches!(e, Effect::Show(key, _) | Effect::Web(Some(key), ..) | Effect::Seek(Some(key), ..) if gone(key)));
+        s.sounds.stop_windows(&there);
         drop(s);
         self.dirty = true;
         self.redraw = true;
@@ -1267,7 +1275,7 @@ impl<A: App> Runtime<A> {
         self.keep_layout(index);
         self.adopt_popup(index);
         self.any_front |= self.nodes[index].is_front();
-        if self.nodes[index].el.motion.is_some() || self.nodes[index].el.film.is_some() {
+        if self.nodes[index].el.motion.is_some() || self.nodes[index].el.film.is_some() || self.nodes[index].el.video.is_some() {
             self.moving.push(index);
         }
         self.ids.insert(id, index);
@@ -1322,7 +1330,7 @@ impl<A: App> Runtime<A> {
             if n.special {
                 self.special.push(now);
                 self.any_front |= n.is_front();
-                if n.el.motion.is_some() || n.el.film.is_some() {
+                if n.el.motion.is_some() || n.el.film.is_some() || n.el.video.is_some() {
                     self.moving.push(now);
                 }
             }
@@ -2496,7 +2504,7 @@ impl<A: App> Runtime<A> {
             Kind::Image { image, fit } => {
                 let image = match (&n.el.film, self.states.get(&n.id)) {
                     (Some(f), Some(s)) => f.at(s.film),
-                    _ => image,
+                    _ => self.video_now(n.id).unwrap_or(image),
                 };
                 let room = inner(n) + moved;
                 let (w, h) = (f64::from(image.width()), f64::from(image.height()));
@@ -2870,6 +2878,8 @@ impl<A: App> Drive for Runtime<A> {
                 self.redraw = true;
             }
         }
+        self.seek_videos();
+        self.play_videos(dt);
         for i in self.moving.clone() {
             let Some(f) = self.runs(i) else { continue };
             let Some(s) = self.states.get_mut(&self.nodes[i].id) else { continue };
@@ -2937,6 +2947,7 @@ impl<A: App> Drive for Runtime<A> {
             .iter()
             .map(|t| t.at)
             .chain(films)
+            .chain(self.video_due())
             .chain(self.tip.as_ref().and_then(Tip::due))
             .chain(self.spelling_due())
             .min_by(f64::total_cmp)
@@ -3168,6 +3179,9 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn sound_told(&mut self, id: u64, told: crate::SoundTold) {
         self.sound_event(id, told);
+    }
+    fn be_patient(&mut self, yes: bool) {
+        self.patient = yes;
     }
     fn sounds(&self) -> Vec<crate::SoundNow> {
         self.sounds_now()

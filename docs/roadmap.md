@@ -17,7 +17,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 7. **Changing code without a restart.** Today a restart goes back to the same screen.
 8. **Phones.** Packages, file pickers, notifications, room for the keyboard and the notch.
 9. **Apps that run in a browser.**
-10. **Video and custom shaders.**
+10. **Custom shaders**, and more of video: other formats, and decoding by the graphics card.
 11. **More of sound:** choosing a device, the microphone on phones.
 
 ## Done since this list was made
@@ -30,6 +30,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
 - **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, `ui::DateField` with a calendar, `ui::time` and `ui::color`. Behind them, for any field: `on_commit` and `suggests`.
 - **Several windows**: `cx.part`, `cx.in_window`, `cx.window`, `App::key_in`, `App::menus_in` and `App::placed`.
+- **Video**, `video`, for MP4 files, with a `player` example.
 - **Sound**, `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes the echo out, with a `voice` example, and the step `hear`.
 - **A drawing in a line of text**, `Span::drawn`, for a formula in a sentence.
 - **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.

@@ -50,8 +50,20 @@ x11rb = { version = "0.14", default-features = false, features = ["shape"], opti
 [target.'cfg(target_os = "macos")'.dependencies]
 everglass-macos.workspace = true
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpellChecker", "NSToolbar", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpellChecker", "NSToolbar", "NSWindow", "NSAccessibility", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSGeometry", "NSRange", "NSString"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIAccessibility"] }
+
+# Whether the user wants less motion.
+[target.'cfg(target_os = "linux")'.dependencies.zbus]
+version = "6"
+default-features = false
+features = ["default-rt", "proxy"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", default-features = false, features = ["std", "UI_ViewManagement"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }

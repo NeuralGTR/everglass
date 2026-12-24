@@ -29,8 +29,8 @@
 //! serves an AI agent instead.
 #![warn(missing_docs)]
 
-// `cargo test --workspace` has all of these; a test of this crate alone needs `--features languages`.
-#[cfg(all(doctest, feature = "agent", feature = "window", feature = "languages"))]
+// `cargo test --workspace` has all of these; a test of this crate alone needs `--features languages,video`.
+#[cfg(all(doctest, feature = "agent", feature = "window", feature = "languages", feature = "video"))]
 mod guide;
 
 pub use everglass_core::*;
@@ -38,13 +38,16 @@ pub use everglass_core::*;
 #[cfg(feature = "agent")]
 pub use everglass_agent as agent;
 
+#[cfg(feature = "video")]
+pub use everglass_video::{open as open_video, read as read_video};
+
 /// What most views use.
 pub mod prelude {
     pub use everglass_core::{
         Align, App, AppMenu, Carried, Chip, Color, Cut, Cx, Does, Drag, El, Enter, Env, FileAsk, FileKind, Film, Fit, Heard, Icon, Image,
         Item, Justify, Key, Menu, Mods, Pasted, Pen, Phase, Place, Pointer, Role, Rule, Side, SizeClass, Sound, Span, Spring, Theme, Track,
-        Tray, Web, WebAsk, WebDo, WebEvent, Window, canvas, code, col, feed, film, grid, grid_of, icon, image, input, lines, list, rich,
-        row, spacer, stack, text, ui, ui::Glyph, web,
+        Tray, Video, VideoEvent, VideoSource, Web, WebAsk, WebDo, WebEvent, Window, canvas, code, col, feed, film, grid, grid_of, icon,
+        image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph, video, web,
     };
 }
 

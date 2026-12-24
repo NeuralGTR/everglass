@@ -295,6 +295,7 @@ impl<A: App> Runtime<A> {
             Kind::Code { .. } if n.secret => Some(HIDDEN.to_owned()),
             Kind::Code { value, .. } => Some(value.to_string()),
             Kind::Web(_) => self.web_address(i),
+            _ if n.el.more.is_some() && n.el.video.is_some() => self.video_said(i),
             // Nothing of what goes into it may be told.
             _ if n.secret && n.el.on_text.is_some() => Some(HIDDEN.to_owned()),
             _ => None,

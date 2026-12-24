@@ -12,6 +12,7 @@ mod sound;
 #[path = "no_sound.rs"]
 mod sound;
 mod spelling;
+mod still;
 mod system;
 mod title_bar;
 mod touch;
@@ -57,6 +58,9 @@ enum Event {
     Spelled(String, SpellAsk, Vec<String>),
     /// Another copy was started with these words.
     Opened(Vec<String>),
+    /// The user asked their system for less motion, or for more again.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "the others are asked when a window comes to the front"))]
+    Still,
 }
 
 impl From<AccessEvent> for Event {
@@ -157,6 +161,7 @@ fn start(
         // No one is left to tell when the app is closing.
         everglass_macos::on_link(main, move |link| drop(to.send_event(Event::Opened(vec![link]))));
     }
+    still::listen(&proxy);
     let mut shell = Shell {
         name: name.to_owned(),
         // Its clock goes on from where it is.
@@ -465,7 +470,14 @@ impl Open {
         let size = self.window.inner_size().to_logical::<f64>(scale);
         let dark = self.window.theme() == Some(winit::window::Theme::Dark);
         let title_room = if self.app.merged_title_bar() { title_bar::room(&self.window) } else { Size::ZERO };
-        let env = Env { size: Size::new(size.width.max(1.0), size.height.max(1.0)), scale, dark, title_room, ..self.app.env().clone() };
+        let env = Env {
+            size: Size::new(size.width.max(1.0), size.height.max(1.0)),
+            scale,
+            dark,
+            title_room,
+            reduced_motion: still::still(),
+            ..self.app.env().clone()
+        };
         self.app.set_env(env);
         self.shown.clear();
     }
@@ -592,6 +604,12 @@ fn icon(p: Pointer) -> CursorIcon {
 impl Shell {
     fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
+    }
+
+    /// Tells every window when the user wants less motion, or more again.
+    fn calm(&mut self) {
+        let changed = |o: &&mut Open| o.app.env().reduced_motion != still::still();
+        self.open.iter_mut().filter(changed).for_each(Open::fit);
     }
 
     fn open(&mut self, events: &ActiveEventLoop) -> Result<(), Error> {
@@ -827,6 +845,7 @@ impl ApplicationHandler<Event> for Shell {
                     o.app.poll();
                 }
             }
+            Event::Still => self.calm(),
             Event::Files(files) => {
                 if let Some(o) = self.open.first_mut() {
                     self.desktop.asking = false;
@@ -929,6 +948,8 @@ impl ApplicationHandler<Event> for Shell {
                 if yes {
                     o.coming = false;
                     o.back();
+                    still::ask();
+                    self.calm();
                 }
             }
             WindowEvent::CloseRequested if i == 0 => return self.close(events),

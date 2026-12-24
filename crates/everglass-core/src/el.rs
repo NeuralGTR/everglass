@@ -20,6 +20,7 @@ use crate::image::Image;
 use crate::input::{Key, Mods, Pasted};
 use crate::motion::Spring;
 use crate::pen::Pen;
+use crate::video::{Video, VideoEvent};
 
 /// The place in the app's code that made an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -627,6 +628,10 @@ impl<M> More<M> {
         parts: None,
         spelled: None,
         film: None,
+        video: None,
+        volume: 1.0,
+        repeats: false,
+        on_video: None,
         act: None,
         on_zoom: None,
         dismiss: None,
@@ -727,6 +732,11 @@ pub struct More<M> {
     pub(crate) spelled: Option<String>,
     /// The frames, for a picture that moves, and whether it stands still.
     pub(crate) film: Option<Film>,
+    pub(crate) video: Option<Video>,
+    /// How loud its video is, from 0 to 1.
+    pub(crate) volume: f32,
+    pub(crate) repeats: bool,
+    pub(crate) on_video: Option<Rc<dyn Fn(VideoEvent) -> M>>,
     pub(crate) act: Option<Act>,
     pub(crate) on_zoom: Option<Rc<dyn Fn(Zoom) -> M>>,
     pub(crate) dismiss: Option<M>,
@@ -933,6 +943,18 @@ pub fn film<M>(f: &Film) -> El<M> {
     el
 }
 
+/// A video. It plays for as long as it is there and isn't [`paused`](El::paused), also where it is scrolled out of sight. Give
+/// it a key, so that it stays the same one and [`Cx::seek`](crate::Cx::seek) finds it, and a label that says what it shows.
+///
+/// How to play, stop and go elsewhere is the app's to draw, from what [`on_video`](El::on_video) tells. Don't start one with
+/// sound by itself, and don't start one at all where [`Env::reduced_motion`](crate::Env::reduced_motion) is on.
+#[track_caller]
+pub fn video<M>(v: &Video) -> El<M> {
+    let mut el = image(v.first()).role(Role::Video);
+    el.video = Some(v.clone());
+    el
+}
+
 /// Drawn by the app: lines, shapes, words and pictures. It has the size it is given or grows to. Give it a label that says
 /// what it shows, and [`on_drag`](El::on_drag) to draw with the pointer.
 ///
@@ -1124,11 +1146,17 @@ impl<M> El<M> {
         self.style.max_size.height = length(px);
         self
     }
-    /// Takes the space that is left, and may be made smaller than its content.
+    /// Takes the space that is left, and may be made smaller than its content, but not than its [`min_w`](Self::min_w) and
+    /// [`min_h`](Self::min_h).
     pub fn grow(mut self) -> Self {
         self.style.flex_grow = 1.0;
         self.style.flex_basis = length(0.0_f32);
-        self.style.min_size = Size { width: length(0.0_f32), height: length(0.0_f32) };
+        let min = &mut self.style.min_size;
+        for side in [&mut min.width, &mut min.height] {
+            if side.is_auto() {
+                *side = length(0.0_f32);
+            }
+        }
         self
     }
     /// Takes this part of the room that is left, next to others that do: with 1 and 2, the second gets twice as much. It is
@@ -1454,9 +1482,24 @@ impl<M> El<M> {
         self.on_zoom = Some(Rc::new(f));
         self
     }
-    /// Stops a [`film`] where it is, and lets it go on from there.
+    /// Stops a [`film`] or a [`video`] where it is, and lets it go on from there.
     pub fn paused(mut self, yes: bool) -> Self {
         self.paused = yes;
+        self
+    }
+    /// How loud a [`video`] is, from 0 to 1.
+    pub fn volume(mut self, volume: f32) -> Self {
+        self.volume = volume.clamp(0.0, 1.0);
+        self
+    }
+    /// A [`video`] starts over at its end.
+    pub fn repeats(mut self) -> Self {
+        self.repeats = true;
+        self
+    }
+    /// What happens in a [`video`]: where it is, that it is over, or that it can't go on.
+    pub fn on_video(mut self, f: impl Fn(VideoEvent) -> M + 'static) -> Self {
+        self.on_video = Some(Rc::new(f));
         self
     }
     /// How much a screen reader changes the number of [`range`](Self::range) at a time.
@@ -1977,6 +2020,13 @@ impl<M> El<M> {
                 parts: m.parts,
                 spelled: m.spelled,
                 film: m.film,
+                video: m.video,
+                volume: m.volume,
+                repeats: m.repeats,
+                on_video: m.on_video.map(|g| {
+                    let f = f.clone();
+                    Rc::new(move |v| f(g(v))) as Rc<dyn Fn(VideoEvent) -> N>
+                }),
                 act: m.act,
                 on_zoom,
                 dismiss: m.dismiss.map(&f),

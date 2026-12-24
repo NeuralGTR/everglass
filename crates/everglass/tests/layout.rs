@@ -184,3 +184,20 @@ fn a_popup_opens_beside_a_box_that_its_button_is_in() {
         s.key("escape").unwrap();
     }
 }
+
+/// Growing takes nothing away from how small it may get, in whichever order the two are said.
+#[test]
+fn what_grows_keeps_its_least_size() {
+    struct Slides;
+    impl App for Slides {
+        type Msg = f64;
+        fn update(&mut self, _: f64, _: &mut Cx<f64>) {}
+        fn view(&self, env: &Env) -> El<f64> {
+            let line = row().align(Align::Center).child(ui::slider(&env.theme, "Slide", 0.5, (0.0, 1.0), 0.1, |v| v).grow());
+            col().w_full().child(line)
+        }
+    }
+    let mut s = everglass::test(Slides);
+    assert_eq!(s.find("slider").unwrap().rect.height(), 32.0);
+    assert!(s.audit().is_empty());
+}

@@ -1,6 +1,6 @@
 //! The loudspeaker and the microphone. A thread of its own has them: opening one can take a while, and no window waits for it.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -72,6 +72,8 @@ struct Voice {
 #[derive(Default)]
 struct Mix {
     voices: Vec<Voice>,
+    /// How loud a key plays, where that isn't as it is.
+    volumes: HashMap<String, f32>,
     /// For so many moments there was nothing to play.
     quiet: usize,
 }
@@ -82,6 +84,7 @@ impl Mix {
         out.fill(0.0);
         let mut over = Vec::new();
         for v in self.voices.iter_mut().filter(|v| !v.paused) {
+            let volume = self.volumes.get(&v.key).copied().unwrap_or(1.0);
             for moment in out.chunks_mut(channels) {
                 // What ends within a moment goes on in the next piece.
                 while let Some(p) = v.pieces.front().filter(|p| p.at >= (p.sound.samples().len() / usize::from(p.sound.channels())) as f64)
@@ -101,7 +104,7 @@ impl Mix {
                         if wide == 1 && c < 2 { all[k] } else { all.get(k * wide + c).filter(|_| c < wide).copied().unwrap_or(0.0) }
                     };
                     let next = if (k + 2) * wide <= all.len() { here(k + 1) } else { here(k) };
-                    *o += here(k) * (1.0 - part) + next * part;
+                    *o += (here(k) * (1.0 - part) + next * part) * volume;
                 }
                 p.at += f64::from(p.sound.rate()) / f64::from(rate);
             }
@@ -155,8 +158,12 @@ impl Desk {
                         self.speak();
                     }
                 }
+                To::Do(SoundDo::Volume(key, volume)) => _ = lock(&self.mix).volumes.insert(key, volume),
                 To::Do(SoundDo::Stop(key)) => {
-                    lock(&self.mix).voices.retain(|v| v.key != key);
+                    let mut mix = lock(&self.mix);
+                    mix.voices.retain(|v| v.key != key);
+                    mix.volumes.remove(&key);
+                    drop(mix);
                     self.ears.retain(|e| e.1 != key);
                 }
                 To::Do(SoundDo::Listen(id, key, clear)) => {
@@ -389,7 +396,7 @@ mod tests {
         };
         let voices = voices.into_iter();
         let voices = voices.map(|(k, s)| Voice { key: k.into(), paused: false, pieces: s.into_iter().map(&mut piece).collect() });
-        Mix { voices: voices.collect(), quiet: 0 }
+        Mix { voices: voices.collect(), volumes: HashMap::new(), quiet: 0 }
     }
 
     #[test]

@@ -254,6 +254,8 @@ pub(crate) enum Effect {
     Show(String, bool),
     /// What the window does by itself.
     System(Does),
+    /// For the video with this key, in this window or in whichever has it.
+    Seek(Option<String>, String, f64),
     /// For the web view with this key, in this window or in whichever has it.
     Web(Option<String>, String, crate::web::WebDo),
 }

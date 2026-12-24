@@ -49,6 +49,8 @@ pub struct Session {
     /// What the app played, and with which key.
     played: Vec<(String, Sound)>,
     playing: Vec<Playing>,
+    /// The keys of what is held.
+    held: Vec<String>,
     listening: Vec<(u64, String)>,
     /// When sounds were last let go on.
     sounded: f64,
@@ -96,9 +98,11 @@ impl Session {
             microphone: true,
             played: Vec::new(),
             playing: Vec::new(),
+            held: Vec::new(),
             listening: Vec::new(),
             sounded: 0.0,
         };
+        s.app().be_patient(true);
         s.settle();
         s.seen = s.app().nodes();
         s
@@ -205,8 +209,8 @@ impl Session {
         let now = self.app().now();
         let mut by = (now - std::mem::replace(&mut self.sounded, now)).max(0.0);
         loop {
-            let held: Vec<String> = self.app().sounds().into_iter().filter(|s| s.paused).map(|s| s.key).collect();
-            let mut keys: Vec<String> = held;
+            self.held.retain(|k| self.playing.iter().any(|p| p.key == *k));
+            let mut keys: Vec<String> = self.held.clone();
             let mut over = Vec::new();
             let mut spent: Vec<(String, f64)> = Vec::new();
             for p in &mut self.playing {
@@ -252,7 +256,11 @@ impl Session {
                         self.playing.retain(|p| p.key != key);
                         self.listening.retain(|l| l.1 != key);
                     }
-                    SoundDo::Pause(..) => {}
+                    SoundDo::Pause(key, yes) => {
+                        self.held.retain(|k| *k != key);
+                        self.held.extend(yes.then_some(key));
+                    }
+                    SoundDo::Volume(..) => {}
                 }
             }
         }
@@ -358,7 +366,8 @@ impl Session {
         for w in wanted {
             if self.windows.iter().all(|(k, _)| *k != w.key) {
                 let env = Env { size: w.size, ..self.windows[0].1.env().clone() };
-                let window = self.windows[0].1.open_window(&w.key, env);
+                let mut window = self.windows[0].1.open_window(&w.key, env);
+                window.be_patient(true);
                 self.windows.push((w.key, window));
                 self.on = self.windows.len() - 1;
             }

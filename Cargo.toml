@@ -15,6 +15,7 @@ everglass-core = { path = "crates/everglass-core", version = "0.2.0" }
 everglass-agent = { path = "crates/everglass-agent", version = "0.2.0" }
 everglass-macos = { path = "crates/everglass-macos", version = "0.2.0" }
 everglass-paint = { path = "crates/everglass-paint", version = "0.2.0" }
+everglass-video = { path = "crates/everglass-video", version = "0.2.0" }
 everglass-window = { path = "crates/everglass-window", version = "0.2.0" }
 accesskit = "0.25"
 accesskit_winit = "0.34"

@@ -175,6 +175,8 @@ pub enum SoundDo {
     Play(u64, String, Sound),
     /// Hold what this key plays, or go on.
     Pause(String, bool),
+    /// How loud this key plays from now on, from 0 to 1, until it is stopped.
+    Volume(String, f32),
     /// Turn the microphone on. With true, what plays meanwhile is taken out of what it hears.
     Listen(u64, String, bool),
     /// Drop what has this key, sounds and listening.
@@ -226,6 +228,8 @@ impl<M: 'static> Ask<M> {
 enum Live<M> {
     Plays(Then<M>),
     Listens(Hears<M>),
+    /// A piece of a video's sound.
+    Video,
 }
 
 /// What plays and listens, and who is told.
@@ -234,11 +238,13 @@ pub(crate) struct Sounds<M> {
     live: Vec<(u64, String, Live<M>)>,
     paused: Vec<String>,
     todo: Vec<SoundDo>,
+    /// What became of pieces of videos.
+    pub videos: Vec<(u64, SoundTold)>,
 }
 
 impl<M> Default for Sounds<M> {
     fn default() -> Self {
-        Self { next: 0, live: Vec::new(), paused: Vec::new(), todo: Vec::new() }
+        Self { next: 0, live: Vec::new(), paused: Vec::new(), todo: Vec::new(), videos: Vec::new() }
     }
 }
 
@@ -256,6 +262,42 @@ impl<M> Sounds<M> {
         keys.iter().for_each(|k| self.stop(k));
     }
 
+    /// Hands over a piece of a video's sound. Gives its number.
+    pub fn feed(&mut self, key: &str, sound: Sound, volume: f32) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        if volume != 1.0 && self.live.iter().all(|l| l.1 != key) {
+            self.todo.push(SoundDo::Volume(key.into(), volume));
+        }
+        self.live.push((id, key.into(), Live::Video));
+        self.todo.push(SoundDo::Play(id, key.into(), sound));
+        id
+    }
+
+    pub fn volume(&mut self, key: &str, volume: f32) {
+        if self.live.iter().any(|l| l.1 == key) {
+            self.todo.push(SoundDo::Volume(key.into(), volume));
+        }
+    }
+
+    /// Stops the videos of windows that are gone.
+    pub fn stop_windows(&mut self, there: &[String]) {
+        let stay: Vec<String> = there.iter().map(String::as_str).chain([""]).map(crate::video::begin).collect();
+        let gone = |l: &(u64, String, Live<M>)| matches!(l.2, Live::Video) && !stay.iter().any(|b| l.1.starts_with(b));
+        let keys: Vec<String> = self.live.iter().filter(|l| gone(l)).map(|l| l.1.clone()).collect();
+        keys.iter().for_each(|k| self.stop(k));
+    }
+
+    /// Holds what this key plays, or lets it go on.
+    pub fn hold(&mut self, key: &str, yes: bool) {
+        let plays = self.live.iter().any(|l| l.1 == key && !matches!(l.2, Live::Listens(_)));
+        if plays && yes != self.paused.iter().any(|k| k == key) {
+            self.paused.retain(|k| *k != key);
+            self.paused.extend(yes.then(|| key.to_owned()));
+            self.todo.push(SoundDo::Pause(key.into(), yes));
+        }
+    }
+
     pub fn ask(&mut self, ask: Ask<M>) {
         let id = self.next;
         self.next += 1;
@@ -267,14 +309,7 @@ impl<M> Sounds<M> {
                 self.live.push((id, key.clone(), Live::Plays(then)));
                 self.todo.push(SoundDo::Play(id, key, sound));
             }
-            Ask::Pause(key, yes) => {
-                let plays = self.live.iter().any(|l| l.1 == key && matches!(l.2, Live::Plays(_)));
-                if plays && yes != self.paused.contains(&key) {
-                    self.paused.retain(|k| *k != key);
-                    self.paused.extend(yes.then(|| key.clone()));
-                    self.todo.push(SoundDo::Pause(key, yes));
-                }
-            }
+            Ask::Pause(key, yes) => self.hold(&key, yes),
             Ask::Listen(key, clear, hears) => {
                 self.stop(&key);
                 self.live.push((id, key.clone(), Live::Listens(hears)));
@@ -286,6 +321,14 @@ impl<M> Sounds<M> {
     /// The message for the app, unless it stopped this in the meantime.
     fn told(&mut self, id: u64, told: SoundTold) -> Option<M> {
         let at = self.live.iter().position(|l| l.0 == id)?;
+        if matches!(self.live[at].2, Live::Video) {
+            let (_, key, _) = self.live.remove(at);
+            if self.live.iter().all(|l| l.1 != key) {
+                self.paused.retain(|k| *k != key);
+            }
+            self.videos.push((id, told));
+            return None;
+        }
         let heard = match (told, &self.live[at].2) {
             (SoundTold::Heard(h), Live::Listens(_)) => h,
             (SoundTold::Failed(why), Live::Listens(_)) => Heard::Failed(why),
@@ -310,7 +353,8 @@ impl<M> Sounds<M> {
 
     fn now(&self) -> Vec<SoundNow> {
         let mut out: Vec<SoundNow> = Vec::new();
-        for (_, key, live) in &self.live {
+        // A video is told where it is seen.
+        for (_, key, live) in self.live.iter().filter(|l| !matches!(l.2, Live::Video)) {
             if out.iter().all(|n| n.key != *key) {
                 let listens = matches!(live, Live::Listens(_));
                 out.push(SoundNow { key: key.clone(), listens, paused: self.paused.contains(key) });
@@ -357,7 +401,11 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn sound_event(&mut self, id: u64, told: SoundTold) {
-        let m = self.shared.borrow_mut().sounds.told(id, told);
+        let (m, videos) = {
+            let mut s = self.shared.borrow_mut();
+            (s.sounds.told(id, told), std::mem::take(&mut s.sounds.videos))
+        };
+        videos.iter().for_each(|(id, told)| self.video_heard(*id, told));
         if let Some(m) = m {
             self.send_from(None, m);
         }

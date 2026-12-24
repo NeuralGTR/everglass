@@ -16,7 +16,17 @@ struct Painter {
     resources: Resources,
     scene: Scene,
     /// Pictures on the graphics card, and how many frames ago each was last shown.
-    pictures: HashMap<u64, (wgpu::TextureView, u32)>,
+    pictures: HashMap<u64, OnCard>,
+}
+
+/// A picture on the graphics card.
+struct OnCard {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// How many frames ago it was last shown.
+    age: u32,
+    /// Its place can be taken by the next one of its size.
+    brief: bool,
 }
 
 /// A picture leaves the graphics card after this many frames without it.
@@ -51,38 +61,47 @@ impl Painter {
         self.scene = Scene::new(width, height);
     }
 
-    fn upload(&self, image: &Image) -> wgpu::TextureView {
+    fn upload(&mut self, image: &Image) -> OnCard {
         let size = wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        // One of a video goes where one before it was.
+        let free = |p: &OnCard| p.brief && p.age > 0 && p.texture.size() == size;
+        let place = image.is_brief().then(|| self.pictures.iter().find(|(_, p)| free(p)).map(|(id, _)| *id)).flatten();
+        let old = place.and_then(|id| self.pictures.remove(&id)).map(|p| p.texture);
+        let new = || {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let texture = old.unwrap_or_else(new);
         let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(image.width() * 4), rows_per_image: None };
         self.queue.write_texture(texture.as_image_copy(), image.pixels(), rows, size);
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        OnCard { texture, view, age: 0, brief: image.is_brief() }
     }
 
     fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture) -> Result<(), Error> {
-        self.pictures.retain(|_, (_, age)| {
-            *age += 1;
-            *age < KEEP
+        self.pictures.retain(|_, p| {
+            p.age += 1;
+            p.age < if p.brief { 3 } else { KEEP }
         });
         let mut bound = TextureBindings::new();
         for image in everglass_paint::images(drawing, scale) {
             let view = match self.pictures.get_mut(&image.id()) {
-                Some((view, age)) => {
-                    *age = 0;
-                    view.clone()
+                Some(p) => {
+                    p.age = 0;
+                    p.view.clone()
                 }
                 None => {
-                    let view = self.upload(&image);
-                    self.pictures.insert(image.id(), (view.clone(), 0));
+                    let p = self.upload(&image);
+                    let view = p.view.clone();
+                    self.pictures.insert(image.id(), p);
                     view
                 }
             };
@@ -166,6 +185,8 @@ impl Gpu {
         if let Some(f) = plain.into_iter().find(|f| formats.contains(f)) {
             config.format = f;
         }
+        // Each frame waits for the screen. The first way that a card offers may be another, and draws far more than is seen.
+        config.present_mode = wgpu::PresentMode::Fifo;
         let painter = match warm.filter(|_| config.format == wgpu::TextureFormat::Bgra8Unorm) {
             Some(mut w) => {
                 w.painter.resize(config.width, config.height);

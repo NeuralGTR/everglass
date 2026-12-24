@@ -51,4 +51,4 @@ The audit in the last lines measures the contrast of text in the light and in th
 
 ## Motion
 
-`motion(Spring::snappy())` lets an element glide to where it goes next. `enter` and `exit` say how it comes and goes. When the user asked their system for less motion, everything is in its place at once.
+`motion(Spring::snappy())` lets an element glide to where it goes next. `enter` and `exit` say how it comes and goes. When the user asked their system for less motion, everything is in its place at once. macOS, Windows and iOS are asked at the start and when a window comes to the front, and Linux tells of a change by itself, over the desktop portal. Android isn't asked yet. What the app moves by itself should look at `env.reduced_motion`.

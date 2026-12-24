@@ -44,7 +44,7 @@ everglass new my-app
 
 Then, in its folder, `everglass dev` runs it, and builds and restarts it when a file changes. The new one opens on the screen the old one was on, because the steps taken in it are done again. `everglass check` audits it and `everglass bundle` makes the program to ship: a signed app in a disk image on macOS, a `.deb` and an archive on Linux, a plain program on Windows.
 
-The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, web pages in a window, sound, several windows, and packaging.
+The [guide](docs/guide/README.md) goes on from there: layout, text, input, state, theming, accessibility, testing, agents, menus and the tray, web pages in a window, sound, video, several windows, and packaging.
 
 To use it in a project you already have, run `cargo add everglass`. While the API is changing, a new version may need changes in your code.
 
@@ -157,7 +157,8 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
 | Web pages in a window, `web`, with the feature `web`: every step of a page is allowed by the app or refused | macOS: loading, going back, refusing, downloads, profiles and messages tried with real pages, and seen cut off, hidden behind a menu and back; clicks and keys not yet tried by hand. Windows and Linux with X11: a page is opened in a real window in CI, on Linux also seen cut off and hidden, not yet used by hand. On Windows a page becomes smaller where it scrolls out of its box, and isn't cut off. Not on Wayland and phones. Building it on Linux needs WebKitGTK. See [the guide](docs/guide/web.md) |
 | Sound, `cx.play` and `cx.listen`, with the feature `sound`: pieces that follow without a gap, pausing, and the microphone, asked for only when the app starts it; for talking, `cx.converse` takes what the app plays out of what it hears | tested without a window. macOS: playing tried on a real loudspeaker, the microphone only compiled. Linux: playing, the microphone and taking the echo out tried by CI through PulseAudio, with devices that no one hears. Echo in a real room: not yet tried. Windows: only compiled. Phones: playing only compiled, no microphone. Building it on Linux needs ALSA. See [the guide](docs/guide/sound.md) |
-| Video, custom shaders, running in a browser, changing code without a restart | not there |
+| Video, `video`, with the feature `video`: MP4 with H.264 and AAC, playing, stopping, going elsewhere, volume, and its sound in step | tested without a window with a real file. Not yet watched and heard by a person. Decoded on the processor. No H.265, AV1 or WebM. See [the guide](docs/guide/video.md) |
+| Custom shaders, running in a browser, changing code without a restart | not there |
 | Contrast of text over a picture | not measured by the audit |
 
 ## Crates

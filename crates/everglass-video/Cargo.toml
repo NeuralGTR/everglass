@@ -1,0 +1,18 @@
+[package]
+name = "everglass-video"
+description = "Reads MP4 videos for Everglass, with H.264 pictures and AAC sound, all in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+everglass-core.workspace = true
+re_mp4 = "0.6"
+rust_h264 = "0.6"
+# Without its own `unsafe`, which is only there for speed.
+rusty_aac = { version = "2.3", default-features = false }

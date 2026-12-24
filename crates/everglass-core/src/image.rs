@@ -12,6 +12,8 @@ struct Data {
     /// Red, green, blue and alpha, already multiplied by alpha.
     pixels: Arc<Vec<u8>>,
     clear: bool,
+    /// Shown for a moment only, like one of a video.
+    brief: bool,
     /// Half its size, and half of that: what is drawn when it is shown small, so it doesn't shimmer.
     half: Mutex<Option<Image>>,
     /// What it is drawn from, for one made of shapes.
@@ -58,10 +60,22 @@ impl Image {
                 }
             }
         }
-        Some(Self::ready(width, height, pixels, clear))
+        Some(Self::ready(width, height, pixels, clear, false))
     }
 
-    fn ready(width: u32, height: u32, pixels: Vec<u8>, clear: bool) -> Self {
+    /// The same for one of many that follow each other quickly, as in a video: nothing is kept for showing it again, and every
+    /// alpha byte has to be 255.
+    pub fn brief(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let right = width > 0 && height > 0 && width <= LARGEST && height <= LARGEST;
+        (right && pixels.len() == width as usize * height as usize * 4).then(|| Self::ready(width, height, pixels, false, true))
+    }
+
+    /// Whether it was made with [`brief`](Self::brief).
+    pub fn is_brief(&self) -> bool {
+        self.0.brief
+    }
+
+    fn ready(width: u32, height: u32, pixels: Vec<u8>, clear: bool, brief: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         Self(Arc::new(Data {
@@ -70,6 +84,7 @@ impl Image {
             height,
             pixels: Arc::new(pixels),
             clear,
+            brief,
             half: Mutex::new(None),
             #[cfg(feature = "svg")]
             shapes: None,
@@ -100,7 +115,16 @@ impl Image {
         let d = &first.0;
         let (id, width, height, pixels, clear) = (d.id, d.width, d.height, d.pixels.clone(), d.clear);
         let drawn = Mutex::new([(own, first.clone())].into());
-        Ok(Self(Arc::new(Data { id, width, height, pixels, clear, half: Mutex::new(None), shapes: Some(Shapes { tree, drawn }) })))
+        Ok(Self(Arc::new(Data {
+            id,
+            width,
+            height,
+            pixels,
+            clear,
+            brief: false,
+            half: Mutex::new(None),
+            shapes: Some(Shapes { tree, drawn }),
+        })))
     }
 
     #[cfg(feature = "svg")]
@@ -114,7 +138,7 @@ impl Image {
         resvg::render(tree, resvg::tiny_skia::Transform::from_scale(by, by), &mut to.as_mut());
         let pixels = to.take();
         let clear = pixels.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
-        Some(Self::ready(width, height as u32, pixels, clear))
+        Some(Self::ready(width, height as u32, pixels, clear, false))
     }
 
     /// Its width in pixels.
@@ -162,7 +186,7 @@ impl Image {
             }
         }
         let mut at = self.clone();
-        while f64::from(at.0.width) >= width * 2.0 && at.0.width >= 2 && at.0.height >= 2 {
+        while !self.0.brief && f64::from(at.0.width) >= width * 2.0 && at.0.width >= 2 && at.0.height >= 2 {
             let half = at.0.half.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| at.halved()).clone();
             at = half;
         }
@@ -181,7 +205,7 @@ impl Image {
                 }
             }
         }
-        Self::ready(hw as u32, hh as u32, out, self.0.clear)
+        Self::ready(hw as u32, hh as u32, out, self.0.clear, false)
     }
 }
 

@@ -27,10 +27,13 @@ web = ["window", "everglass-window/web"]
 
 # The microphone and the loudspeaker, with `cx.listen` and `cx.play`. On Linux building it needs libasound2-dev.
 sound = ["window", "everglass-window/sound"]
+# MP4 videos, with `open_video`. They are heard with the feature `sound`.
+video = ["dep:everglass-video"]
 
 [dependencies]
 everglass-core.workspace = true
 everglass-agent = { workspace = true, optional = true }
+everglass-video = { workspace = true, optional = true }
 everglass-window = { workspace = true, optional = true }
 
 [lints]
