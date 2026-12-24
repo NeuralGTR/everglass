@@ -1,4 +1,4 @@
-"""Stands in for the part of a Linux desktop that shares its settings and knows where it is.
+"""Stands in for the part of a Linux desktop that shares its settings, shows notifications and knows where it is.
 
 USR1 asks for less motion. With the word `no` its user doesn't want to say where they are.
 """
@@ -13,6 +13,7 @@ from gi.repository import GLib
 
 NAME = "org.freedesktop.portal.Settings"
 WHERE, KEY = "org.freedesktop.appearance", "reduced-motion"
+SHOWS = "org.freedesktop.Notifications"
 PLACE = "org.freedesktop.portal.Location"
 ROOT = "/org/freedesktop/portal/desktop"
 
@@ -35,7 +36,6 @@ class Settings(dbus.service.Object):
         self.still = 1
         self.SettingChanged(WHERE, KEY, dbus.UInt32(1, variant_level=1))
         return True
-
 
     @dbus.service.method(PLACE, in_signature="a{sv}", out_signature="o", sender_keyword="who")
     def CreateSession(self, how, who):
@@ -86,9 +86,36 @@ class Session(dbus.service.Object):
         self.remove_from_connection()
 
 
+class Notices(dbus.service.Object):
+    """Its user presses what says so."""
+
+    last = 0
+
+    @dbus.service.method(SHOWS, in_signature="susssasa{sv}i", out_signature="u")
+    def Notify(self, app, replaces, icon, title, body, actions, hints, timeout):
+        self.last += 1
+        if body == "Press here" and "default" in actions:
+            GLib.timeout_add(300, self.ActionInvoked, dbus.UInt32(self.last), "default")
+        return self.last
+
+    @dbus.service.method(SHOWS, out_signature="as")
+    def GetCapabilities(self):
+        return ["body", "actions"]
+
+    @dbus.service.method(SHOWS, out_signature="ssss")
+    def GetServerInformation(self):
+        return "desktop", "everglass", "1", "1.2"
+
+    @dbus.service.signal(SHOWS, signature="us")
+    def ActionInvoked(self, number, action):
+        pass
+
+
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus)
+shows = dbus.service.BusName(SHOWS, bus)
 settings = Settings(bus, ROOT)
+notices = Notices(bus, "/org/freedesktop/Notifications")
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, settings.change)
 GLib.MainLoop().run()

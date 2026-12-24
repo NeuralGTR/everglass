@@ -233,7 +233,7 @@ impl App for Gallery {
             Msg::Files(f) => {
                 self.files.extend(f);
                 if !self.files.is_empty() {
-                    cx.notify("Files added", format!("{} on the list", self.files.len()));
+                    cx.notify_then("Files added", format!("{} on the list", self.files.len()), Msg::Tab(0));
                 }
             }
             Msg::Held(yes) => self.held = yes,

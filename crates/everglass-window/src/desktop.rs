@@ -244,7 +244,7 @@ mod real {
         })
     }
 
-    pub(crate) fn notify(app: &str, n: Notice) {
+    pub(crate) fn notify(app: &str, n: Notice, pressed: impl Fn(u64) + Send + 'static) {
         #[cfg(target_os = "macos")]
         if !named() {
             return eprintln!(
@@ -253,9 +253,23 @@ mod real {
             );
         }
         let app = app.to_owned();
-        // Some systems take their time, and none of them has anything to say that the app could act on.
+        // Some systems take their time, and all of them until the user does something.
         std::thread::spawn(move || {
-            let _ = notify_rust::Notification::new().appname(&app).summary(&n.title).body(&n.body).show();
+            let mut notice = notify_rust::Notification::new();
+            notice.appname(&app).summary(&n.title).body(&n.body);
+            // On Linux a notification can only be pressed when it says so.
+            #[cfg(target_os = "linux")]
+            if n.number.is_some() {
+                notice.action("default", "");
+            }
+            let shown = notice.show();
+            if let (Ok(shown), Some(number)) = (shown, n.number) {
+                let _ = shown.wait_for_response(|what: &notify_rust::NotificationResponse| {
+                    if what.is_default_action() {
+                        pressed(number);
+                    }
+                });
+            }
         });
     }
 }
@@ -284,4 +298,4 @@ impl Desktop {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-pub(crate) fn notify(_: &str, _: Notice) {}
+pub(crate) fn notify(_: &str, _: Notice, _: impl Fn(u64)) {}

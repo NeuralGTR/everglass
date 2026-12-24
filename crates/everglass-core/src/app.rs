@@ -239,6 +239,8 @@ pub struct Notice {
     pub title: String,
     /// What is below it.
     pub body: String,
+    /// Its number, when the app wants to know that it was pressed.
+    pub number: Option<u64>,
 }
 
 /// Something the app asked the outside to do.
@@ -333,6 +335,7 @@ pub(crate) enum Later<M> {
     StopAll(String),
     Sound(crate::sound::Ask<M>),
     Locate(String, crate::located::Then<M>),
+    Notify(Notice, M),
 }
 
 /// The work that goes on, by its key. It is told to stop when the app ends.
@@ -349,6 +352,7 @@ impl<M: 'static> Later<M> {
             Later::StopAll(k) => Later::StopAll(within(name, &k)),
             Later::Sound(ask) => Later::Sound(ask.map(|k| within(name, &k), f)),
             Later::Locate(k, then) => Later::Locate(within(name, &k), Box::new(move |place| f(then(place)))),
+            Later::Notify(n, m) => Later::Notify(n, f(m)),
         }
     }
 }
@@ -430,6 +434,8 @@ pub(crate) struct Shared<A: App> {
     pub asks: VecDeque<Asked<A::Msg>>,
     pub sounds: crate::sound::Sounds<A::Msg>,
     pub locating: crate::located::Locating<A::Msg>,
+    /// What pressing a notification says, by its number.
+    pub notices: VecDeque<(u64, A::Msg)>,
     pub proxy: Proxy<A::Msg>,
     pub rx: Receiver<Sent<A::Msg>>,
     pub tasks: Arc<AtomicUsize>,
@@ -570,7 +576,12 @@ impl<M: Send + 'static> Cx<M> {
     }
     /// Shows a notification of the system.
     pub fn notify(&mut self, title: impl Into<String>, body: impl Into<String>) {
-        self.effects.push(Effect::Notify(Notice { title: title.into(), body: body.into() }));
+        self.effects.push(Effect::Notify(Notice { title: title.into(), body: body.into(), number: None }));
+    }
+    /// Shows a notification of the system, and sends the message when the user presses it. The window comes to the front
+    /// then. The last hundred are remembered for as long as the app runs.
+    pub fn notify_then(&mut self, title: impl Into<String>, body: impl Into<String>, pressed: M) {
+        self.later.push(Later::Notify(Notice { title: title.into(), body: body.into(), number: None }, pressed));
     }
     /// Asks for files in the system's file window. The answer is empty when the user cancels.
     pub fn ask_files(&mut self, ask: FileAsk, then: impl FnOnce(Vec<PathBuf>) -> M + 'static) {

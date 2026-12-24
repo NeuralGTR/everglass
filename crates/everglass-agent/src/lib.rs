@@ -395,6 +395,17 @@ impl Session {
         &self.notices
     }
 
+    /// Presses the latest notification with this title. The window comes to the front, as it would.
+    pub fn press_notice(&mut self, title: &str) -> Result<(), String> {
+        let sent = self.notices.iter().rev().find(|n| n.title == title);
+        let number = sent.ok_or_else(|| format!("There is no notification {title:?}."))?.number;
+        let number = number.ok_or_else(|| format!("The app doesn't listen to the notification {title:?}: cx.notify_then does."))?;
+        self.app().notice_pressed(number);
+        self.hidden.retain(|key| !key.is_empty());
+        self.settle();
+        Ok(())
+    }
+
     /// Waits until nothing moves and background work is back, for at most ten seconds of each.
     pub fn settle(&mut self) {
         let start = Instant::now();
@@ -677,6 +688,7 @@ impl Session {
                 self.hear(key, &sound)?;
             }
             Step::Locate(place) => self.locate(place.clone())?,
+            Step::Notification(title) => self.press_notice(title)?,
             Step::Files(files) => {
                 if self.app().asked_files().is_none() {
                     return Err("The app isn't asking for files.".into());
@@ -884,6 +896,9 @@ impl Session {
         }
         if let Some(a) = self.app().asked_files() {
             out.push_str(&format!("the app asks for files: {:?} {:?}. Answer with files path, path (nothing cancels)\n", a.what, a.title));
+        }
+        if let Some(n) = self.notices.iter().rev().find(|n| n.number.is_some()) {
+            out.push_str(&format!("the app sent a notification: {:?} {:?}. Press it with notification {}\n", n.title, n.body, n.title));
         }
         for (_, key) in self.app().locating() {
             out.push_str(&format!("the app asks where the user is: {key}. Answer with locate 52.52 13.4, or locate refused\n"));

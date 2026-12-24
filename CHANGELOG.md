@@ -12,6 +12,7 @@
 - **Where the pointer is** over an element, `on_point`, and the step `point` for agents and tests. `on_point_in` also tells how large the element is.
 - **Dashed borders**, `dashed`.
 - **Fields**: `focus_border`, for the field or a box around it, and `placeholder_color`.
+- **A notification that was pressed** sends a message, `cx.notify_then`, and the step `notification`.
 - **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
 - **Parts that stay in sight** at the start of a box that scrolls sideways, `stays_at_start`.
 - **From right to left**, a box that scrolls sideways can be scrolled to its end, which was out of reach, and blocks of code start on the left.

@@ -16,7 +16,7 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: WebRTC, looking up names ahead, connecting ahead. Which part of a page wants to go somewhere, and why an address couldn't be reached.
 - [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
-- [ ] Pressing a notification tells the app which one it was.
+- [x] Pressing a notification tells the app which one it was: `cx.notify_then`.
 - [ ] Pasting without style, looking up a word and reading aloud in menus, zoom of the whole window.
 - [ ] The program ends when its last window closes on Wayland, and quitting from the Dock asks first.
 - [ ] Web pages on Wayland, through a way for an app to choose X11 at its start, with what that costs.

@@ -110,6 +110,12 @@ fn files_are_asked_for_dropped_and_cleared() {
     s.step("drop #files = /b/three.txt").unwrap();
     assert!(s.look().contains("three.txt"));
     assert_eq!(s.notices().len(), 2);
+    assert!(s.look().contains("a notification: \"Files added\" \"3 on the list\""), "{}", s.look());
+    s.click("tab \"Text\"").unwrap();
+    assert!(s.find("#files").is_err());
+    s.step("notification Files added").unwrap();
+    assert!(s.find("#files").is_ok(), "pressing it goes to the list");
+    assert!(s.step("notification Nothing").is_err());
     s.step("right-click #files").unwrap();
     s.click("menu-item \"Clear the list\"").unwrap();
     s.click("dialog \"Clear the list?\"").unwrap();

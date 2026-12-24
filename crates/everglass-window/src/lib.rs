@@ -61,6 +61,9 @@ enum Event {
     /// What the dictionary said to a window's question.
     #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), expect(dead_code, reason = "only there it takes a while"))]
     Spelled(String, SpellAsk, Vec<String>),
+    /// The notification with this number was pressed.
+    #[cfg_attr(any(target_os = "ios", target_os = "android"), expect(dead_code, reason = "there are none there yet"))]
+    Noticed(u64),
     /// Another copy was started with these words.
     Opened(Vec<String>),
     /// The user asked their system for less motion, or for more again.
@@ -702,7 +705,8 @@ impl Shell {
             system::open(&url);
         }
         for n in o.app.take_notices() {
-            desktop::notify(&self.name, n);
+            let to = self.proxy.clone();
+            desktop::notify(&self.name, n, move |number| drop(to.send_event(Event::Noticed(number))));
         }
         let does = o.app.take_does();
         for what in does {
@@ -880,6 +884,12 @@ impl ApplicationHandler<Event> for Shell {
             Event::Spelled(window, ask, found) => {
                 if let Some(o) = self.open.iter_mut().find(|o| o.key == window) {
                     o.app.learn_spelling(ask, found);
+                }
+            }
+            Event::Noticed(number) => {
+                if let Some(o) = self.open.first_mut() {
+                    o.app.notice_pressed(number);
+                    o.come();
                 }
             }
             Event::Opened(words) => {

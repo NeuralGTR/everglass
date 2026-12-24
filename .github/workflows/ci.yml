@@ -102,8 +102,8 @@ jobs:
           cargo build -p bench --locked
           xvfb-run -a dbus-run-session -- .github/scripts/still.sh target/debug/bench
           cargo clippy -p gallery --features location --all-targets --locked -- -D warnings
-          cargo build -p gallery --bin place --features location --locked
-          xvfb-run -a dbus-run-session -- .github/scripts/place.sh target/debug/place
+          cargo build -p gallery --bin place --bin notice --features location --locked
+          xvfb-run -a dbus-run-session -- .github/scripts/place.sh target/debug/place target/debug/notice
           # A loudspeaker that no one hears, and a microphone that hears what it plays.
           cargo clippy -p voice --features sound --all-targets --locked -- -D warnings
           cargo build -p voice --features sound --bin sounds --locked

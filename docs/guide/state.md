@@ -100,7 +100,7 @@ Without a window the clock only moves when you say so, so a test never waits for
 
 ## What is outside the app
 
-`copy`, `open` (a link), `notify`, `ask_files`, `focus`, `reveal` and `quit` are on `Cx` too. For passwords and tokens use the system's own store, for example with the `keyring` crate. Never write them to a file.
+`copy`, `open` (a link), `notify`, `ask_files`, `focus`, `reveal` and `quit` are on `Cx` too. `cx.notify_then(title, body, msg)` shows a notification and sends the message when the user presses it, also after a while. For passwords and tokens use the system's own store, for example with the `keyring` crate. Never write them to a file.
 
 ## Parts with a state of their own
 

@@ -40,6 +40,7 @@ When more than one element matches, nothing is done and the answer lists them.
 | `paste-picture a.png` | pastes the picture in this file, as if copied in another app |
 | `hear voice = hello.wav` | lets the app hear a WAV file where it listens with the key `voice`. No real microphone or loudspeaker is ever used without a window |
 | `locate 52.52 13.4` | answers the app's question where the user is; `locate refused` is a no, `locate failed` means no one knows. The system is never asked without a window |
+| `notification Files added` | presses the latest notification with this title, when the app wants to know. The system never shows one without a window |
 | `files a.png` | answers the app's question for files; `files` alone cancels it |
 | `choose File > Save` | chooses from the menu bar |
 | `tray Open` | chooses from the menu of the tray icon |

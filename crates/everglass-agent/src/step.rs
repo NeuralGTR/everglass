@@ -60,6 +60,8 @@ pub enum Step {
     PastePicture(String),
     /// Lets the app hear a WAV file where it listens with this key.
     Hear(String, String),
+    /// Presses the latest notification with this title.
+    Notification(String),
     /// Answers the app's question where the user is: `locate 52.52 13.4`, `locate refused` or `locate failed`.
     Locate(Located),
     /// Answers the app's question for files; none cancels.
@@ -192,6 +194,7 @@ impl Step {
                 Some((key, file)) => Step::Hear(key.trim().into(), file.trim().into()),
                 None => return bad("write hear voice = hello.wav, with the key the app listens with"),
             },
+            "notification" => Step::Notification(rest.into()),
             "locate" => match (rest, rest.split_once(' ').map(|(a, b)| (a.trim().parse::<f64>(), b.trim().parse::<f64>()))) {
                 ("refused", _) => Step::Locate(Located::Refused),
                 ("failed", _) => Step::Locate(Located::Failed("There is no answer".into())),
@@ -260,6 +263,7 @@ impl std::fmt::Display for Step {
             Step::PastePicture(p) => write!(f, "paste-picture {p}"),
             Step::Hear(k, p) => write!(f, "hear {k} = {p}"),
             Step::Locate(Located::Found { latitude, longitude }) => write!(f, "locate {latitude} {longitude}"),
+            Step::Notification(title) => write!(f, "notification {title}"),
             Step::Locate(Located::Refused) => write!(f, "locate refused"),
             Step::Locate(Located::Failed(_)) => write!(f, "locate failed"),
             Step::Files(p) => write!(f, "files {}", p.join(", ")),

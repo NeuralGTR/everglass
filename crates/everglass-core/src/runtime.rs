@@ -341,6 +341,8 @@ pub trait Drive {
     fn pointer(&mut self) -> Pointer;
     /// Notifications to show, once.
     fn take_notices(&mut self) -> Vec<Notice>;
+    /// The user pressed the notification with this number.
+    fn notice_pressed(&mut self, number: u64);
     /// Files the app waits for. Answer with [`answer_files`](Self::answer_files).
     fn asked_files(&self) -> Option<FileAsk>;
     /// Answers [`asked_files`](Self::asked_files); none cancels.
@@ -551,6 +553,7 @@ impl<A: App> Runtime<A> {
             asks: VecDeque::new(),
             sounds: Default::default(),
             locating: Default::default(),
+            notices: VecDeque::new(),
             proxy: Proxy::new(tx),
             rx,
             tasks: Arc::default(),
@@ -662,6 +665,14 @@ impl<A: App> Runtime<A> {
                 Later::Work(key, stop) => s.running.begin(key, stop),
                 Later::Sound(ask) => s.sounds.ask(ask),
                 Later::Locate(key, then) => s.locating.ask(key, then),
+                Later::Notify(notice, pressed) => {
+                    let number = s.notices.back().map_or(0, |n| n.0 + 1);
+                    s.notices.push_back((number, pressed));
+                    if s.notices.len() > 100 {
+                        s.notices.pop_front();
+                    }
+                    s.effects.push(Effect::Notify(Notice { number: Some(number), ..notice }));
+                }
                 Later::Stop(key) => {
                     s.timers.retain(|t| t.key.as_deref() != Some(&key));
                     s.running.stop(&key);
@@ -3273,6 +3284,13 @@ impl<A: App> Drive for Runtime<A> {
         self.take_effects(|e| if let Effect::Open(u) = e { Ok(u) } else { Err(e) })
     }
 
+    fn notice_pressed(&mut self, number: u64) {
+        // One that was pressed may still be there, and be pressed again.
+        let pressed = self.shared.borrow().notices.iter().find(|n| n.0 == number).map(|n| n.1.clone());
+        if let Some(m) = pressed {
+            self.send_from(None, m);
+        }
+    }
     fn take_notices(&mut self) -> Vec<Notice> {
         self.take_effects(|e| if let Effect::Notify(n) = e { Ok(n) } else { Err(e) })
     }
