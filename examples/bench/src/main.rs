@@ -2,6 +2,9 @@
 //!
 //! `cargo run --release -p bench`. `docs/speed.md` says what each scene is, so others can build the same.
 //! `cargo run --release -p bench -- window` opens the cards in a window, to look at memory and start time.
+//! `cargo run --release -p bench -- motion spring` moves something in a window, to look at how smooth it is.
+
+mod motion;
 
 use everglass::kurbo::{Point, Vec2};
 use everglass::prelude::*;
@@ -141,6 +144,9 @@ fn measure(scene: Scene) -> [f64; 4] {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("window") {
         return everglass::run("Bench", app(Scene::Cards));
+    }
+    if let Some(what) = std::env::args().skip_while(|a| a != "motion").nth(1) {
+        return everglass::run("Bench", motion::Moves::new(&what));
     }
     // `bench again 2` measures the third scene over and over, for a profiler.
     if let Some(at) = std::env::args().skip_while(|a| a != "again").nth(1) {
