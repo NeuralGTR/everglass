@@ -115,9 +115,28 @@ jobs:
       - if: runner.os != 'Linux'
         shell: bash
         run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench
-      # Any answer will do there: no one is at the machine to say yes.
       - if: runner.os != 'Linux'
-        run: cargo clippy -p gallery --features location --all-targets --locked -- -D warnings && cargo run -p gallery --bin place --features location --locked
+        run: cargo clippy -p gallery --features location --all-targets --locked -- -D warnings && cargo build -p gallery --bin place --features location --locked
+      # Any answer will do there: no one is at the machine to say yes.
+      - if: runner.os == 'macOS'
+        run: target/debug/place
+      # Windows would wait for someone who answers, so its settings say no first, and then yes. It may still not know where it is.
+      - if: runner.os == 'Windows'
+        run: |
+          function Answer($what) {
+            foreach ($root in 'HKLM:', 'HKCU:') {
+              foreach ($part in 'location', 'location\NonPackaged') {
+                $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$part"
+                New-Item -Force $key | Out-Null
+                Set-ItemProperty $key Value $what
+              }
+            }
+          }
+          Answer Deny
+          target/debug/place Refused
+          if ($LASTEXITCODE) { exit 1 }
+          Answer Allow
+          target/debug/place
   # The one check that `main` can require, whatever the jobs above are called.
   passed:
     name: CI passed
