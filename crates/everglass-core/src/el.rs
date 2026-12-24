@@ -486,6 +486,8 @@ pub(crate) struct Look {
     /// How much what is behind is blurred.
     pub glass: Option<f64>,
     pub hover_fill: Option<Color>,
+    /// The fill while the pointer is over its group.
+    pub group_hover_fill: Option<Color>,
     pub press_fill: Option<Color>,
     pub border: Option<(f32, Color)>,
     /// The colour of the border while the keyboard is in it.
@@ -511,6 +513,8 @@ pub(crate) struct Look {
     pub cells: bool,
     /// Lines end only where the text says so.
     pub no_wrap: bool,
+    /// Takes all the width it may have once it has more than one line.
+    pub wrap_wide: bool,
     pub center_text: bool,
     pub cut: Option<Cut>,
 }
@@ -807,6 +811,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             paint: None,
             glass: None,
             hover_fill: None,
+            group_hover_fill: None,
             focus_border: None,
             hint: None,
             bar: true,
@@ -825,6 +830,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             mono: false,
             cells: false,
             no_wrap: false,
+            wrap_wide: false,
             center_text: false,
             cut: None,
         },
@@ -1309,6 +1315,12 @@ impl<M> El<M> {
         self.look.hover_fill = Some(c);
         self
     }
+    /// Its colour while the pointer is anywhere over the [`group`](Self::group) it is in, or without one over what it is
+    /// directly in: the cells of a row that have colours of their own. Its own `hover_fill` and `press_fill` go before it.
+    pub fn group_hover_fill(mut self, c: Color) -> Self {
+        self.look.group_hover_fill = Some(c);
+        self
+    }
     /// Its colour while it is pressed.
     pub fn press_fill(mut self, c: Color) -> Self {
         self.look.press_fill = Some(c);
@@ -1413,6 +1425,12 @@ impl<M> El<M> {
     /// can be too long.
     pub fn no_wrap(mut self) -> Self {
         self.look.no_wrap = true;
+        self
+    }
+    /// Text that goes on in a second line takes all the width it may have, as in CSS. Without it, in a column that doesn't
+    /// stretch it, it is as wide as its longest line, so that a bubble around it leaves no empty room at the end.
+    pub fn wrap_wide(mut self) -> Self {
+        self.look.wrap_wide = true;
         self
     }
     /// One line, cut with an ellipsis when it doesn't fit.
@@ -1728,7 +1746,7 @@ impl<M> El<M> {
         self.shy = true;
         self
     }
-    /// What the parts with [`on_approach`](Self::on_approach) in it go by. Without one it is what they are directly in.
+    /// What the parts with [`on_approach`](Self::on_approach) and [`group_hover_fill`](Self::group_hover_fill) in it go by. Without one it is what they are directly in.
     pub fn group(mut self) -> Self {
         self.group = true;
         self

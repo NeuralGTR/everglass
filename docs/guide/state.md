@@ -102,6 +102,21 @@ Without a window the clock only moves when you say so, so a test never waits for
 
 `copy`, `open` (a link), `notify`, `ask_files`, `focus`, `reveal` and `quit` are on `Cx` too. `cx.notify_then(title, body, msg)` shows a notification and sends the message when the user presses it, also after a while. For passwords and tokens use the system's own store, for example with the `keyring` crate. Never write them to a file.
 
+`cx.reveal(key)` scrolls until an element can be seen, and `cx.reveal_row(key, row)` does so for a row of a list. `reveal_as` and `reveal_row_as` also say how:
+
+```rust
+use everglass::prelude::*;
+
+fn go_to_message(cx: &mut Cx<()>, row: usize) {
+    cx.reveal_row_as("messages", row, Reveal::new().middle().gliding());
+}
+fn go_to_tab(cx: &mut Cx<()>, tab: &str) {
+    cx.reveal_as(tab, Reveal::new().middle_across());
+}
+```
+
+`middle` puts it in the middle from top to bottom, `middle_across` from left to right. With `gliding` it moves there, unless the user wants less motion, and stops when they scroll.
+
 ## Parts with a state of their own
 
 A larger part of the screen can be a value with its own messages, `update` and `view`. `El::map` turns its messages into those of the app:

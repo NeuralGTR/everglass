@@ -93,6 +93,8 @@ A list needs a height: from `h`, `h_full` or `grow`.
 
 For code or a table that scrolls sideways, put a `col().w_content()` in the box with `scroll_x`. It is as wide as its widest line and never narrower than the box, so what fills the shorter lines reaches the end too. `no_wrap` keeps text from breaking.
 
+In a column that doesn't stretch it, text that goes on in a second line is as wide as its longest line, so a bubble around it leaves no empty room at the end. With `wrap_wide` it takes all the width it may have as soon as it needs a second line, as in CSS.
+
 ## Over everything
 
 `popup` opens a box beside an element and keeps it inside the window. With `popup_at_end` their ends are in line instead of their starts. With `popup_beside("key")` it opens beside a box around the element, and `popup_room` says how far away. With `popup_fits` it is no taller than the room above or below, and what scrolls in it gives way: for a long menu. `tooltip` shows words when the pointer rests. `ui::dialog` covers everything behind it and keeps the keyboard inside. `layer` lifts any element over the rest.

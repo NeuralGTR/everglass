@@ -15,6 +15,9 @@
 - **A notification that was pressed** sends a message, `cx.notify_then`, and the step `notification`.
 - **`cx.hide_or_quit`** hides the window, or ends the app where that can't be, as on Wayland.
 - **Quitting from the Dock**, or by logging out, asks `App::leaving` as the menu does.
+- **Scrolling to the middle**, at once or gliding: `cx.reveal_as` and `cx.reveal_row_as` with `Reveal`. Several reveals in one update are all done; before, only the last was.
+- **Text that takes the whole width** once it has a second line, `wrap_wide`.
+- **Cells that light up with their row**, `group_hover_fill`.
 - **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
 - **Parts that stay in sight** at the start of a box that scrolls sideways, `stays_at_start`.
 - **From right to left**, a box that scrolls sideways can be scrolled to its end, which was out of reach, and blocks of code start on the left.

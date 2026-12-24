@@ -367,11 +367,49 @@ fn within(name: &str, key: &str) -> String {
     format!("{name}/{key}")
 }
 
+/// How [`Cx::reveal_as`] scrolls. As it is made it goes there at once, and no further than until the element can be seen.
+///
+/// ```
+/// use everglass_core::Reveal;
+/// // A tab in the middle of its row, while the page around it only scrolls when it has to.
+/// let tab = Reveal::new().middle_across();
+/// // A message in the middle of the chat.
+/// let message = Reveal::new().middle().gliding();
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reveal {
+    pub(crate) across: bool,
+    pub(crate) down: bool,
+    pub(crate) glide: bool,
+}
+
+impl Reveal {
+    /// At once, and only as far as needed.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// In the middle from top to bottom, also when it can be seen already. What is taller than the box starts at its top.
+    pub fn middle(mut self) -> Self {
+        self.down = true;
+        self
+    }
+    /// In the middle from left to right, also when it can be seen already.
+    pub fn middle_across(mut self) -> Self {
+        self.across = true;
+        self
+    }
+    /// Moves there where the user can follow it. With less motion it goes at once, and a user who scrolls stops it.
+    pub fn gliding(mut self) -> Self {
+        self.glide = true;
+        self
+    }
+}
+
 /// What is done on the screen of one window.
 pub(crate) enum Want {
     Focus(String),
-    Reveal(String),
-    Row(String, usize),
+    Reveal(String, Reveal),
+    Row(String, usize, Reveal),
     Insert(Insert),
     Select(String, std::ops::Range<usize>),
 }
@@ -594,11 +632,19 @@ impl<M: Send + 'static> Cx<M> {
     }
     /// Scrolls until the element with this key can be seen.
     pub fn reveal(&mut self, key: impl Into<String>) {
-        self.want(Want::Reveal(key.into()));
+        self.reveal_as(key, Reveal::default());
+    }
+    /// The same, and says where it ends up and how it goes there.
+    pub fn reveal_as(&mut self, key: impl Into<String>, how: Reveal) {
+        self.want(Want::Reveal(key.into(), how));
     }
     /// Scrolls the list with this key until this row can be seen, whether it was built before or not.
     pub fn reveal_row(&mut self, key: impl Into<String>, row: usize) {
-        self.want(Want::Row(key.into(), row));
+        self.reveal_row_as(key, row, Reveal::default());
+    }
+    /// The same, and says where the row ends up and how it goes there.
+    pub fn reveal_row_as(&mut self, key: impl Into<String>, row: usize, how: Reveal) {
+        self.want(Want::Row(key.into(), row, how));
     }
     /// Brings the first window, or the one of [`in_window`](Self::in_window), to the front: from the Dock or the task bar, from behind other windows, or after
     /// [`hide`](Self::hide).

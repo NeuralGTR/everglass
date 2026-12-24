@@ -45,9 +45,9 @@ pub use everglass_video::{open as open_video, read as read_video};
 pub mod prelude {
     pub use everglass_core::{
         Align, App, AppMenu, Carried, Chip, Color, Cut, Cx, Does, Drag, El, Enter, Env, FileAsk, FileKind, Film, Fit, Heard, Icon, Image,
-        Item, Justify, Key, Located, Menu, Mods, Pasted, Pen, Phase, Place, Pointer, Role, Rule, Side, SizeClass, Sound, Span, Spring,
-        Theme, Track, Tray, Video, VideoEvent, VideoSource, Web, WebAsk, WebDo, WebEvent, Window, canvas, code, col, feed, film, grid,
-        grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph, video, web,
+        Item, Justify, Key, Located, Menu, Mods, Pasted, Pen, Phase, Place, Pointer, Reveal, Role, Rule, Side, SizeClass, Sound, Span,
+        Spring, Theme, Track, Tray, Video, VideoEvent, VideoSource, Web, WebAsk, WebDo, WebEvent, Window, canvas, code, col, feed, film,
+        grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, ui, ui::Glyph, video, web,
     };
 }
 

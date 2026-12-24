@@ -86,7 +86,7 @@ The first argument of `cx.part` is its name. It keeps the keys of timers, work a
 
 ## Which window
 
-- `cx.in_window(key, |cx| …)` makes `focus`, `reveal`, `reveal_row`, `insert`, `select`, `web`, `show` and `hide` go to that window. The app may have opened it in the same update. Without it they go to the window where the message came from, or to the first one for a timer, work and the like. `show` and `hide` then always mean the first.
+- `cx.in_window(key, |cx| …)` makes `focus`, `reveal`, `reveal_row` and their `_as`, `insert`, `select`, `web`, `show` and `hide` go to that window. The app may have opened it in the same update. Without it they go to the window where the message came from, or to the first one for a timer, work and the like. `show` and `hide` then always mean the first.
 - `cx.window()` says where the message came from, such as the window in front for a menu item. It is `None` for what comes from no window: a timer, work, a sound, the tray, an answer.
 - `App::key_in` and `App::menus_in` get the window's key. Without them `App::key` and `App::menus` are asked for all.
 - `App::closing` is only asked about the first window, and `App::closed` about the others. After `App::came_back`, `cx.window()` says which one is back.

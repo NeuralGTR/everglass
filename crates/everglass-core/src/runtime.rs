@@ -15,7 +15,7 @@ use peniko::Color;
 use taffy::TraversePartialTree;
 use taffy::prelude::{AvailableSpace, FromLength, NodeId, TaffyGridLine, TaffyTree, fr, length, minmax};
 
-use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Running, Shared, Want};
+use crate::app::{App, Cx, Effect, Env, Fonts, Insert, Later, Notice, Proxy, Reveal, Running, Shared, Want};
 use crate::carry::Carry;
 use crate::code::Code;
 use crate::draw::{Drawing, Op, Paint, PaintMode, Words};
@@ -490,7 +490,9 @@ pub struct Runtime<A: App> {
     /// What had the keyboard before something new took it.
     unfocused: Option<u64>,
     pub(crate) want_focus: Option<String>,
-    want_reveal: Option<String>,
+    want_reveal: Vec<(String, Option<usize>, Reveal)>,
+    /// What scrolls by itself to where the app wants it.
+    pub(crate) glides: Vec<crate::reveal::Glide>,
     want_rows: Vec<(String, usize)>,
     want_insert: Vec<Insert>,
     want_select: Vec<(String, std::ops::Range<usize>)>,
@@ -611,7 +613,8 @@ impl<A: App> Runtime<A> {
             suggesting: None,
             unfocused: None,
             want_focus: None,
-            want_reveal: None,
+            want_reveal: Vec::new(),
+            glides: Vec::new(),
             want_rows: Vec::new(),
             want_insert: Vec::new(),
             want_select: Vec::new(),
@@ -725,8 +728,9 @@ impl<A: App> Runtime<A> {
         for (_, what) in mine {
             match what {
                 Want::Focus(key) => self.want_focus = Some(key),
-                Want::Reveal(key) => self.want_reveal = Some(key),
-                Want::Row(key, row) => self.want_rows.push((key, row)),
+                Want::Reveal(key, how) => self.want_reveal.push((key, None, how)),
+                Want::Row(key, row, how) if how == Reveal::default() => self.want_rows.push((key, row)),
+                Want::Row(key, row, how) => self.want_reveal.push((key, Some(row), how)),
                 Want::Insert(i) => self.want_insert.push(i),
                 Want::Select(key, r) => self.want_select.push((key, r)),
             }
@@ -885,29 +889,40 @@ impl<A: App> Runtime<A> {
         if !n.el.shy || self.env.touch {
             return false;
         }
-        let Some(g) = n.parent.and_then(|p| self.up(p, |n| n.el.group)).or(n.parent) else { return false };
+        let Some(g) = self.group_of(n) else { return false };
         let within = |k: usize| self.up(k, |n| n.id == self.nodes[g].id).is_some();
         let keyboard = self.focus_shown && self.focused.and_then(|f| self.index(f)).is_some_and(within);
         let open = |k: usize| self.states.get(&self.nodes[k].id).is_some_and(|s| s.open.is_some()) && within(k);
         !(self.hover_within(self.nodes[g].id) || keyboard || (0..self.nodes.len()).any(open))
     }
 
+    /// What the parts that wait for the pointer go by.
+    fn group_of(&self, n: &Node<A::Msg>) -> Option<usize> {
+        n.parent.and_then(|p| self.up(p, |n| n.el.group)).or(n.parent)
+    }
+
     /// Scrolls a list until a row is in sight.
     fn show_row(&mut self, i: usize, row: usize) {
+        let (Some((y, _)), Some((top, tall, fitted))) = (self.scroll_of(i), self.row_at(i, row)) else { return };
+        let room = inner(&self.nodes[i]).height();
+        if top < y {
+            self.scroll_to(i, top);
+        } else if top + tall > y + room {
+            // Rows of unknown height below it would push it away from the end, but not from the start.
+            self.scroll_to(i, if fitted { top } else { top + tall - room });
+        }
+    }
+
+    /// Where a row of a list starts, how tall it is, and whether rows are as tall as what is in them.
+    pub(crate) fn row_at(&self, i: usize, row: usize) -> Option<(f64, f64, bool)> {
         let n = &self.nodes[i];
-        let Kind::List { count, row_height, fitted, .. } = n.el.kind else { return };
-        let (Some((y, _)), Some(s), true) = (self.scroll_of(i), self.states.get(&n.id), row < count) else { return };
+        let Kind::List { count, row_height, fitted, .. } = n.el.kind else { return None };
+        let s = self.states.get(&n.id).filter(|_| row < count)?;
         let one = f64::from(row_height).max(1.0);
-        let room = inner(n).height();
         let gap = if fitted { f64::from(n.el.style.gap.height.into_raw().value()) } else { 0.0 };
         let tall = |k: usize| if fitted { s.rows.get(k).filter(|h| **h >= 0.0).map_or(one, |h| f64::from(*h)) } else { one };
         let top = if fitted { (0..row).map(|k| tall(k) + gap).sum() } else { one * row as f64 };
-        if top < y {
-            self.scroll_to(i, top);
-        } else if top + tall(row) > y + room {
-            // Rows of unknown height below it would push it away from the end, but not from the start.
-            self.scroll_to(i, if fitted { top } else { top + tall(row) - room });
-        }
+        Some((top, tall(row), fitted))
     }
 
     /// The first and last row of a list that can be seen.
@@ -994,10 +1009,12 @@ impl<A: App> Runtime<A> {
         if let Some(p) = self.pointer {
             self.hover = self.hit(p).map(|i| self.nodes[i].id);
         }
-        if let Some(key) = self.want_reveal.take()
-            && let Some(id) = self.nodes.iter().find(|n| n.el.key.as_deref() == Some(&key)).map(|n| n.id)
-        {
-            self.reveal(id);
+        for (key, row, how) in std::mem::take(&mut self.want_reveal) {
+            let Some(id) = self.nodes.iter().find(|n| n.el.key.as_deref() == Some(&key)).map(|n| n.id) else { continue };
+            match row {
+                Some(row) => self.reveal_row_as(id, row, how),
+                None => self.reveal_node(id, how),
+            }
         }
     }
 
@@ -1553,10 +1570,12 @@ impl<A: App> Runtime<A> {
                     } else {
                         text.layout_known(node.words, words, wrap)
                     };
-                    taffy::Size {
-                        width: known.width.unwrap_or(layout.width().ceil()),
-                        height: known.height.unwrap_or(layout.height().ceil()),
-                    }
+                    // As wide as its longest line, unless it wants the whole room as soon as it needs a second one.
+                    let all = match wrap {
+                        Some(w) if node.el.look.wrap_wide && w > 0.0 && layout.calculate_content_widths().max.ceil() > w => w,
+                        _ => layout.width().ceil(),
+                    };
+                    taffy::Size { width: known.width.unwrap_or(all), height: known.height.unwrap_or(layout.height().ceil()) }
                 },
             )
         })
@@ -1808,6 +1827,9 @@ impl<A: App> Runtime<A> {
         match () {
             () if pressed && l.press_fill.is_some() => l.press_fill,
             () if hovered && l.hover_fill.is_some() => l.hover_fill,
+            () if l.group_hover_fill.is_some() && self.group_of(n).is_some_and(|g| self.hover_within(self.nodes[g].id)) => {
+                l.group_hover_fill
+            }
             () => l.fill,
         }
     }
@@ -2003,6 +2025,12 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn scroll_to(&mut self, i: usize, y: f64) {
+        self.stop_glide(i, false);
+        self.put_scroll(i, y);
+    }
+
+    /// The same for what is on its way there.
+    pub(crate) fn put_scroll(&mut self, i: usize, y: f64) {
         let Some((was, most)) = self.scroll_of(i) else { return };
         let y = y.clamp(0.0, most);
         let id = self.nodes[i].id;
@@ -2036,6 +2064,11 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn scroll_x_to(&mut self, i: usize, x: f64) {
+        self.stop_glide(i, true);
+        self.put_scroll_x(i, x);
+    }
+
+    pub(crate) fn put_scroll_x(&mut self, i: usize, x: f64) {
         let Some((_, most)) = self.scroll_x_of(i) else { return };
         let from_right = self.starts_right(i);
         if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
@@ -2982,6 +3015,7 @@ impl<A: App> Drive for Runtime<A> {
         }
         self.ghosts.retain(|g| !g.left.settled(0.005));
         self.show_tip();
+        self.glide(dt);
         self.scroll_while_selecting(dt);
         self.scroll_while_carrying(dt);
         loop {
@@ -3045,6 +3079,7 @@ impl<A: App> Drive for Runtime<A> {
     fn animating(&mut self) -> bool {
         self.refresh();
         !self.ghosts.is_empty()
+            || !self.glides.is_empty()
             || self.selecting_past_edge()
             || self.carrying_past_edge()
             || self.code_past_edge().is_some()
@@ -3179,34 +3214,7 @@ impl<A: App> Drive for Runtime<A> {
 
     fn reveal(&mut self, id: u64) {
         self.refresh();
-        // From the inside out, as each box that scrolls moves the ones in it.
-        let mut boxes = HashSet::default();
-        while let Some((i, link)) = self.index(id).map(|i| (i, None)).or_else(|| self.link(id).map(|(i, l)| (i, l.boxes.first().copied())))
-        {
-            let mut at = if link.is_some() { Some(i) } else { self.nodes[i].parent };
-            while let Some(p) = at {
-                if (self.nodes[p].el.scroll || self.nodes[p].el.scroll_x) && !boxes.contains(&self.nodes[p].id) {
-                    break;
-                }
-                at = self.nodes[p].parent;
-            }
-            let Some(p) = at else { return };
-            boxes.insert(self.nodes[p].id);
-            let (r, b) = (link.unwrap_or(self.nodes[i].rect), self.nodes[p].rect);
-            let y = self.scroll_of(p).map_or(0.0, |s| s.0);
-            if r.y0 < b.y0 {
-                self.scroll_to(p, y + r.y0 - b.y0 - 8.0);
-            } else if r.y1 > b.y1 {
-                self.scroll_to(p, y + (r.y1 - b.y1 + 8.0).min(r.y0 - b.y0));
-            }
-            let x = self.scroll_x_of(p).map_or(0.0, |s| s.0);
-            if r.x0 < b.x0 {
-                self.scroll_x_to(p, x + r.x0 - b.x0 - 8.0);
-            } else if r.x1 > b.x1 {
-                self.scroll_x_to(p, x + (r.x1 - b.x1 + 8.0).min(r.x0 - b.x0));
-            }
-            self.refresh();
-        }
+        self.reveal_node(id, Reveal::default());
     }
 
     fn caret(&mut self) -> Option<Rect> {

@@ -31,6 +31,7 @@ mod motion;
 mod page;
 mod pen;
 mod popup;
+mod reveal;
 mod runtime;
 mod select;
 mod snapshot;
@@ -47,7 +48,7 @@ mod web;
 mod words;
 
 pub use accesskit;
-pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, SizeClass, Work};
+pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, Reveal, SizeClass, Work};
 pub use audit::{Finding, Rule};
 pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};

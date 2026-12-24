@@ -15,6 +15,8 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [ ] **Web pages as in a browser**, there but for Windows and for muting on macOS, which has no call for it: stopping, zoom, finding words, muting, the app's own files as a page, a script before the page's own.
 - [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: WebRTC, looking up names ahead, connecting ahead. Which part of a page wants to go somewhere, and why an address couldn't be reached.
 - [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
+- [ ] **Web pages with the user's own things**: putting cookies into a kept profile, and adding, listing, turning off and removing extensions, on the systems whose web view has them.
+- [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.
 - [ ] Pasting without style, looking up a word and reading aloud in menus, zoom of the whole window.
