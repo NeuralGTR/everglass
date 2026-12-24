@@ -131,7 +131,7 @@ It gives up about ten seconds after the user said yes. `cx.stop` with the same k
 | | Who is asked | What a package needs |
 |---|---|---|
 | macOS | Core Location | the reason, below. Without a package the answer is `Failed` |
-| Windows | Geolocator. Windows has one switch for all desktop apps, and may not ask for each | nothing |
+| Windows | Geolocator. Newer versions ask for each app, and the answer comes when the user gives it. Older ones have one switch for all desktop apps | nothing |
 | Linux | the desktop's portal, which asks GeoClue. `Failed` where there is none | nothing in a Flatpak. A Snap needs the plug `desktop` |
 | iOS, Android | no one yet: `Failed` | |
 

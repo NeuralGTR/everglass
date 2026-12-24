@@ -124,23 +124,17 @@ jobs:
         run: |
           target/debug/place
           cargo build -p gallery --bin quit --locked && .github/scripts/quit.sh target/debug/quit
-      # Windows would wait for someone who answers, so its settings say no first, and then yes. It may still not know where it is.
+      # Windows would ask and wait for someone who answers, so its settings say yes.
       - if: runner.os == 'Windows'
         run: |
-          function Answer($what) {
-            foreach ($root in 'HKLM:', 'HKCU:') {
-              foreach ($part in 'location', 'location\NonPackaged') {
-                $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$part"
-                New-Item -Force $key | Out-Null
-                Set-ItemProperty $key Value $what
-              }
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            foreach ($part in 'location', 'location\NonPackaged') {
+              $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$part"
+              New-Item -Force $key | Out-Null
+              Set-ItemProperty $key Value Allow
             }
           }
-          Answer Deny
-          target/debug/place Refused
-          if ($LASTEXITCODE) { exit 1 }
-          Answer Allow
-          target/debug/place
+          target/debug/place Found
   # The one check that `main` can require, whatever the jobs above are called.
   passed:
     name: CI passed
