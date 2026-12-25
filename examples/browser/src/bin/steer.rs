@@ -58,7 +58,9 @@ fn orders() -> Vec<WebDo> {
     let mut all = vec![
         run("return document.querySelector('p').textContent.slice(0, 8) + ' ' + innerWidth + 'x' + innerHeight"),
         run("return typeof log + ' ' + typeof before"),
-        run("await new Promise(r => setTimeout(r, 200)); return { ...document.body.dataset }"),
+        run(
+            "for (let i = 0; i < 100 && !document.body.dataset.nothing; i++) await new Promise(r => setTimeout(r, 100)); return { ...document.body.dataset }",
+        ),
         run("throw new Error('as told')"),
         WebDo::Picture(8),
         find("word"),
