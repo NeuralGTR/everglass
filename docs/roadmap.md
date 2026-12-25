@@ -25,7 +25,7 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
 - [x] **The picture of another program**, with the mouse, the keyboard and input methods going back to it, `live_view`.
 - [x] That picture from memory that both programs and the graphics card share, with the feature `shared`.
-- [ ] The same tried on Windows and Linux, where it is only compiled.
+- [ ] The same tried on a real graphics card on Windows, where CI has none, and with a real picture on Linux, where that is only compiled.
 - [ ] The buttons and fields of that picture for screen readers and agents.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.
