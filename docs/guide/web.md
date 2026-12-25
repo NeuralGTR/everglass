@@ -164,6 +164,8 @@ That is for an app that wants to decide where pages may go, by a proxy of its ow
 | Addresses of this computer | blocked, as the system would never send them through a proxy: `localhost` and every address made of numbers | through the proxy | |
 | Calls between pages, WebRTC | off | off | |
 
+Every connection is asked for with `CONNECT`, also one to `http://`, so the proxy has to allow that for port 80. On Linux the page gets there through a door that Everglass opens on this computer, because the system's network library mixes up addresses when a proxy asks for a password. The door wants a long secret that is made anew each time and that only the web view is given, so other programs don't get to the proxy through it.
+
 On macOS two of the calls that close the ways around are Apple's own and not in its manual. An app for the App Store may be refused for them. Without a proxy they are never made. Views with the same named profile go through one proxy.
 
 [`examples/browser/src/bin/through.rs`](../../examples/browser/src/bin/through.rs) opens a page that tries each of these ways, for a name that leads to this computer and for its numbers, and fails when anything arrives past the proxy. CI runs it. What it doesn't try: HTTP/3 to a real website, and names being looked up ahead without anything being asked of them. The system is told not to do the second.

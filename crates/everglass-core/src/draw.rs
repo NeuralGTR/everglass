@@ -49,10 +49,23 @@ pub struct GlyphRun<'a> {
     pub glyphs: &'a [(u32, f32, f32)],
 }
 
+/// A light on letters: its colour is strongest at `at`, and gone `reach` to the left and right of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    /// The colour in its middle.
+    pub color: Color,
+    /// Where its middle is, from left to right.
+    pub at: f64,
+    /// How far it goes to each side.
+    pub reach: f64,
+}
+
 /// Text that was laid out, at a place.
 #[derive(Clone)]
 pub struct Words {
     pub(crate) layout: Rc<TextLayout>,
+    /// What shines on its letters.
+    pub light: Option<Light>,
     /// Where the text begins.
     pub at: Point,
 }
@@ -60,7 +73,7 @@ pub struct Words {
 impl PartialEq for Words {
     fn eq(&self, o: &Self) -> bool {
         // Layouts are kept from frame to frame, so the same text is the same layout.
-        Rc::ptr_eq(&self.layout, &o.layout) && self.at == o.at
+        Rc::ptr_eq(&self.layout, &o.layout) && self.at == o.at && self.light == o.light
     }
 }
 
@@ -181,6 +194,18 @@ impl Op {
 pub type Drawing = Vec<Op>;
 
 impl Words {
+    /// The light that sweeps over it at `turn`, from 0 to 1. It comes from outside and leaves on the other side, so for a part
+    /// of the turn there is none.
+    pub(crate) fn lit(mut self, color: Color, turn: f64) -> Self {
+        let lines = || self.layout.lines().map(|l| (f64::from(l.metrics().offset), f64::from(l.metrics().advance)));
+        let from = lines().map(|(x, _)| x).fold(f64::INFINITY, f64::min);
+        let wide = lines().map(|(x, w)| x + w).fold(0.0, f64::max) - from;
+        // As a gradient 2.5 times as wide as the text, with the light in its middle third, that moves from 150% to -50%.
+        let (at, reach) = (wide * (3.0 * turn - 1.0), wide * 0.375);
+        self.light = (wide > 0.0 && at > -reach && at < wide + reach).then_some(Light { color, at: self.at.x + from + at, reach });
+        self
+    }
+
     /// The boxes behind its chips.
     pub(crate) fn chips(&self) -> Vec<(Rect, InkChip)> {
         let mut out: Vec<(Rect, InkChip)> = Vec::new();

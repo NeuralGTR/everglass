@@ -11,6 +11,9 @@ mod locate;
 #[path = "no_locate.rs"]
 mod locate;
 mod one;
+#[cfg(any(all(feature = "web", target_os = "linux"), all(test, unix)))]
+#[cfg_attr(not(all(feature = "web", target_os = "linux")), allow(dead_code))]
+mod relay;
 #[cfg(feature = "sound")]
 mod sound;
 #[cfg(not(feature = "sound"))]
@@ -288,9 +291,6 @@ struct Open {
     moved: Option<Instant>,
     next_pulse: Instant,
 }
-
-/// Between two frames of something that only pulses.
-const PULSE: Duration = Duration::from_millis(50);
 
 /// Between two looks at where held files are.
 const HOLD: Duration = Duration::from_millis(50);
@@ -577,10 +577,10 @@ impl Open {
             return Some(Instant::now() + wait);
         } else if self.owed || moving {
             self.window.request_redraw();
-        } else if self.app.pulsing() {
-            // Smooth enough for a slow fade, at a third of the work.
+        } else if let Some(each) = self.app.pulsing() {
+            // Smooth enough, at a part of the work.
             if Instant::now() >= self.next_pulse {
-                self.next_pulse = Instant::now() + PULSE;
+                self.next_pulse = Instant::now() + Duration::from_secs_f64(each);
                 self.window.request_redraw();
             }
             return Some(self.next_pulse);

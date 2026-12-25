@@ -190,6 +190,8 @@ struct Page {
     notes: Notes,
     /// The second time, with a password that is wrong.
     wrong: bool,
+    /// Everglass said that the proxy couldn't be used.
+    failed: bool,
 }
 
 #[derive(Clone)]
@@ -247,14 +249,23 @@ impl App for Page {
                     return self.end(Err(why), cx);
                 }
                 *self.notes.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
-                self.wrong = true;
+                (self.wrong, self.failed) = (true, false);
                 cx.after(5.0, Msg::Look);
             }
             Msg::Look => {
                 let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
                 println!("With a wrong password: {:?}, past it: {:?}", s.asked, s.past);
                 let none = s.asked.is_empty() && s.past.is_empty();
-                self.end(none.then_some(()).ok_or("A wrong password was enough".into()), cx);
+                // macOS says nothing of it.
+                let told = self.failed || cfg!(target_os = "macos");
+                self.end(
+                    if !none { Err("A wrong password was enough".into()) } else { told.then_some(()).ok_or("The app wasn't told".into()) },
+                    cx,
+                );
+            }
+            Msg::Page(WebEvent::Failed(why)) => {
+                println!("{why}");
+                self.failed = true;
             }
             Msg::Page(e) => println!("  {e:?}"),
         }
@@ -276,5 +287,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let notes = Notes::default();
     let (port, trap) = open(&notes)?;
     println!("The proxy is at {port}, what nothing may reach at {trap}.");
-    everglass::run("Through", Page { port, notes, wrong: false })
+    everglass::run("Through", Page { port, notes, wrong: false, failed: false })
 }

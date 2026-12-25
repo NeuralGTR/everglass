@@ -4,7 +4,7 @@
 //! what the window shows.
 #![warn(missing_docs)]
 
-use everglass_core::{Drawing, Image, Op, Paint, Rect};
+use everglass_core::{Drawing, Image, Light, Op, Paint, Rect};
 use kurbo::{Affine, Diagonal2, RoundedRect, RoundedRectRadii, Shape, Stroke};
 use peniko::color::DynamicColor;
 use peniko::{ColorStop, Gradient, ImageBrush, ImageQuality, ImageSampler};
@@ -27,6 +27,14 @@ fn gradient(rect: Rect, angle: f64, stops: &[(f32, everglass_core::Color)]) -> G
     let by = kurbo::Vec2::new(cos, sin) * half;
     let mut g = Gradient::new_linear(rect.center() - by, rect.center() + by);
     g.stops.extend(stops.iter().map(|(at, c)| ColorStop { offset: at.clamp(0.0, 1.0), color: DynamicColor::from_alpha_color(*c) }));
+    g
+}
+
+/// Letters of one colour with a light on them.
+fn lit(color: everglass_core::Color, light: Light) -> Gradient {
+    let mut g = Gradient::new_linear((light.at - light.reach, 0.0), (light.at + light.reach, 0.0));
+    let stop = |(offset, c)| ColorStop { offset, color: DynamicColor::from_alpha_color(c) };
+    g.stops.extend([(0.0, color), (0.5, light.color), (1.0, color)].map(stop));
     g
 }
 
@@ -109,7 +117,10 @@ macro_rules! painter {
                             let kept = to.as_coeffs()[..4] == base.as_coeffs()[..4];
                             words.each(
                                 |run| {
-                                    scene.set_paint(run.color);
+                                    match words.light {
+                                        Some(l) => scene.set_paint(lit(run.color, l)),
+                                        None => scene.set_paint(run.color),
+                                    }
                                     let mut b = scene.glyph_run(resources, run.font).atlas_cache(kept && KEEPS);
                                     b = b.font_size(run.size).hint(false).normalized_coords(run.coords);
                                     if let Some(degrees) = run.skew {
@@ -387,6 +398,30 @@ mod tests {
 
     fn middle(ink: &[(f64, f64, f64)], of: fn(&(f64, f64, f64)) -> f64) -> f64 {
         ink.iter().map(|d| of(d) * d.2).sum::<f64>() / ink.iter().map(|d| d.2).sum::<f64>()
+    }
+
+    /// Where a red light is on black letters, from left to right, `now` seconds after the start.
+    fn light(now: f64, reduced_motion: bool) -> Option<f64> {
+        let env = everglass_core::Env { size: Size::new(200.0, 60.0), reduced_motion, ..Default::default() };
+        let words = || everglass_core::text("xxxxxxxxxxxxxxxx xxxxxxxx").w(160.0).shimmer(Color::from_rgb8(255, 0, 0), 2.0);
+        let mut app = everglass_core::Runtime::new(Only(words), env, everglass_core::Fonts::Bundled);
+        use everglass_core::Drive;
+        app.tick(now);
+        assert_eq!(app.pulsing().is_some(), !reduced_motion);
+        let p = picture(&mut app, everglass_core::PaintMode::Screen);
+        let red = |(i, px): (usize, &[u8; 4])| ((i % 200) as f64, 0.0, f64::from(px[0].saturating_sub(px[1])));
+        let red: Vec<_> = p.rgba.as_chunks::<4>().0.iter().enumerate().map(red).filter(|d| d.2 > 8.0).collect();
+        (!red.is_empty()).then(|| middle(&red, |d| d.0))
+    }
+
+    #[test]
+    fn a_light_sweeps_over_letters_and_leaves_them_as_they_were() {
+        // Before it comes, after it went, and one turn later.
+        assert_eq!([0.0, 0.2, 1.8, 2.0].map(|now| light(now, false)), [None; 4]);
+        let [left, middle, right] = [0.75, 1.0, 1.25].map(|now| light(now, false).unwrap());
+        assert!(left + 20.0 < middle && middle + 20.0 < right, "{left} {middle} {right}");
+        assert!((light(3.0, false).unwrap() - middle).abs() < 0.5);
+        assert_eq!(light(1.0, true), None);
     }
 
     #[test]

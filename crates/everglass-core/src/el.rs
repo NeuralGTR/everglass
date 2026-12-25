@@ -677,6 +677,7 @@ impl<M> More<M> {
         range: None,
         on_set: None,
         pulse: None,
+        shimmer: None,
         anchor: None,
         exit: None,
         enter: None,
@@ -789,6 +790,8 @@ pub struct More<M> {
     pub(crate) on_set: Option<Rc<dyn Fn(f64) -> M>>,
     /// Seconds a wave takes, and how far into it this starts.
     pub(crate) pulse: Option<(f64, f64)>,
+    /// The light over its letters, and how many seconds it takes.
+    pub(crate) shimmer: Option<(Color, f64)>,
     pub(crate) anchor: Option<Anchor>,
     pub(crate) exit: Option<Enter>,
     /// Its rows are lines of text in its own font, and whether one goes on in the next.
@@ -1946,6 +1949,13 @@ impl<M> El<M> {
         self.pulse = Some((seconds.max(0.1), late));
         self
     }
+    /// A light of this colour that sweeps over the letters of a text from left to right, once every `seconds`, for as long as it
+    /// is shown: for a line that says what is being waited for. Between two sweeps, and for people who asked for less motion,
+    /// the letters have their own colour. Text in several lines is swept as one box.
+    pub fn shimmer(mut self, light: Color, seconds: f64) -> Self {
+        self.shimmer = Some((light, seconds.max(0.1)));
+        self
+    }
     /// How it leaves when it is gone from the view. Needs [`motion`](Self::motion).
     pub fn exit(mut self, e: Enter) -> Self {
         self.exit = Some(e);
@@ -2136,6 +2146,7 @@ impl<M> El<M> {
                 range: m.range,
                 on_set,
                 pulse: m.pulse,
+                shimmer: m.shimmer,
                 anchor: m.anchor,
                 exit: m.exit,
                 enter: m.enter,

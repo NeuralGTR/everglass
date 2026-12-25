@@ -365,8 +365,9 @@ pub trait Drive {
     fn global_keys(&self) -> Vec<String>;
     /// The name under which only one copy of the app runs.
     fn one_copy(&self) -> Option<String>;
-    /// Something in sight pulses, which goes on for ever: worth a frame now and then, but nothing to wait for.
-    fn pulsing(&mut self) -> bool;
+    /// Something in sight pulses or shimmers, which goes on for ever: worth a frame now and then, but nothing to wait for. Gives
+    /// how many seconds may lie between two.
+    fn pulsing(&mut self) -> Option<f64>;
     /// Sets the number of an element with a range, as assistive technology does.
     fn set_value(&mut self, id: u64, value: f64);
     /// Whether a finger that moves from here drags something, rather than scrolling.
@@ -2695,7 +2696,11 @@ impl<A: App> Runtime<A> {
             for (b, _) in self.selection_in(i).map(|s| s.geometry(layout)).unwrap_or_default() {
                 fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
             }
-            let words = Words { layout: layout.clone(), at: origin };
+            let words = Words { layout: layout.clone(), light: None, at: origin };
+            let words = match n.el.shimmer.filter(|_| !self.env.reduced_motion) {
+                Some((light, each)) => words.lit(light, (self.now / each).rem_euclid(1.0)),
+                None => words,
+            };
             let drawings = if let Kind::Text(spans) = &n.el.kind
                 && spans.iter().any(|s| s.drawn.is_some())
             {
@@ -2734,7 +2739,7 @@ impl<A: App> Runtime<A> {
                     fill_with(c, b + origin.to_vec2(), 2.0, theme.selection);
                 }
                 for (layout, at) in page.between(sight) {
-                    Words { layout: layout.clone(), at: origin + at.to_vec2() }.paint(c);
+                    Words { layout: layout.clone(), light: None, at: origin + at.to_vec2() }.paint(c);
                 }
             }
             if let Some(e) = edit {
@@ -2832,7 +2837,7 @@ impl<A: App> Runtime<A> {
         let x = rect.x0.min(self.env.size.width - size.width - 4.0).max(4.0);
         let label = Rect::from_origin_size((x, y), size);
         fill_with(c, label, 6.0, Color::from_rgba8(25, 20, 30, 245));
-        c.push(Op::Words(Words { layout, at: label.origin() + Vec2::new(8.0, 6.0) }));
+        c.push(Op::Words(Words { layout, light: None, at: label.origin() + Vec2::new(8.0, 6.0) }));
     }
 
     /// A press while inspecting copies where the element was made.
@@ -3403,9 +3408,11 @@ impl<A: App> Drive for Runtime<A> {
         self.shared.borrow().app.one_copy()
     }
 
-    fn pulsing(&mut self) -> bool {
+    fn pulsing(&mut self) -> Option<f64> {
         self.refresh();
-        !self.env.reduced_motion && self.nodes.iter().any(|n| n.el.pulse.is_some() && n.clip.intersect(n.rect).area() > 0.0)
+        let shown = |n: &&Node<A::Msg>| n.clip.intersect(n.rect).area() > 0.0;
+        let each = |n: &Node<A::Msg>| n.el.shimmer.map(|_| 1.0 / 30.0).or(n.el.pulse.map(|_| 1.0 / 20.0));
+        self.nodes.iter().filter(|_| !self.env.reduced_motion).filter(shown).filter_map(each).min_by(f64::total_cmp)
     }
 
     fn set_value(&mut self, id: u64, value: f64) {

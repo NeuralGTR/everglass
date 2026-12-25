@@ -645,7 +645,7 @@ impl<A: App> Runtime<A> {
                 let ask = Ask { spans: spans.into(), look: &n.el.look, color, scale: self.env.text_scale, link: color, right: false };
                 let layout = self.shared.borrow_mut().text.layout(&ask, None);
                 let x = room.x0 + gutter - code.cell * 1.5 - f64::from(layout.width());
-                Words { layout, at: Point::new(x, y(line)) }.paint(c);
+                Words { layout, light: None, at: Point::new(x, y(line)) }.paint(c);
             }
         }
         // Text that is scrolled sideways goes under the numbers.
@@ -665,7 +665,7 @@ impl<A: App> Runtime<A> {
                     fill_with(c, Rect::new(x, 0.0, x + code.cell * 0.5, code.line) + at.to_vec2(), 0.0, theme.selection);
                 }
             }
-            Words { layout, at }.paint(c);
+            Words { layout, light: None, at }.paint(c);
         }
         if let Some(b) = self.code_caret(i).filter(|_| focused && (n.el.input.is_some() || self.focus_shown)) {
             fill_with(c, b + moved, 0.0, theme.accent);

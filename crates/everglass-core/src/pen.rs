@@ -61,7 +61,7 @@ impl Pen<'_> {
             Align::Center => size.width / 2.0,
             Align::End => size.width,
         };
-        self.out.push(Op::Words(Words { layout, at: at + self.at - Vec2::new(back, size.height / 2.0) }));
+        self.out.push(Op::Words(Words { layout, light: None, at: at + self.at - Vec2::new(back, size.height / 2.0) }));
         size
     }
     /// The [`words`](Self::words) that `draw` writes are this heavy: 400 is as usual, 700 is bold.

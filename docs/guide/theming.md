@@ -52,3 +52,5 @@ The audit in the last lines measures the contrast of text in the light and in th
 ## Motion
 
 `motion(Spring::snappy())` lets an element glide to where it goes next. `enter` and `exit` say how it comes and goes. When the user asked their system for less motion, everything is in its place at once. macOS, Windows and iOS are asked at the start and when a window comes to the front, and Linux tells of a change by itself, over the desktop portal. Android isn't asked yet. What the app moves by itself should look at `env.reduced_motion`.
+
+`shimmer(light, seconds)` lets a light sweep over the letters of a text, again and again, for a line that says what is being waited for: `text("Starting…").color(t.muted).shimmer(t.text, 2.2)`. It is drawn 30 times a second, and not at all while the light is away from the letters. With less motion, the letters keep their own colour.

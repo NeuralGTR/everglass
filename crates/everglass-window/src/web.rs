@@ -70,6 +70,9 @@ mod real {
     use wry::dpi::{LogicalPosition, LogicalSize};
     use wry::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder};
 
+    #[cfg(target_os = "linux")]
+    use crate::relay::Relay;
+
     /// What a view's page may do, and what it did since the app was last told.
     struct Desk {
         web: Web,
@@ -262,6 +265,9 @@ mod real {
         /// The number the app's window has in X11.
         #[cfg(target_os = "linux")]
         around: u32,
+        /// Its way to the proxy, and how much trouble there had been before it was told of any.
+        #[cfg(target_os = "linux")]
+        relay: Option<(Relay, u64)>,
         page: Page,
         kind: Kind,
         at: WebAt,
@@ -425,9 +431,13 @@ mod real {
                 return Err("Everglass can't send a page through a proxy on Windows yet, so it isn't loaded.".into());
             }
             #[cfg(target_os = "linux")]
-            let builder = match &w.web.through {
-                Some(t) => builder
-                    .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint { host: with_password(t), port: t.port.to_string() })),
+            let relay = w.web.through.as_ref().map(relay_to).transpose()?;
+            #[cfg(target_os = "linux")]
+            let builder = match &relay {
+                Some(r) => {
+                    let (host, port) = r.address();
+                    builder.with_proxy_config(wry::ProxyConfig::Socks5(wry::ProxyEndpoint { host, port }))
+                }
                 None => builder,
             };
             let builder = builder
@@ -523,6 +533,8 @@ mod real {
                 room,
                 #[cfg(target_os = "linux")]
                 around: linux::number(window),
+                #[cfg(target_os = "linux")]
+                relay: relay.map(|r| (r.clone(), r.trouble().0)),
                 page: w.web.page.clone(),
                 kind: kind(&w.web),
                 at: WebAt::default(),
@@ -801,6 +813,11 @@ mod real {
             let (back, forward) = (self.view.can_go_back().unwrap_or(false), self.view.can_go_forward().unwrap_or(false));
             let at = WebAt { url, loading: self.loading(), back, forward };
             let mut told = at_desk(self.n, |d| std::mem::take(&mut d.told)).unwrap_or_default();
+            // Once is enough: a page may ask for a hundred things.
+            #[cfg(target_os = "linux")]
+            if let Some((_, why)) = self.relay.take_if(|(r, was)| r.trouble().0 > *was).map(|(r, _)| r.trouble()) {
+                told.push(WebEvent::Failed(why.into()));
+            }
             if at != self.at {
                 self.at = at.clone();
                 told.insert(0, WebEvent::At(at));
@@ -841,14 +858,16 @@ mod real {
         wry::Rect { position: LogicalPosition::new(r.x0, r.y0).into(), size: LogicalSize::new(r.width(), r.height()).into() }
     }
 
-    /// The proxy's address with the name and the password in it, which is where WebKitGTK's network library looks for them. Only
-    /// the proxy gets them.
+    /// The way to a proxy, the same for all views that go through it.
     #[cfg(target_os = "linux")]
-    fn with_password(t: &Through) -> String {
-        let safe = |s: &str| {
-            s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect::<String>()
-        };
-        t.sign_in.as_ref().map_or(t.host.clone(), |(name, password)| format!("{}:{}@{}", safe(name), safe(password), t.host))
+    fn relay_to(t: &Through) -> Result<Relay, String> {
+        thread_local!(static OPEN: RefCell<HashMap<Through, Relay>> = RefCell::default());
+        if let Some(r) = OPEN.with_borrow(|o| o.get(t).cloned()) {
+            return Ok(r);
+        }
+        let r = Relay::open(t.clone()).map_err(|e| format!("The way to the proxy could not be opened: {e}."))?;
+        OPEN.with_borrow_mut(|o| o.insert(t.clone(), r.clone()));
+        Ok(r)
     }
 
     /// Sends a new view's pages through a proxy. Views of a profile have one together, and saying it again would break off
@@ -934,9 +953,7 @@ mod real {
         use gtk::cairo::ImageSurface;
         use gtk::prelude::{Cast, WidgetExt};
         use javascriptcore::ValueExt;
-        use webkit2gtk::{
-            AuthenticationRequestExt, FindControllerExt, FindOptions, SettingsExt, SnapshotOptions, SnapshotRegion, WebView, WebViewExt,
-        };
+        use webkit2gtk::{FindControllerExt, FindOptions, SettingsExt, SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
         use x11rb::connection::Connection;
@@ -1020,26 +1037,17 @@ mod real {
         const MOST: u32 = 1000;
 
         /// Closes the ways around the proxy.
-        fn go_through(page: &WebView, n: u64) {
+        fn go_through(page: &WebView) {
             if let Some(s) = WebViewExt::settings(page) {
                 s.set_enable_webrtc(false);
                 s.set_enable_dns_prefetching(false);
             }
-            // It had the name and the password with its address, so what still asks doesn't take them.
-            page.connect_authenticate(move |_, asked| {
-                if !asked.is_for_proxy() {
-                    return false;
-                }
-                asked.cancel();
-                super::tell(n, WebEvent::Failed("The proxy doesn't take this name and password.".into()));
-                true
-            });
         }
 
         /// Tells the app what a search found.
         pub fn listen(page: &WebView, n: u64, through: bool) {
             if through {
-                go_through(page, n);
+                go_through(page);
             }
             let Some(find) = page.find_controller() else { return };
             find.connect_found_text(move |_, many| super::tell(n, WebEvent::Found { any: true, matches: Some(many) }));

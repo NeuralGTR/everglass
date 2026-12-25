@@ -51,7 +51,7 @@ pub use accesskit;
 pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, Reveal, SizeClass, Work};
 pub use audit::{Finding, Rule};
 pub use carry::Carried;
-pub use draw::{Drawing, GlyphRun, Op, Paint, PaintMode, Words};
+pub use draw::{Drawing, GlyphRun, Light, Op, Paint, PaintMode, Words};
 pub use el::{
     Align, Chip, Cut, Drag, Drawn, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, Zoom, canvas,
     code, col, feed, film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, video, web,

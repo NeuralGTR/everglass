@@ -31,6 +31,13 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y aspell aspell-en
           echo EVERGLASS_HAS_DICTIONARY=1 >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
+      # Here and not in a job of its own, as GitHub often has too few Macs for one more.
+      - name: iOS
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo check -p everglass --locked --target aarch64-apple-ios
+          cargo check -p everglass --features sound,video,location --locked --target aarch64-apple-ios
       # What `everglass new` writes has to build, pass its own tests and package.
       - name: A new app
         shell: bash
@@ -63,20 +70,14 @@ jobs:
             test "$(stat -c %U:%a /usr/bin/my-app)" = root:755
             grep x-scheme-handler/my-app /usr/share/applications/com.example.my-app.desktop
           fi
-  phones:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: aarch64-apple-ios, os: macos-latest }
-          - { target: aarch64-linux-android, os: ubuntu-latest }
-    runs-on: ${{ matrix.os }}
+  android:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p everglass --locked --target ${{ matrix.target }}
-      - run: cargo check -p everglass --features sound,video,location --locked --target ${{ matrix.target }}
+      - run: cargo check -p everglass --locked --target aarch64-linux-android
+      - run: cargo check -p everglass --features sound,video,location --locked --target aarch64-linux-android
   # A page in a real window, several windows in their places, and sound on a real device, which no test without them can see.
   pages:
     strategy:
@@ -141,7 +142,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [test, phones, pages]
+    needs: [test, android, pages]
     runs-on: ubuntu-latest
     steps:
       - env:
