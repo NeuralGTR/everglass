@@ -71,7 +71,10 @@ fn one_that_dies_is_started_again() {
         } else {
             s.click("#kill").unwrap();
         }
-        until(&mut s, |s| s.find("#state").unwrap().name == "The other program has ended.");
+        // One that is killed may be in the middle of a picture.
+        let ends: &[&str] = &["The other program has ended.", "The other program ended in the middle of a picture."];
+        let ends = if crash { &ends[..1] } else { ends };
+        until(&mut s, |s| ends.contains(&s.find("#state").unwrap().name.as_str()));
         s.click("#again").unwrap();
         until(&mut s, |s| said(s).contains("Pressed 0"));
         assert_eq!(s.find("#state").unwrap().name, waits);

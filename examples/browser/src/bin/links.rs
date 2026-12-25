@@ -51,7 +51,9 @@ fn stands_in(mut c: TcpStream, trap: u16) -> Option<()> {
             let (place, way) = (PLACES[n % PLACES.len()], WAYS[n / PLACES.len() % WAYS.len()].1);
             way.replace("AT", &format!("http://{place}:{trap}/{n}"))
         });
-        let body = format!("<!doctype html><title>{at}</title><body>{body}");
+        // Some browsers ask a proxy for the whole address, and some for what comes after the name.
+        let title = n.map_or(String::new(), |n| format!("/{n}"));
+        let body = format!("<!doctype html><title>{title}</title><body>{body}");
         let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n", body.len());
         c.write_all((head + &body).as_bytes()).ok()?;
     }

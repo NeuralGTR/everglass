@@ -164,6 +164,6 @@ mod tests {
             assert!(bad.check(most).is_err(), "{bad:?}");
         }
         let far = Layout { stride: u32::MAX - 3, offset: u32::MAX - 3, height: LARGEST, ..good };
-        assert!(far.check(1 << 40).is_ok() && far.check(1 << 30).is_err());
+        assert!(far.check(1 << 46).is_ok() && far.check(1 << 44).is_err());
     }
 }
