@@ -1,4 +1,5 @@
-//! What a page's own delegate isn't told by the web view crate: which frame goes somewhere, and why a page can't be reached.
+//! What the web view crate doesn't tell: which frame goes somewhere, why a page can't be reached, who asks for a camera, and
+//! what becomes of downloads.
 
 use std::cell::Cell;
 
@@ -6,9 +7,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSError, NSString};
-use objc2_web_kit::{WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKUIDelegate, WKWebView};
+use objc2_web_kit::{
+    WKDownload, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKNavigationResponse, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
+};
 
 use crate::Room;
+use crate::load::{End, Load, Loads};
 
 /// Why a page can't be reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,11 +35,38 @@ pub enum Trouble {
 type Before = Box<dyn Fn(bool)>;
 type Failed = Box<dyn Fn(Option<String>, Trouble)>;
 
+/// A page wants to use the camera or the microphone.
+pub struct Wants {
+    /// Who asks: the beginning of an address.
+    pub from: String,
+    /// The camera.
+    pub camera: bool,
+    /// The microphone.
+    pub microphone: bool,
+    /// Whether it may. It has to be called, once: the system stops the app when it never gets an answer.
+    pub answer: Box<dyn FnOnce(bool)>,
+}
+
+/// Who is told what happens to a page.
+pub struct Watcher {
+    /// Called right before the page's own delegate is asked whether something may go somewhere, with whether that is a frame.
+    pub before: Box<dyn Fn(bool)>,
+    /// The address, where the system says it, and why it can't be reached.
+    pub failed: Box<dyn Fn(Option<String>, Trouble)>,
+    /// The page closes its window.
+    pub closed: Box<dyn Fn()>,
+    /// The page wants a camera or a microphone.
+    pub wants: Box<dyn Fn(Wants)>,
+    /// A download begins. What it gives back is called at the end.
+    pub began: Box<dyn Fn(Load) -> End>,
+}
+
 struct Told {
     /// The delegate that was there. It is kept here as well, since a page doesn't keep its own.
     old: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
     before: Before,
     failed: Failed,
+    loads: Retained<Loads>,
 }
 
 /// Why, by the system's number. Nothing when it was only stopped.
@@ -106,6 +138,16 @@ mod class {
                 unsafe { self.ivars().old.webView_decidePolicyForNavigationAction_decisionHandler(page, action, answer) };
             }
 
+            #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+            fn asked_for(&self, _page: &WKWebView, _action: &WKNavigationAction, it: &WKDownload) {
+                self.ivars().loads.follow(it);
+            }
+
+            #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+            fn turned_out(&self, _page: &WKWebView, _answer: &WKNavigationResponse, it: &WKDownload) {
+                self.ivars().loads.follow(it);
+            }
+
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
             fn unreachable(&self, _page: &WKWebView, _way: Option<&WKNavigation>, error: &NSError) {
                 self.ivars().failed(error);
@@ -122,6 +164,7 @@ mod class {
         /// The delegate that was there, kept as above.
         pub old: Retained<ProtocolObject<dyn WKUIDelegate>>,
         pub closed: Box<dyn Fn()>,
+        pub wants: Box<dyn Fn(Wants)>,
     }
 
     define_class!(
@@ -152,11 +195,35 @@ mod class {
         // SAFETY: NSObject does all of this.
         unsafe impl NSObjectProtocol for Shuts {}
 
-        // SAFETY: This has the form that WebKit's own headers give it.
+        // SAFETY: These have the forms that WebKit's own headers give them.
         unsafe impl WKUIDelegate for Shuts {
             #[unsafe(method(webViewDidClose:))]
             fn closed(&self, _page: &WKWebView) {
                 (self.ivars().closed)();
+            }
+
+            #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+            fn wants(
+                &self,
+                _page: &WKWebView,
+                from: &WKSecurityOrigin,
+                _frame: &WKFrameInfo,
+                what: WKMediaCaptureType,
+                answer: &block2::DynBlock<dyn Fn(WKPermissionDecision)>,
+            ) {
+                // SAFETY: These only read, on the main thread.
+                let (kind, host, port) = unsafe { (from.protocol(), from.host(), from.port()) };
+                let port = if port == 0 { String::new() } else { format!(":{port}") };
+                let answer = answer.copy();
+                (self.ivars().wants)(Wants {
+                    from: format!("{kind}://{host}{port}"),
+                    // A kind that isn't known yet counts as both.
+                    camera: what != WKMediaCaptureType::Microphone,
+                    microphone: what != WKMediaCaptureType::Camera,
+                    answer: Box::new(move |yes| {
+                        answer.call((if yes { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
+                    }),
+                });
             }
         }
     );
@@ -184,21 +251,14 @@ pub(crate) struct Watching {
 }
 
 impl Room {
-    /// Tells what happens to the page in it, beside what its own delegate does. `before` comes right before that one is asked
-    /// whether the page may go somewhere, and says whether it is for a frame in the page. `failed` gets the address, where
-    /// the system says it, and why it can't be reached. `closed` is called when the page closes its window.
+    /// Tells what happens to the page in it, beside what its own delegate does.
     #[allow(unsafe_code)]
-    pub fn watch(
-        &self,
-        main: MainThreadMarker,
-        before: impl Fn(bool) + 'static,
-        failed: impl Fn(Option<String>, Trouble) + 'static,
-        closed: impl Fn() + 'static,
-    ) -> Result<(), String> {
+    pub fn watch(&self, main: MainThreadMarker, who: Watcher) -> Result<(), String> {
+        let Watcher { before, failed, closed, wants, began } = who;
         let page = self.page().ok_or("There is no page.")?;
         // SAFETY: This only reads a property, on the main thread, where web views are.
         let old = unsafe { page.navigationDelegate() }.ok_or("The page has nobody to ask.")?;
-        let watch = class::Watch::new(main, Told { old, before: Box::new(before), failed: Box::new(failed) });
+        let watch = class::Watch::new(main, Told { old, before, failed, loads: Loads::new(main, began) });
         // SAFETY: On the main thread, with a plain value. A script may then ask for a window only right after a press.
         unsafe { page.configuration().preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
         // SAFETY: This is the main thread. The page doesn't keep its delegate, but forgets it when it is gone, and the room
@@ -206,7 +266,7 @@ impl Room {
         unsafe { page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*watch))) };
         // SAFETY: As above.
         let old = unsafe { page.UIDelegate() }.ok_or("The page has nobody to ask.")?;
-        let shuts = class::Shuts::new(main, class::Shut { old, closed: Box::new(closed) });
+        let shuts = class::Shuts::new(main, class::Shut { old, closed, wants });
         // SAFETY: As above.
         unsafe { page.setUIDelegate(Some(ProtocolObject::from_ref(&*shuts))) };
         self.watching.set(Some(Watching { _watch: watch, _shuts: shuts }));

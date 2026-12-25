@@ -5,9 +5,9 @@
 //! only send text when the app wants that.
 
 #[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
-pub use none::Webs;
+pub use none::{Webs, late};
 #[cfg(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-pub use real::Webs;
+pub use real::{Webs, late};
 
 #[cfg(not(all(feature = "web", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
 mod none {
@@ -17,6 +17,11 @@ mod none {
     /// Tells the app once for each web view that there is none.
     #[derive(Default)]
     pub struct Webs(Vec<u64>);
+
+    /// No page opens a window here.
+    pub fn late() -> Option<std::time::Instant> {
+        None
+    }
 
     impl Webs {
         /// True when the app was told something.
@@ -78,9 +83,7 @@ mod real {
     #[cfg(not(target_os = "macos"))]
     use wry::WebContext;
     use wry::dpi::{LogicalPosition, LogicalSize};
-    use wry::{
-        NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder,
-    };
+    use wry::{NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
 
     #[cfg(target_os = "linux")]
     use crate::relay::Relay;
@@ -113,9 +116,75 @@ mod real {
         /// For each window the page asked for, whether the user pressed for it. The other systems ask only after a press.
         #[cfg(target_os = "windows")]
         pressed: VecDeque<bool>,
-        /// Where each download goes, by where it comes from.
-        downloads: Vec<(String, PathBuf)>,
+        /// Downloads that wait or go on.
+        loads: Vec<Loading>,
+        /// What the page wants and the app hasn't answered yet, by its number.
+        asks: Vec<(u64, Due<bool>)>,
     }
+
+    /// Someone who waits for an answer. When there never is one, it is a no.
+    struct Due<T: Default>(Option<Box<dyn FnOnce(T)>>);
+
+    impl<T: Default> Due<T> {
+        fn answer(mut self, what: T) {
+            if let Some(f) = self.0.take() {
+                f(what);
+            }
+        }
+    }
+
+    impl<T: Default> Drop for Due<T> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f(T::default());
+            }
+        }
+    }
+
+    /// How many bytes are there, and of how many.
+    type Far = (u64, Option<u64>);
+
+    /// A download, as each system tells of it.
+    struct Load {
+        url: String,
+        name: String,
+        size: Option<u64>,
+        answer: Box<dyn FnOnce(Option<PathBuf>)>,
+        far: Box<dyn Fn() -> Far>,
+        stop: Box<dyn Fn()>,
+    }
+
+    struct Loading {
+        id: u64,
+        url: String,
+        /// Where to, once that is known.
+        to: Option<PathBuf>,
+        due: Option<Due<Option<PathBuf>>>,
+        far: Box<dyn Fn() -> Far>,
+        /// How large it said it is.
+        size: Option<u64>,
+        /// Gone once it ended.
+        stop: Option<Box<dyn Fn()>>,
+        /// When the app was last told how far it is, and what.
+        told: Option<(Instant, Far)>,
+    }
+
+    impl Drop for Loading {
+        /// A download goes with its view, as no one would hear of it any more.
+        fn drop(&mut self) {
+            if self.due.is_none()
+                && let Some(stop) = self.stop.take()
+            {
+                stop();
+            }
+        }
+    }
+
+    /// How often the app is told how far a download is.
+    const STEP: Duration = Duration::from_millis(250);
+
+    /// How much of one kind may wait for an answer in a view. A page could ask without end.
+    const MANY: usize = 20;
 
     thread_local! {
         /// By the number of the view. Web views call from the thread that made them, but one of their calls has to be able to
@@ -140,6 +209,164 @@ mod real {
 
     fn tell(n: u64, event: WebEvent) {
         at_desk(n, |d| d.told.push(event));
+    }
+
+    /// The next number for something that waits.
+    fn next() -> u64 {
+        thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) });
+        NEXT.replace(NEXT.get() + 1)
+    }
+
+    /// The beginning of an address, which says who is there.
+    pub(super) fn origin(url: &str) -> String {
+        let url = named(url.to_owned());
+        let Ok(at) = url::Url::parse(&url) else { return url };
+        match (at.host_str(), at.port()) {
+            (Some(host), Some(port)) => format!("{}://{host}:{port}", at.scheme()),
+            (Some(host), None) => format!("{}://{host}", at.scheme()),
+            _ => url,
+        }
+    }
+
+    /// The page wants all of this: the app allows it, refuses it or lets it wait.
+    fn wants(n: u64, mut what: Vec<WebAsk>, from: &str, answer: Box<dyn FnOnce(bool)>) {
+        // Whatever happens from here on, there is an answer.
+        let due = Due(Some(answer));
+        let Some((web, waiting)) = at_desk(n, |d| (d.web.clone(), d.asks.len())) else { return };
+        what.retain(|ask| !web.allows(ask));
+        let refused: Vec<_> = what.iter().filter(|ask| waiting >= MANY || !web.waits(ask)).cloned().collect();
+        if !refused.is_empty() {
+            refused.into_iter().for_each(|ask| tell(n, WebEvent::Refused(ask)));
+            return;
+        }
+        if what.is_empty() {
+            return due.answer(true);
+        }
+        let (id, from) = (next(), origin(from));
+        // A desk that is gone gives it back here, where that may be a no.
+        let mut due = Some(due);
+        at_desk(n, |d| {
+            d.asks.extend(due.take().map(|due| (id, due)));
+            d.told.push(WebEvent::Asks { id, what, from });
+        });
+    }
+
+    /// The page there was is gone, and with it what it wanted.
+    fn forget_asks(n: u64) {
+        let gone = at_desk(n, |d| std::mem::take(&mut d.asks));
+        // The answers go out once the desks are free.
+        drop(gone);
+    }
+
+    /// The folder for downloads.
+    fn downloads() -> Option<PathBuf> {
+        #[cfg(target_os = "linux")]
+        return gtk::glib::user_special_dir(gtk::glib::UserDirectory::Downloads).or_else(|| Some(std::env::home_dir()?.join("Downloads")));
+        #[cfg(not(target_os = "linux"))]
+        Some(std::env::home_dir()?.join("Downloads"))
+    }
+
+    /// The page wants to download something. Gives what is done at the end of that.
+    fn began(n: u64, load: Load) -> Box<dyn FnOnce(bool)> {
+        let Load { url, name, size, answer, far, stop } = load;
+        let due = Due(Some(answer));
+        let Some((web, waiting)) = at_desk(n, |d| (d.web.clone(), d.loads.iter().filter(|l| l.due.is_some()).count())) else {
+            return Box::new(|_| ());
+        };
+        let (id, ask, name) = (next(), WebAsk::Download(url.clone()), file_name(&name));
+        let mut it = Loading { id, url: url.clone(), to: None, due: None, far, size, stop: Some(stop), told: None };
+        if web.allows(&ask) {
+            // A new user of Linux may have none yet.
+            let folder = downloads().filter(|f| std::fs::create_dir_all(f).is_ok());
+            let Some(to) = folder.and_then(|folder| free(&folder, &name, |p| p.exists())) else {
+                it.stop = None;
+                tell(n, WebEvent::Failed("There is no folder for downloads.".into()));
+                return Box::new(|_| ());
+            };
+            it.to = Some(to.clone());
+            at_desk(n, |d| d.loads.push(it));
+            due.answer(Some(to));
+        } else if waiting < MANY && web.waits(&ask) {
+            it.due = Some(due);
+            at_desk(n, |d| {
+                d.loads.push(it);
+                d.told.push(WebEvent::Download { id, url, name, size });
+            });
+        } else {
+            // It never began, so there is nothing to stop.
+            it.stop = None;
+            tell(n, WebEvent::Refused(ask));
+            return Box::new(|_| ());
+        }
+        Box::new(move |worked| ended(n, id, worked))
+    }
+
+    /// Takes a download away, and tells how it ended.
+    fn ended(n: u64, id: u64, worked: bool) {
+        let it = at_desk(n, |d| {
+            let at = d.loads.iter().position(|l| l.id == id)?;
+            let mut it = d.loads.remove(at);
+            it.stop = None;
+            d.told.push(WebEvent::Downloaded { id, from: it.url.clone(), to: it.to.clone().unwrap_or_default(), worked });
+            Some(it)
+        });
+        drop(it);
+    }
+
+    /// Stops a download, or refuses one that waits.
+    fn drop_load(n: u64, id: u64) {
+        let it = at_desk(n, |d| {
+            let at = d.loads.iter().position(|l| l.id == id)?;
+            let it = d.loads.remove(at);
+            if let Some(to) = &it.to {
+                d.told.push(WebEvent::Downloaded { id, from: it.url.clone(), to: to.clone(), worked: false });
+            }
+            Some(it)
+        });
+        // It is stopped as it goes, once the desks are free.
+        drop(it);
+    }
+
+    /// Lets a download that waits go to a file.
+    fn save(n: u64, id: u64, to: PathBuf) -> Result<(), String> {
+        if !to.is_absolute() || to.file_name().is_none() {
+            return Err(format!("A download needs the whole path of a file, not {}.", to.display()));
+        }
+        if to.symlink_metadata().is_ok() {
+            return Err(format!("There is something at {} already, and a download replaces nothing.", to.display()));
+        }
+        let due = at_desk(n, |d| {
+            let it = d.loads.iter_mut().find(|l| l.id == id)?;
+            let due = it.due.take()?;
+            it.to = Some(to.clone());
+            Some(due)
+        });
+        due.flatten().ok_or("No download with this number waits.")?.answer(Some(to));
+        Ok(())
+    }
+
+    /// Tells how far the downloads are, now and then.
+    fn how_far(n: u64) {
+        let mut all = at_desk(n, |d| std::mem::take(&mut d.loads)).unwrap_or_default();
+        let mut told = Vec::new();
+        for l in all.iter_mut().filter(|l| l.due.is_none()) {
+            if l.told.is_some_and(|(at, _)| at.elapsed() < STEP) {
+                continue;
+            }
+            let (got, of) = (l.far)();
+            // macOS knows it again only after the first part.
+            let far = (got, of.or(l.size));
+            if l.told.is_none_or(|(_, was)| was != far) {
+                told.push(WebEvent::Downloading { id: l.id, got: far.0, of: far.1 });
+            }
+            l.told = Some((Instant::now(), far));
+        }
+        at_desk(n, |d| {
+            // One that began meanwhile stays behind them.
+            all.append(&mut d.loads);
+            d.loads = std::mem::take(&mut all);
+            d.told.append(&mut told);
+        });
     }
 
     /// The app's own files, by the number of the view. They are asked for on any thread.
@@ -276,12 +503,17 @@ mod real {
         ask(n, what(url))
     }
 
-    /// Where a download goes: into the folder for them, whatever name the page gave it, and never over another file.
-    pub(super) fn download_to(suggested: &Path, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-        let (folder, name) = (suggested.parent()?, suggested.file_name()?.to_str()?);
-        // A name that begins with a dot would be hidden.
-        let name = name.trim_start_matches('.');
-        let name = if name.is_empty() { "download" } else { name };
+    /// The name of a file, from what a website calls it: without the folders in it, and nothing that would hide it.
+    pub(super) fn file_name(suggested: &str) -> String {
+        let last = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
+        let name: String = last.chars().map(|c| if c.is_control() || r#"<>:"|?*"#.contains(c) { '_' } else { c }).collect();
+        // Windows leaves out dots and spaces at the end, and then it would be another name.
+        let name = name.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']);
+        if name.is_empty() { "download".into() } else { name.into() }
+    }
+
+    /// Where a download goes by itself: into the folder for them, and never over another file.
+    pub(super) fn free(folder: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         let (stem, end) = name.split_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
         let names = std::iter::once(name.to_owned()).chain((1..1000).map(|i| format!("{stem} ({i}){end}")));
         names.map(|n| folder.join(n)).find(|p| !exists(p))
@@ -319,6 +551,40 @@ mod real {
         out
     }
 
+    /// The same for a profile. A folder is never the same as a name.
+    #[cfg(target_os = "macos")]
+    pub(super) fn profile_number(profile: &Profile) -> [u8; 16] {
+        match profile {
+            Profile::Throwaway => number(""),
+            Profile::Named(name) => number(name),
+            Profile::In(folder) => number(&format!("in {}", folder.display())),
+        }
+    }
+
+    /// Where a profile is kept, if that is known, or why it can't be.
+    fn kept(profile: &Profile) -> Result<Option<PathBuf>, String> {
+        if let Profile::In(folder) = profile
+            && !folder.is_absolute()
+        {
+            return Err(format!("A profile needs the whole path of its folder, not {}.", folder.display()));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // Older ones have no profiles of their own, and would put it with all others.
+            if objc2::available!(macos = 14.0) { Ok(None) } else { Err("Profiles are kept from macOS 14 on.".into()) }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let folder = folder(profile).ok_or("There is no folder for the data of apps.")?;
+            // The web view itself wouldn't say that it can't write there.
+            let trial = folder.join(format!("trial-{}", std::process::id()));
+            let there =
+                std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&trial, "")).and_then(|()| std::fs::remove_file(&trial));
+            there.map_err(|e| format!("The profile can't be kept in {}: {e}.", folder.display()))?;
+            Ok(Some(folder))
+        }
+    }
+
     struct Shown {
         id: u64,
         /// The number of its desk.
@@ -343,6 +609,8 @@ mod real {
         relay: Option<(Relay, u64)>,
         page: Page,
         kind: Kind,
+        /// Its profile was to be kept, but can't be.
+        forgets: bool,
         at: WebAt,
         /// What the page is told once it is no longer busy.
         waiting: VecDeque<WebDo>,
@@ -370,7 +638,13 @@ mod real {
     impl Drop for Shown {
         fn drop(&mut self) {
             served().remove(&self.n.to_string());
-            DESKS.with_borrow_mut(|d| d.remove(&self.n));
+            #[cfg(target_os = "linux")]
+            linux::forget(self.n);
+            #[cfg(target_os = "macos")]
+            self.room.empty();
+            // What waits there is answered as it goes, once the desks are free.
+            let desk = DESKS.with_borrow_mut(|d| d.remove(&self.n));
+            drop(desk);
         }
     }
 
@@ -437,6 +711,24 @@ mod real {
         NewWindowResponse::Create { webview }
     }
 
+    /// When a window that a page opened has waited long enough, or the app is told how far a download is.
+    pub fn late() -> Option<Instant> {
+        let loads = DESKS.with_borrow(|d| {
+            let all = d.values().flat_map(|d| &d.loads).filter(|l| l.due.is_none());
+            all.map(|l| l.told.map_or_else(Instant::now, |(at, _)| at) + STEP).min()
+        });
+        OPENED.with_borrow(|o| o.iter().map(|o| o.since + WAITS).min()).into_iter().chain(loads).min()
+    }
+
+    /// Closes pages in here, so that they end at once. macOS otherwise keeps what it was handed until the next event, and an app
+    /// that no one touches gets none: the page would go on asking for things.
+    fn at_once(close: impl FnOnce()) {
+        #[cfg(target_os = "macos")]
+        objc2::rc::autoreleasepool(|_| close());
+        #[cfg(not(target_os = "macos"))]
+        close();
+    }
+
     impl Webs {
         /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
         pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>) -> bool {
@@ -444,7 +736,7 @@ mod real {
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
-            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web)));
+            at_once(|| self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web))));
             let mut told = false;
             for w in &wanted {
                 if self.failed.contains(&w.id) {
@@ -473,9 +765,9 @@ mod real {
             }
             self.shown.iter_mut().for_each(Shown::go_on);
             // Closing a page may call back, so it is done once the others can be had again.
-            let gone = |o: &mut Opened| o.since.elapsed() > WAITS || at_desk(o.by, |_| ()).is_none();
+            let gone = |o: &mut Opened| o.since.elapsed() >= WAITS || at_desk(o.by, |_| ()).is_none();
             let late: Vec<_> = OPENED.with_borrow_mut(|o| o.extract_if(.., gone).collect());
-            drop(late);
+            at_once(|| drop(late));
             for s in &mut self.shown {
                 told |= s.tell(app);
             }
@@ -533,11 +825,19 @@ mod real {
         fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, String> {
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
+            // One that can't be kept is a throwaway one from here on.
+            let kept = (w.web.profile != Profile::Throwaway).then(|| kept(&w.web.profile));
+            let mut real = w.clone();
+            let forgets = matches!(kept, Some(Err(_)));
+            if forgets {
+                real.web.profile = Profile::Throwaway;
+            }
+            let (asked, w) = (kind(&w.web), &real);
             let web = &w.web;
             let desk = Desk {
                 web: web.clone(),
                 given: None,
-                told: Vec::new(),
+                told: kept.map(WebEvent::Kept).into_iter().collect(),
                 own: false,
                 stopped: false,
                 going: String::new(),
@@ -551,13 +851,16 @@ mod real {
                 keeping: false,
                 #[cfg(target_os = "windows")]
                 pressed: VecDeque::new(),
-                downloads: Vec::new(),
+                loads: Vec::new(),
+                asks: Vec::new(),
             };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
-            Self::make(w, window, n, from).inspect_err(|_| {
+            let mut made = Self::make(w, window, n, from).inspect_err(|_| {
                 served().remove(&n.to_string());
                 DESKS.with_borrow_mut(|d| d.remove(&n));
-            })
+            })?;
+            (made.kind, made.forgets) = (asked, forgets);
+            Ok(made)
         }
 
         #[cfg(target_os = "macos")]
@@ -629,33 +932,11 @@ mod real {
                 .with_autoplay(false)
                 .with_navigation_handler(move |url| goes(n, url))
                 .with_new_window_req_handler(move |url, what| open(n, url, what, &around))
-                .with_permission_handler(move |kind| {
-                    let what = match kind {
-                        PermissionKind::Camera => WebAsk::Camera,
-                        PermissionKind::Microphone => WebAsk::Microphone,
-                        other => WebAsk::Other(format!("{other:?}")),
-                    };
-                    if ask(n, what) { PermissionResponse::Allow } else { PermissionResponse::Deny }
-                })
-                .with_download_started_handler(move |url, to| {
-                    if !ask(n, WebAsk::Download(url.clone())) {
-                        return false;
-                    }
-                    let Some(safe) = download_to(to, |p| p.exists()) else { return false };
-                    to.clone_from(&safe);
-                    at_desk(n, |d| d.downloads.push((url, safe))).is_some()
-                })
-                .with_download_completed_handler(move |url, _, worked| {
-                    at_desk(n, |d| {
-                        // A download that was refused ends too.
-                        if let Some(i) = d.downloads.iter().position(|(from, _)| *from == url) {
-                            let (from, to) = d.downloads.remove(i);
-                            d.told.push(WebEvent::Downloaded { from, to, worked });
-                        }
-                    });
-                })
                 .with_document_title_changed_handler(move |title| tell(n, WebEvent::Title(title)))
                 .with_on_page_load_handler(move |event, _| {
+                    if matches!(event, PageLoadEvent::Started) {
+                        forget_asks(n);
+                    }
                     at_desk(n, |d| {
                         d.loading = matches!(event, PageLoadEvent::Started);
                         // Windows says it apart, with how it ended.
@@ -664,6 +945,16 @@ mod real {
                         }
                     });
                 });
+            // Permissions are answered by our own part of each system, which can wait. On macOS this says that there is one, and is a
+            // no for whatever would come past it. Elsewhere it would answer first.
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_permission_handler(|_| wry::PermissionResponse::Deny);
+            // The same for downloads, but the web view crate allows every one when it isn't told otherwise. On Windows our own part
+            // comes after this no, and lifts it when the app says yes. On Linux only the first answer counts, so it is given here.
+            #[cfg(not(target_os = "linux"))]
+            let builder = builder.with_download_started_handler(|_, _| false);
+            #[cfg(target_os = "linux")]
+            let builder = builder.with_download_started_handler(|_, to| linux::decides(to));
             let builder = if w.web.messages {
                 builder.with_ipc_handler(move |r| {
                     tell(n, WebEvent::Message { from: named(r.uri().to_string()), text: r.body().clone() });
@@ -711,15 +1002,19 @@ mod real {
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
             #[cfg(target_os = "macos")]
             if let Some(main) = objc2::MainThreadMarker::new() {
-                let before = move |frame| _ = at_desk(n, |d| d.frame = frame);
-                room.watch(
-                    main,
-                    before,
-                    move |url, why| unreachable(n, url, why_of(why)),
-                    move || {
-                        tell(n, WebEvent::Closed);
-                    },
-                )?;
+                let watcher = everglass_macos::Watcher {
+                    before: Box::new(move |frame| _ = at_desk(n, |d| d.frame = frame)),
+                    failed: Box::new(move |url, why| unreachable(n, url, why_of(why))),
+                    closed: Box::new(move || tell(n, WebEvent::Closed)),
+                    wants: Box::new(move |w| {
+                        let what = [(w.camera, WebAsk::Camera), (w.microphone, WebAsk::Microphone)];
+                        wants(n, what.into_iter().filter_map(|(yes, ask)| yes.then_some(ask)).collect(), &w.from, w.answer);
+                    }),
+                    began: Box::new(move |l| {
+                        began(n, Load { url: l.url, name: l.name, size: l.size, answer: l.answer, far: l.far, stop: l.stop })
+                    }),
+                };
+                room.watch(main, watcher)?;
             }
             #[cfg(target_os = "macos")]
             match (&w.web.through, objc2::MainThreadMarker::new()) {
@@ -746,7 +1041,7 @@ mod real {
                 let ended = move || -> Box<dyn FnOnce(Option<Trouble>)> {
                     let going = at_desk(n, |d| d.going.clone()).unwrap_or_default();
                     // A download ends the way of the page as well.
-                    let load = at_desk(n, |d| d.downloads.iter().any(|(from, _)| *from == going)) == Some(true);
+                    let load = at_desk(n, |d| d.loads.iter().any(|l| l.url == going)) == Some(true);
                     Box::new(move |why| match why {
                         Some(_) if load => {}
                         // It is being answered, and the page comes by itself then.
@@ -762,6 +1057,22 @@ mod real {
                     move || tell(n, WebEvent::Gone),
                     move || tell(n, WebEvent::Closed),
                 )?;
+                let asks = move |w: everglass_windows::Wants| {
+                    use everglass_windows::Need;
+                    let what = match w.what {
+                        Need::Camera => WebAsk::Camera,
+                        Need::Microphone => WebAsk::Microphone,
+                        Need::Location => WebAsk::Location,
+                        Need::Notifications => WebAsk::Notifications,
+                        Need::Clipboard => WebAsk::Clipboard,
+                        Need::Other(name) => WebAsk::Other(name.into()),
+                    };
+                    wants(n, vec![what], &w.from, w.answer);
+                };
+                let loads = move |l: everglass_windows::Load| {
+                    began(n, Load { url: l.url, name: l.name, size: l.size, answer: l.answer, far: l.far, stop: l.stop })
+                };
+                steer.ask_first(asks, loads)?;
             }
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
@@ -789,6 +1100,7 @@ mod real {
                 relay: relay.map(|r| (r.clone(), r.trouble().0)),
                 page: w.web.page.clone(),
                 kind: kind(&w.web),
+                forgets: false,
                 at: WebAt::default(),
                 waiting: VecDeque::new(),
                 placed: None,
@@ -1103,8 +1415,11 @@ mod real {
                 self.begun = true;
                 self.load();
             }
-            // Leaving a page doesn't wait for it.
-            let leaves = |w: &WebDo| matches!(w, WebDo::Go(_) | WebDo::Back | WebDo::Forward | WebDo::Reload | WebDo::Stop);
+            // Leaving a page doesn't wait for it, and an answer may be what it waits for.
+            let leaves = |w: &WebDo| {
+                let answers = matches!(w, WebDo::Answer { .. } | WebDo::Save { .. } | WebDo::Drop(_));
+                answers || matches!(w, WebDo::Go(_) | WebDo::Back | WebDo::Forward | WebDo::Reload | WebDo::Stop)
+            };
             while let Some(i) = if at_desk(self.n, |d| d.busy) == Some(true) {
                 self.waiting.iter().position(leaves)
             } else {
@@ -1131,6 +1446,17 @@ mod real {
                 WebDo::Say(_) => return tell(self.n, WebEvent::Failed("Web::messages is off, so the page was told nothing.".into())),
                 WebDo::Zoom(by) => self.view.zoom(if by.is_finite() { by.clamp(0.25, 5.0) } else { 1.0 }),
                 WebDo::Cookies { id, cookies } => return self.cookies(id, &cookies),
+                WebDo::Answer { id, yes } => {
+                    let due = at_desk(self.n, |d| d.asks.iter().position(|a| a.0 == id).map(|at| d.asks.remove(at).1)).flatten();
+                    // The page may be gone by now, and then there is nothing to say.
+                    return if let Some(due) = due {
+                        due.answer(yes)
+                    };
+                }
+                WebDo::Save { id, to } => {
+                    return save(self.n, id, to).unwrap_or_else(|why| tell(self.n, WebEvent::Failed(why)));
+                }
+                WebDo::Drop(id) => return drop_load(self.n, id),
                 WebDo::Clear(id) => {
                     let n = self.n;
                     at_desk(n, |d| d.keeping = true);
@@ -1165,8 +1491,8 @@ mod real {
                     }
                 });
             };
-            if self.kind.0 == Profile::Throwaway {
-                return then(refused("Extensions need a profile with a name."));
+            if self.kind.0 == Profile::Throwaway || self.forgets {
+                return then(refused("Extensions need a profile that is kept."));
             }
             // Calls from an extension's own pages go past a proxy there, whatever the browser is told.
             if cfg!(windows) && self.kind.4.is_some() {
@@ -1304,6 +1630,7 @@ mod real {
 
         /// Tells the app what happened. True when there was something.
         fn tell(&mut self, app: &mut dyn Drive) -> bool {
+            how_far(self.n);
             let url = named(self.view.url().unwrap_or_default());
             let (back, forward) = (self.view.can_go_back().unwrap_or(false), self.view.can_go_forward().unwrap_or(false));
             let at = WebAt { url, loading: self.loading(), back, forward };
@@ -1409,14 +1736,14 @@ mod real {
     /// The extensions of a profile, which all its views share for as long as the app runs.
     #[cfg(target_os = "macos")]
     fn extended(web: &Web) -> Option<Rc<everglass_macos::Extensions>> {
-        thread_local!(static ALL: RefCell<HashMap<String, Rc<everglass_macos::Extensions>>> = RefCell::default());
-        let (Profile::Named(name), Some(_)) = (&web.profile, &web.extensions) else { return None };
+        thread_local!(static ALL: RefCell<HashMap<Profile, Rc<everglass_macos::Extensions>>> = RefCell::default());
+        web.extensions.as_ref().filter(|_| web.profile != Profile::Throwaway)?;
         let main = objc2::MainThreadMarker::new()?;
         ALL.with_borrow_mut(|all| {
-            if !all.contains_key(name) {
-                all.insert(name.clone(), everglass_macos::Extensions::new(main, number(name))?);
+            if !all.contains_key(&web.profile) {
+                all.insert(web.profile.clone(), everglass_macos::Extensions::new(main, profile_number(&web.profile))?);
             }
-            all.get(name).cloned()
+            all.get(&web.profile).cloned()
         })
     }
 
@@ -1431,16 +1758,13 @@ mod real {
     /// Where the page keeps its data.
     fn keep<'a>(builder: WebViewBuilder<'a>, profile: &Profile) -> WebViewBuilder<'a> {
         #[cfg(not(target_os = "macos"))]
-        if matches!(profile, Profile::Named(_)) && folder(profile).is_some() {
+        if *profile != Profile::Throwaway {
             return builder;
         }
         #[cfg(target_os = "macos")]
-        if let Profile::Named(name) = profile
-            // Older ones have no profiles of their own, and would put it with all others.
-            && objc2::available!(macos = 14.0)
-        {
+        if *profile != Profile::Throwaway {
             use wry::WebViewBuilderExtDarwin;
-            return builder.with_data_store_identifier(number(name));
+            return builder.with_data_store_identifier(profile_number(profile));
         }
         _ = profile;
         builder.with_incognito(true)
@@ -1466,6 +1790,7 @@ mod real {
         let name = match profile {
             Profile::Throwaway => "throwaway".to_owned(),
             Profile::Named(name) => number(name).iter().map(|b| format!("{b:02x}")).collect(),
+            Profile::In(folder) => return Some(folder.join("web")),
         };
         Some(all.join(program).join("web").join(name))
     }
@@ -1473,19 +1798,22 @@ mod real {
     /// GTK, which the web view of Linux is made with, beside the app's own loop.
     #[cfg(target_os = "linux")]
     mod linux {
-        use std::cell::Cell;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
 
         use everglass_core::{Across, Cookie, Does, Image, Key, Rect, Unreached, WebAsk, WebDo, WebEvent};
         use gtk::cairo::ImageSurface;
         use gtk::gdk::{EventButton, EventKey, EventType};
+        use gtk::glib::object::ObjectExt;
         use gtk::glib::translate::ToGlibPtr;
         use gtk::prelude::{Cast, SeatExt, WidgetExt};
         use javascriptcore::ValueExt;
         use webkit2gtk::{
-            AuthenticationRequestExt, AuthenticationScheme, CookieManagerExt, FindControllerExt, FindOptions, NetworkError,
-            PolicyDecisionExt, PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt,
-            SnapshotOptions, SnapshotRegion, URIRequestExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManagerExt,
-            WebsiteDataManagerExtManual,
+            AuthenticationRequestExt, AuthenticationScheme, CookieManagerExt, Download, DownloadExt, FindControllerExt, FindOptions,
+            GeolocationPermissionRequest, NetworkError, NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt,
+            PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, SnapshotOptions,
+            SnapshotRegion, URIRequestExt, URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext,
+            WebContextExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual,
         };
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
@@ -1639,6 +1967,130 @@ mod real {
             });
         }
 
+        /// Asks about what the page needs a permission for.
+        fn permissions(page: &WebView, n: u64) {
+            page.connect_permission_request(move |page, asked| {
+                let what = if let Some(media) = asked.dynamic_cast_ref::<UserMediaPermissionRequest>() {
+                    let both = [(media.is_for_video_device(), WebAsk::Camera), (media.is_for_audio_device(), WebAsk::Microphone)];
+                    let what: Vec<_> = both.into_iter().filter_map(|(yes, ask)| yes.then_some(ask)).collect();
+                    // Neither of them means the screen.
+                    if what.is_empty() { vec![WebAsk::Other("DisplayCapture".into())] } else { what }
+                } else if asked.is::<GeolocationPermissionRequest>() {
+                    vec![WebAsk::Location]
+                } else if asked.is::<NotificationPermissionRequest>() {
+                    vec![WebAsk::Notifications]
+                } else {
+                    vec![WebAsk::Other("Other".into())]
+                };
+                let asked = asked.clone();
+                let answer = move |yes| if yes { asked.allow() } else { asked.deny() };
+                super::wants(n, what, &page.uri().unwrap_or_default(), Box::new(answer));
+                true
+            });
+        }
+
+        thread_local! {
+            /// The pages there are, by the number of their view.
+            static PAGES: RefCell<Vec<(gtk::glib::WeakRef<WebView>, u64)>> = RefCell::default();
+            /// What pages share, once their downloads are listened to.
+            static HEARD: RefCell<Vec<gtk::glib::WeakRef<WebContext>>> = RefCell::default();
+        }
+
+        /// A view is gone.
+        pub fn forget(n: u64) {
+            PAGES.with_borrow_mut(|all| all.retain(|p| p.1 != n));
+        }
+
+        /// Asks about the downloads of the page. They are told to all that share a profile, so each finds its view here.
+        fn downloads(page: &WebView, n: u64) {
+            PAGES.with_borrow_mut(|all| all.push((page.downgrade(), n)));
+            let Some(shared) = page.context() else { return };
+            let new = HEARD.with_borrow_mut(|all| {
+                all.retain(|c| c.upgrade().is_some());
+                let new = !all.iter().any(|c| c.upgrade().as_ref() == Some(&shared));
+                if new {
+                    all.push(shared.downgrade());
+                }
+                new
+            });
+            if new {
+                shared.connect_download_started(|_, it| download(it));
+            }
+        }
+
+        /// What is done at the end of a download.
+        type End = Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>>;
+
+        thread_local! {
+            /// The download whose answer came last. Right after that it is asked where it goes.
+            static ANSWERED: RefCell<Option<(Download, End)>> = RefCell::default();
+        }
+
+        /// Says where the download goes that is being asked about, or no. An empty path means that it isn't known yet: WebKit takes
+        /// that for a mistake, says so on the console, and goes on waiting. Whatever is odd here is a no.
+        pub fn decides(to: &mut std::path::PathBuf) -> bool {
+            let Some((it, end)) = ANSWERED.take() else { return false };
+            let owner = it
+                .web_view()
+                .and_then(|page| PAGES.with_borrow(|all| all.iter().find(|p| p.0.upgrade().as_ref() == Some(&page)).map(|p| p.1)));
+            // Of a page that is gone.
+            let Some(n) = owner else { return false };
+            let answer = it.response();
+            let size = answer.as_ref().map(|r| r.content_length()).filter(|n| *n > 0);
+            let name = answer.and_then(|r| r.suggested_filename()).map(String::from);
+            let name = name.or_else(|| Some(to.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+            // What the app says at once is given back here, and what it says later goes to the download itself.
+            let (now, said) = (Rc::new(Cell::new(true)), Rc::new(RefCell::new(None)));
+            let (still, says, far, stop) = (now.clone(), said.clone(), it.clone(), it.clone());
+            let url = it.request().and_then(|r| r.uri()).unwrap_or_default().into();
+            let answer = move |path: Option<std::path::PathBuf>| {
+                let path = path.filter(|p| p.is_absolute()).and_then(|p| p.to_str().map(str::to_owned));
+                match path {
+                    path if still.get() => _ = says.replace(Some(path)),
+                    Some(path) => it.set_destination(&path),
+                    None => it.cancel(),
+                }
+            };
+            let ends = super::began(
+                n,
+                super::Load {
+                    url,
+                    name,
+                    size,
+                    answer: Box::new(answer),
+                    far: Box::new(move || (far.received_data_length(), size)),
+                    stop: Box::new(move || stop.cancel()),
+                },
+            );
+            end.replace(Some(ends));
+            now.set(false);
+            match said.take() {
+                Some(Some(path)) => *to = path.into(),
+                Some(None) => return false,
+                None => to.clear(),
+            }
+            true
+        }
+
+        fn download(it: &Download) {
+            let end = End::default();
+            let (begins, broken) = (end.clone(), end.clone());
+            it.connect_response_notify(move |it| _ = ANSWERED.replace(Some((it.clone(), begins.clone()))));
+            // It is told as finished after that as well.
+            it.connect_failed(move |_, _| {
+                let end = broken.take();
+                if let Some(end) = end {
+                    end(false);
+                }
+            });
+            it.connect_finished(move |_| {
+                let end = end.take();
+                if let Some(end) = end {
+                    end(true);
+                }
+            });
+        }
+
         /// Why, by the error of the library it comes from. Nothing when it was only stopped.
         fn unreached(why: &gtk::glib::Error) -> Option<Unreached> {
             use gtk::gio::{IOErrorEnum, ResolverError, TlsError};
@@ -1658,6 +2110,8 @@ mod real {
         /// Tells the app what happens to the page, and what a search found.
         pub fn listen(page: &WebView, n: u64, through: bool) {
             watch(page, n);
+            permissions(page, n);
+            downloads(page, n);
             if let Some(s) = WebViewExt::settings(page) {
                 s.set_javascript_can_open_windows_automatically(false);
             }
@@ -1936,11 +2390,20 @@ mod tests {
 
     #[test]
     fn a_download_stays_in_its_folder_and_replaces_nothing() {
-        let to = |p: &str| download_to(Path::new(p), |p| p == Path::new("/d/a.tar.gz")).unwrap();
-        assert_eq!(to("/d/b.txt"), Path::new("/d/b.txt"));
-        assert_eq!(to("/d/a.tar.gz"), Path::new("/d/a (1).tar.gz"));
-        assert_eq!(to("/d/.zshrc"), Path::new("/d/zshrc"));
-        assert_eq!(download_to(Path::new("/d/.."), |_| false), None);
+        let to = |name: &str| free(Path::new("/d"), &file_name(name), |p| p == Path::new("/d/a.tar.gz")).unwrap();
+        assert_eq!(to("b.txt"), Path::new("/d/b.txt"));
+        assert_eq!(to("a.tar.gz"), Path::new("/d/a (1).tar.gz"));
+        assert_eq!(to(".zshrc"), Path::new("/d/zshrc"));
+        assert_eq!(to("../../up.txt"), Path::new("/d/up.txt"));
+        assert_eq!(to("C:\\up\\a:b?.txt. "), Path::new("/d/a_b_.txt"));
+        assert_eq!(to(".."), Path::new("/d/download"));
+    }
+
+    #[test]
+    fn who_asks_is_said_without_the_rest_of_the_address() {
+        assert_eq!(origin("https://someone:secret@example.com/deep?token=1#part"), "https://example.com");
+        assert_eq!(origin("http://localhost:8080/"), "http://localhost:8080");
+        assert_eq!(origin("about:blank"), "about:blank");
     }
 
     #[test]
@@ -1952,5 +2415,11 @@ mod tests {
     fn a_profile_keeps_its_number() {
         assert_eq!(number("work"), number("work"));
         assert_ne!(number("work"), number("home"));
+        #[cfg(target_os = "macos")]
+        {
+            use super::real::profile_number;
+            use everglass_core::Profile;
+            assert_ne!(profile_number(&Profile::Named("/work".into())), profile_number(&Profile::In("/work".into())));
+        }
     }
 }

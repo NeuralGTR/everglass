@@ -102,3 +102,87 @@ fn the_browser_passes_the_audit_everywhere() {
     let found = s.audit_everywhere();
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// Asks its user before a page gets something or a file is loaded.
+#[derive(Default)]
+struct Asking {
+    wants: Option<(u64, String)>,
+    file: Option<(u64, String)>,
+    far: String,
+}
+
+#[derive(Clone)]
+enum Say {
+    Page(WebEvent),
+    Answer(bool),
+    Keep(bool),
+}
+
+impl App for Asking {
+    type Msg = Say;
+    fn update(&mut self, m: Say, cx: &mut Cx<Say>) {
+        match m {
+            Say::Page(WebEvent::Asks { id, what, from }) => self.wants = Some((id, format!("{from} wants {what:?}"))),
+            Say::Page(WebEvent::Download { id, name, .. }) => self.file = Some((id, name)),
+            Say::Page(WebEvent::Downloading { got, of, .. }) => self.far = format!("{got} of {of:?}"),
+            Say::Page(WebEvent::Downloaded { worked, .. }) => self.far = format!("ended: {worked}"),
+            Say::Page(_) => {}
+            Say::Answer(yes) => {
+                if let Some((id, _)) = self.wants.take() {
+                    cx.web("page", WebDo::Answer { id, yes });
+                }
+            }
+            Say::Keep(yes) => {
+                if let Some((id, name)) = self.file.take() {
+                    cx.web("page", if yes { WebDo::Save { id, to: std::path::Path::new("/files").join(name) } } else { WebDo::Drop(id) });
+                }
+            }
+        }
+    }
+    fn view(&self, env: &Env) -> El<Say> {
+        let button = |label: &str, m| everglass::ui::button(&env.theme, label, m);
+        let page = Web::url("https://example.com/").allow(|ask| matches!(ask, WebAsk::Go(_))).later(|ask| *ask != WebAsk::Camera);
+        col()
+            .fill(env.theme.background)
+            .child(text(&self.far))
+            .maybe(
+                self.wants.as_ref().map(|(_, what)| {
+                    row().child(text(what)).child(button("Yes", Say::Answer(true))).child(button("No", Say::Answer(false)))
+                }),
+            )
+            .maybe(
+                self.file.as_ref().map(|(_, name)| {
+                    row().child(text(name)).child(button("Keep", Say::Keep(true))).child(button("Leave", Say::Keep(false)))
+                }),
+            )
+            .child(web(page).key("page").label("Page").grow().on_web(Say::Page))
+    }
+}
+
+#[test]
+fn the_user_answers_what_a_page_asks_for() {
+    let mut s = everglass::test(Asking::default());
+    s.page("#page", WebEvent::Asks { id: 3, what: vec![WebAsk::Location], from: "https://example.com".into() }).unwrap();
+    assert!(s.look().contains("https://example.com wants [Location]"));
+    s.click("button \"Yes\"").unwrap();
+    assert_eq!(s.pages(), [WebDo::Answer { id: 3, yes: true }]);
+    s.page("#page", WebEvent::Download { id: 4, url: "https://example.com/a".into(), name: "a.pdf".into(), size: Some(9) }).unwrap();
+    s.click("button \"Keep\"").unwrap();
+    assert_eq!(s.pages().last(), Some(&WebDo::Save { id: 4, to: "/files/a.pdf".into() }));
+    s.page("#page", WebEvent::Downloading { id: 4, got: 5, of: Some(9) }).unwrap();
+    assert!(s.look().contains("5 of Some(9)"));
+}
+
+#[test]
+fn only_what_the_app_says_waits_for_an_answer() {
+    let page = Web::url("https://example.com").allow(|a| matches!(a, WebAsk::Go(_))).later(|ask| *ask != WebAsk::Camera);
+    assert!(page.waits(&WebAsk::Microphone) && page.waits(&WebAsk::Download("https://example.com/a".into())));
+    assert!(!page.waits(&WebAsk::Camera));
+    let all = Web::url("https://example.com").later(|_| true);
+    for ask in
+        [WebAsk::Go("https://a.example/".into()), WebAsk::Frame("https://a.example/".into()), WebAsk::Window("https://a.example/".into())]
+    {
+        assert!(!all.waits(&ask), "a page that goes somewhere can't wait: {ask:?}");
+    }
+    assert!(!Web::url("https://example.com").waits(&WebAsk::Camera), "nothing waits by itself");
+}

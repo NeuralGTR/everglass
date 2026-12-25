@@ -217,8 +217,16 @@ fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
 fn open(notes: &Notes) -> std::io::Result<(u16, u16)> {
     let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = proxy.local_addr()?.port();
-    let trap = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    let at = trap.local_addr()?.port();
+    // A number that is free for connections may be taken for calls, so another is tried then.
+    let (trap, at, calls) = loop {
+        let trap = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let at = trap.local_addr()?.port();
+        match UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, at))) {
+            Err(why) if why.kind() != std::io::ErrorKind::AddrInUse => return Err(why),
+            Err(_) => {}
+            Ok(calls) => break (trap, at, calls),
+        }
+    };
     let mut traps = vec![trap];
     traps.extend(TcpListener::bind((Ipv6Addr::UNSPECIFIED, at)));
     for t in traps {
@@ -231,7 +239,6 @@ fn open(notes: &Notes) -> std::io::Result<(u16, u16)> {
             }
         });
     }
-    let calls = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, at)))?;
     let seen = notes.clone();
     std::thread::spawn(move || {
         while let Ok((many, _)) = calls.recv_from(&mut [0; 2048]) {

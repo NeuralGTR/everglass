@@ -97,12 +97,13 @@ jobs:
           cargo build -p browser --features web --bin pages --locked
           .github/scripts/cut.sh target/debug/pages
           .github/scripts/xwayland.sh target/debug/pages
-          cargo build -p browser --features web --bin steer --bin through --bin reach --bin kept --bin extended --locked
+          cargo build -p browser --features web --bin steer --bin through --bin reach --bin kept --bin extended --bin asks --locked
           xvfb-run -a target/debug/steer
           xvfb-run -a target/debug/through
           xvfb-run -a target/debug/reach
           xvfb-run -a target/debug/kept
           xvfb-run -a target/debug/extended
+          xvfb-run -a target/debug/asks
           cargo build -p gallery --bin windows --locked
           xvfb-run -a target/debug/windows
           cargo build -p bench --locked
@@ -119,7 +120,7 @@ jobs:
           pactl set-default-source none.monitor
           EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds
       - if: runner.os != 'Linux'
-        run: cargo run -p browser --bin pages --locked && cargo run -p browser --bin steer --locked && cargo run -p browser --bin through --locked && cargo run -p browser --bin reach --locked && cargo run -p browser --bin kept --locked && cargo run -p browser --bin extended --locked && cargo run -p gallery --bin windows --locked
+        run: cargo run -p browser --bin pages --locked && cargo run -p browser --bin steer --locked && cargo run -p browser --bin through --locked && cargo run -p browser --bin reach --locked && cargo run -p browser --bin kept --locked && cargo run -p browser --bin extended --locked && cargo run -p browser --bin asks --locked && cargo run -p gallery --bin windows --locked
       - if: runner.os != 'Linux'
         shell: bash
         run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench

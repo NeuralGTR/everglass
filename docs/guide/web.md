@@ -69,11 +69,50 @@ A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, u
 
 - going to another address, `WebAsk::Go`. Redirects are asked about too: allow what the site needs, such as its address with `www`
 - showing an address in a frame of the page, `WebAsk::Frame`, at any depth. Windows may ask the server for the address of a refused frame all the same, but shows nothing of it. So does Linux where your answers for the page and for a frame differ, as it doesn't say beforehand which of them goes. An address that neither may go to is told as `Go` there
-- downloads. An allowed one goes into the folder for downloads and never replaces a file
+- downloads, `WebAsk::Download`. An allowed one goes into the folder for downloads and never replaces a file
 - opening a window, `WebAsk::Window`. A page can ask for one only right after the user pressed in it
 - the camera and the microphone. The system then asks the user as well
+- where the user is and showing notifications, `WebAsk::Location` and `WebAsk::Notifications`, on Windows and Linux, and reading the clipboard, `WebAsk::Clipboard`, on Windows. macOS doesn't ask the app about these
 
 `allow` is asked while the page waits, so it only looks at what the view already knows.
+
+### Asking the user first
+
+`later` says what may wait for an answer: downloads and permissions. A page that goes somewhere can't wait. What `allow` already allows isn't asked about, and what neither accepts is refused.
+
+```rust
+use everglass::prelude::*;
+
+#[derive(Clone)]
+enum Msg {
+    Page(WebEvent),
+}
+
+fn page() -> El<Msg> {
+    let page = Web::url("https://example.com")
+        .allow(|ask| matches!(ask, WebAsk::Go(_)))
+        .later(|ask| matches!(ask, WebAsk::Download(_) | WebAsk::Location));
+    web(page).key("page").label("Page").grow().on_web(Msg::Page)
+}
+
+fn told(e: WebEvent, cx: &mut Cx<Msg>) {
+    match e {
+        // Show the user who asks for what. This app says no.
+        WebEvent::Asks { id, .. } => cx.web("page", WebDo::Answer { id, yes: false }),
+        // Ask where to, for example with `cx.ask_files`. This app has a folder of its own.
+        WebEvent::Download { id, name, .. } => {
+            cx.web("page", WebDo::Save { id, to: std::path::Path::new("/files").join(name) });
+        }
+        _ => {}
+    }
+}
+```
+
+- `WebEvent::Asks` has all that the page wants at once, and who asks. Linux only knows the page, not a frame in it. For a page that keeps nothing, Linux refuses notifications without asking. An answer is for this one time: Everglass doesn't remember it, so an app that should keeps it itself. When the page goes elsewhere first, it was a no.
+- `WebEvent::Download` has the name that the website gives, made safe to be the name of a file, and the size if the website says so. `WebDo::Save` needs the whole path, and never replaces a file: it says so with `WebEvent::Failed`, and the download goes on waiting. `WebDo::Drop` refuses it.
+- `WebEvent::Downloading` says how far it is, a few times a second, and `WebEvent::Downloaded` how it ended. `WebDo::Drop` also stops one that goes on, and nothing is left of it. Downloads that `allow` accepts are told and stopped in the same way.
+- On Linux, WebKitGTK writes a line with `webkit_download_set_destination` and `CRITICAL` to the console for each download that waits. It means nothing: that is how it is told to wait.
+- A download ends with its view. At most 20 of each kind wait in a view, and more are refused.
 
 Pictures, scripts and requests of a page are not asked about. HTML of the app's own that must not reach the web needs to say so itself:
 
@@ -202,7 +241,9 @@ On macOS two of the calls that close the ways around are Apple's own and not in 
 
 ## Cookies
 
-Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. On macOS 13 and before a named profile forgets too. On Windows and Linux the data is in the user's folder for app data, under the name of the program. The page of a throwaway one leaves nothing there but what the web view itself needs.
+Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. `Web::profile_in(folder)` does the same in a folder that the app chooses. On Windows and Linux the data of a named profile is in the user's folder for app data, under the name of the program. macOS lets no app choose the place: another folder is another profile there, but its data is where the system keeps that of all web views, so removing the folder doesn't remove it. Use `WebDo::Clear` for that.
+
+`WebEvent::Kept` comes first and says where the profile is, if the system tells, or why it can't be kept: on macOS 13 and before, or where nothing can be written. Such a view forgets everything when it goes. The page of a throwaway one leaves nothing there but what the web view itself needs.
 
 An app can put cookies into the profile of a view, for a user who brings their sign-ins along, and it can clear the profile:
 
@@ -230,7 +271,7 @@ A cookie can be as good as a password. Its value is left out of `Debug`, and not
 
 ## Extensions
 
-A profile with a name can have browser extensions, each a folder with a `manifest.json`:
+A profile that is kept can have browser extensions, each a folder with a `manifest.json`:
 
 ```rust
 use everglass::prelude::*;

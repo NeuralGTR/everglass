@@ -763,7 +763,7 @@ impl Shell {
         let pages = self.open.iter().any(|o| o.webs.busy()).then(|| Instant::now() + PAGES);
         let moved = self.open.iter().filter_map(|o| o.moved).min();
         let retries = self.open.iter_mut().filter_map(Open::wake);
-        let again = retries.chain(moved).chain(timer).chain(held).chain(dock).chain(pages).min();
+        let again = retries.chain(moved).chain(timer).chain(held).chain(dock).chain(pages).chain(web::late()).min();
         // Nothing runs until something happens or a timer is due.
         events.set_control_flow(again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

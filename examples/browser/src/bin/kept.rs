@@ -44,11 +44,17 @@ struct Kept {
     asked: Asked,
     /// Another view with the same profile is there.
     both: bool,
+    /// Where the profile is.
+    folder: std::path::PathBuf,
+    /// What was said of the profile, and of one that can't be kept.
+    said: [Option<bool>; 2],
 }
 
 #[derive(Clone)]
 enum Msg {
     Page(WebEvent),
+    /// From a view whose profile can't be kept.
+    Lost(WebEvent),
     Late,
 }
 
@@ -106,7 +112,21 @@ impl App for Kept {
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         let e = match m {
             Msg::Late => wrong("It isn't done after 40 seconds."),
+            Msg::Page(WebEvent::Kept(how)) => {
+                println!("Kept: {how:?}");
+                // macOS doesn't say where.
+                let there = if cfg!(target_os = "macos") { how == Ok(None) } else { how == Ok(Some(self.folder.join("web"))) };
+                self.said[0] = Some(there);
+                return;
+            }
             Msg::Page(e) => e,
+            Msg::Lost(e) => {
+                if let WebEvent::Kept(how) = e {
+                    println!("The other: {how:?}");
+                    self.said[1] = Some(how.is_err());
+                }
+                return;
+            }
         };
         match e {
             WebEvent::Cookies { id, refused } => {
@@ -157,6 +177,9 @@ impl App for Kept {
                         if kept != "nothing" {
                             wrong("The storage is still there.");
                         }
+                        if self.said != [Some(true); 2] {
+                            wrong(format!("Of the profiles was said: {:?}", self.said));
+                        }
                         println!("The profile keeps and forgets.");
                         cx.quit();
                     }
@@ -171,11 +194,13 @@ impl App for Kept {
 
     fn view(&self, env: &Env) -> El<Msg> {
         let one = |first: Web, key: &str| {
-            let first = first.profile("trial").messages().allow(|ask| matches!(ask, WebAsk::Go(_)));
+            let first = first.profile_in(&self.folder).messages().allow(|ask| matches!(ask, WebAsk::Go(_)));
             web(first).key(key).label("Page").size(300.0, 200.0).on_web(Msg::Page)
         };
         let other = self.both.then(|| one(Web::url(format!("http://127.0.0.1:{}/other", self.port)), "other"));
-        row().fill(env.theme.background).p(20.0).gap(20.0).child(one(Web::html("<title>Empty</title>"), "page")).maybe(other)
+        let lost = web(Web::html("").profile_in("no/whole/path")).key("lost").label("Lost").size(0.0, 0.0).on_web(Msg::Lost);
+        let first = one(Web::html("<title>Empty</title>"), "page");
+        row().fill(env.theme.background).p(20.0).gap(20.0).child(first).child(lost).maybe(other)
     }
 
     fn prefers_x11(&self) -> bool {
@@ -197,5 +222,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || answer(c, &asked));
         }
     });
-    everglass::run("Kept", Kept { port, asked, both: false })
+    everglass::run("Kept", Kept { port, asked, both: false, folder: std::env::temp_dir().join("everglass-kept"), said: [None; 2] })
 }

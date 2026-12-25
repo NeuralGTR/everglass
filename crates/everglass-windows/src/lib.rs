@@ -6,6 +6,7 @@
 #![warn(missing_docs)]
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,9 +15,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BasicAuthenticationRequestedEventHandler, BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ClientCertificateRequestedEventHandler,
-    FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-    ServerCertificateErrorDetectedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
+    DownloadStartingEventHandler, FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
+    ProfileGetBrowserExtensionsCompletedHandler, ServerCertificateErrorDetectedEventHandler, StateChangedEventHandler,
+    WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
@@ -67,6 +69,48 @@ pub enum Trouble {
     Proxy,
     Other(String),
 }
+
+/// What a page needs a permission for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Need {
+    Camera,
+    Microphone,
+    Location,
+    Notifications,
+    Clipboard,
+    /// Something else, in a word.
+    Other(&'static str),
+}
+
+/// A page wants a permission, and waits.
+pub struct Wants {
+    /// Who asks: an address.
+    pub from: String,
+    /// What for.
+    pub what: Need,
+    /// Whether it may, once. The page waits for as long as it isn't called.
+    pub answer: Box<dyn FnOnce(bool)>,
+}
+
+/// A download that waits to be told where to go.
+pub struct Load {
+    /// Where it comes from.
+    pub url: String,
+    /// What the browser would call it.
+    pub name: String,
+    /// How many bytes it has, if the website says so.
+    pub size: Option<u64>,
+    /// Where to, or no. The download waits for as long as it isn't called.
+    pub answer: Box<dyn FnOnce(Option<PathBuf>)>,
+    /// How many bytes are there, and of how many.
+    pub far: Box<dyn Fn() -> (u64, Option<u64>)>,
+    /// Stops it.
+    pub stop: Box<dyn Fn()>,
+}
+
+/// What is done once a download ended, with whether all of it is there.
+pub type End = Box<dyn FnOnce(bool)>;
 
 /// The page of a web view. WebView2's own handle isn't `Send`, so neither is this: all of it happens on the thread that made
 /// the view, which is what WebView2 asks for.
@@ -250,6 +294,19 @@ impl Page {
                 .and_then(|()| fourteen.add_ServerCertificateErrorDetected(&wrong, &mut token))
                 .and_then(|()| five.add_ClientCertificateRequested(&own, &mut token))
         })
+    }
+
+    /// Tells `wants` about each permission the page asks for, and `began` about each download, which gives back what is done at
+    /// its end. The browser neither asks the user itself nor remembers an answer. To be called before anything is loaded.
+    pub fn ask_first(&self, wants: impl Fn(Wants) + 'static, began: impl Fn(Load) -> End + 'static) -> Result<(), String> {
+        let asks = PermissionRequestedEventHandler::create(Box::new(move |_, what| what.map_or(Ok(()), |what| permission(what, &wants))));
+        let loads = DownloadStartingEventHandler::create(Box::new(move |_, what| what.map_or(Ok(()), |what| download(&what, &began))));
+        let four: ICoreWebView2_4 = newer(&self.view)?;
+        let mut token = 0;
+        // SAFETY: The view is alive, as we hold references to it. Each handler counts its own references, and WebView2 keeps one
+        // for as long as it may call it. The token is written before each call returns.
+        #[allow(unsafe_code)]
+        said(unsafe { self.view.add_PermissionRequested(&asks, &mut token).and_then(|()| four.add_DownloadStarting(&loads, &mut token)) })
     }
 
     /// One of the browser's debugging calls. `then` gets the answer, and is always called, once.
@@ -516,6 +573,126 @@ impl Page {
             let profile: ICoreWebView2Profile2 = newer(&said(view.Profile())?)?;
             said(profile.ClearBrowsingDataAll(&done))
         }
+    }
+}
+
+/// Asks about a permission.
+fn permission(what: ICoreWebView2PermissionRequestedEventArgs, wants: &impl Fn(Wants)) -> windows::core::Result<()> {
+    let (mut kind, mut from) = (COREWEBVIEW2_PERMISSION_KIND::default(), PWSTR::null());
+    // SAFETY: What asks is alive, as we hold a reference to it. Both are written before the calls return, and `take_pwstr` frees
+    // the text once. The state is a plain value: until there is an answer it is no.
+    #[allow(unsafe_code)]
+    let (from, later) = unsafe {
+        what.PermissionKind(&mut kind)?;
+        what.Uri(&mut from)?;
+        what.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+        // The browser would keep the answer for all time, where no one could take it back.
+        if let Ok(it) = what.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+            it.SetSavesInProfile(false)?;
+        }
+        (take_pwstr(from), what.GetDeferral()?)
+    };
+    let need = match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => Need::Camera,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Need::Microphone,
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Need::Location,
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => Need::Notifications,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Need::Clipboard,
+        COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => Need::Other("Sensors"),
+        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => Need::Other("AutomaticDownloads"),
+        COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => Need::Other("FileSystemAccess"),
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => Need::Other("Autoplay"),
+        COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => Need::Other("LocalFonts"),
+        COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => Need::Other("Midi"),
+        COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => Need::Other("WindowManagement"),
+        _ => Need::Other("Other"),
+    };
+    let answer = move |yes| {
+        // SAFETY: Both objects are alive, as the closure holds references to them. The one that waits is ended once, and what is
+        // asked about can be written to until then.
+        #[allow(unsafe_code)]
+        unsafe {
+            if yes {
+                _ = what.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            }
+            _ = later.Complete();
+        }
+    };
+    wants(Wants { from, what: need, answer: Box::new(answer) });
+    Ok(())
+}
+
+/// Asks about a download.
+fn download(what: &ICoreWebView2DownloadStartingEventArgs, began: &impl Fn(Load) -> End) -> windows::core::Result<()> {
+    let (mut from, mut to, mut size) = (PWSTR::null(), PWSTR::null(), 0);
+    // SAFETY: What asks is alive while its event is handled, and what it gives out counts its own references. All three are
+    // written before the calls return, and `take_pwstr` frees each text once. The browser shows nothing of its own.
+    #[allow(unsafe_code)]
+    let (it, from, to, later) = unsafe {
+        let it = what.DownloadOperation()?;
+        it.Uri(&mut from)?;
+        let from = take_pwstr(from);
+        what.ResultFilePath(&mut to)?;
+        let to = take_pwstr(to);
+        it.TotalBytesToReceive(&mut size)?;
+        what.SetHandled(true)?;
+        (it, from, to, what.GetDeferral()?)
+    };
+    let size = u64::try_from(size).ok().filter(|n| *n > 0);
+    let name = PathBuf::from(to).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (own, far, stop) = (what.clone(), it.clone(), it.clone());
+    let answer = move |to: Option<PathBuf>| {
+        // SAFETY: Both objects are alive, as the closure holds references to them. The path is copied before the call that takes
+        // it returns. The one that waits is ended once, and what is asked about can be written to until then.
+        #[allow(unsafe_code)]
+        unsafe {
+            let told = match to {
+                // The web view crate has said no before this.
+                Some(to) => own.SetResultFilePath(&HSTRING::from(to.as_path())).and_then(|()| own.SetCancel(false)),
+                None => own.SetCancel(true),
+            };
+            if told.is_err() {
+                // Never somewhere the app didn't say.
+                _ = own.SetCancel(true);
+            }
+            _ = later.Complete();
+        }
+    };
+    let far = move || {
+        let mut got = 0;
+        // SAFETY: The download is alive, as the closure holds a reference, and the number is written before the call returns.
+        #[allow(unsafe_code)]
+        let read = unsafe { far.BytesReceived(&mut got) };
+        (read.ok().and_then(|()| u64::try_from(got).ok()).unwrap_or(0), size)
+    };
+    let stop = move || {
+        // SAFETY: The download is alive, as the closure holds a reference, and the call takes nothing.
+        #[allow(unsafe_code)]
+        unsafe {
+            _ = stop.Cancel();
+        }
+    };
+    let end = Cell::new(Some(began(Load { url: from, name, size, answer: Box::new(answer), far: Box::new(far), stop: Box::new(stop) })));
+    let changes = StateChangedEventHandler::create(Box::new(move |it, _| {
+        let Some(it) = it else { return Ok(()) };
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        // SAFETY: The download is alive while its event is handled, and the state is written before the call returns.
+        #[allow(unsafe_code)]
+        unsafe {
+            it.State(&mut state)?;
+        }
+        if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+            && let Some(end) = end.take()
+        {
+            end(state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: The download is alive, the handler counts its own references, and the token is written before the call returns.
+    #[allow(unsafe_code)]
+    unsafe {
+        it.add_StateChanged(&changes, &mut token)
     }
 }
 

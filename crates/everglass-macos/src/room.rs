@@ -4,7 +4,7 @@ use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::NSView;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::WKWebView;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 
@@ -46,6 +46,21 @@ impl Room {
     /// The web view in it.
     pub(crate) fn page(&self) -> Option<Retained<WKWebView>> {
         self.view.subviews().iter().find_map(|v| v.downcast::<WKWebView>().ok())
+    }
+
+    /// Leaves its page for an empty one, before both are dropped. The system may hold on to a web view for a while after that, and
+    /// the page would go on asking for things.
+    #[allow(unsafe_code)]
+    pub fn empty(&self) {
+        let (Some(page), Some(url)) = (self.page(), NSURL::URLWithString(&NSString::from_str("about:blank"))) else { return };
+        // SAFETY: On the main thread, where web views are, and nothing is a delegate that both may have. Without this WebKit would
+        // wait for ever for an answer from the one that goes now.
+        unsafe {
+            page.setNavigationDelegate(None);
+            page.setUIDelegate(None);
+        }
+        // SAFETY: As above, with a request that lives until the call is over.
+        unsafe { page.loadRequest(&NSURLRequest::requestWithURL(&url)) };
     }
 
     /// Whether a web view in it is loading. It also ends when the page can't be reached.

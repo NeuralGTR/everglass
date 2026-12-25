@@ -16,6 +16,10 @@ mod extend;
 #[cfg(feature = "web")]
 pub use extend::{Extensions, Opened};
 #[cfg(feature = "web")]
+mod load;
+#[cfg(feature = "web")]
+pub use load::{End, Load};
+#[cfg(feature = "web")]
 mod page;
 #[cfg(feature = "web")]
 pub use page::Tap;
@@ -32,7 +36,7 @@ mod through;
 #[cfg(feature = "web")]
 mod watch;
 #[cfg(feature = "web")]
-pub use watch::Trouble;
+pub use watch::{Trouble, Wants, Watcher};
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;

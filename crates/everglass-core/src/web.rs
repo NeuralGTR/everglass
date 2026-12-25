@@ -32,6 +32,8 @@ pub struct Web {
     pub messages: bool,
     /// Decides about everything the page wants. Without it all of it is refused.
     pub allow: Option<Allow>,
+    /// Which permissions and downloads that `allow` doesn't answer with yes wait for the app's answer, instead of being refused.
+    pub later: Option<Allow>,
     /// Runs in the page before anything of its own does.
     pub before: Option<Arc<str>>,
     /// The proxy that everything of the page goes through.
@@ -114,8 +116,12 @@ pub enum Profile {
     /// For this view alone, and gone with it.
     #[default]
     Throwaway,
-    /// On disk under this name, for every view that has the same. Where the system can't, it is a throwaway one.
+    /// On disk under this name, for every view that has the same. Where that can't be, it is a throwaway one, and
+    /// [`WebEvent::Kept`] says so.
     Named(String),
+    /// The same in this folder, which needs its whole path. macOS keeps it in a place of its own, and only tells profiles apart
+    /// by their folder.
+    In(PathBuf),
 }
 
 /// Something a page wants to do.
@@ -134,8 +140,21 @@ pub enum WebAsk {
     Camera,
     /// Use the microphone.
     Microphone,
+    /// Know where the user is.
+    Location,
+    /// Show notifications.
+    Notifications,
+    /// Read what was copied.
+    Clipboard,
     /// Something else that needs a permission, in the system's words.
     Other(String),
+}
+
+impl WebAsk {
+    /// Whether [`Web::later`] can let it wait. The page itself waits for the others, so they are answered at once.
+    pub fn can_wait(&self) -> bool {
+        !matches!(self, Self::Go(_) | Self::Frame(_) | Self::Window(_))
+    }
 }
 
 /// What happened in a web view, for [`El::on_web`](crate::El::on_web).
@@ -177,8 +196,43 @@ pub enum WebEvent {
     Closed,
     /// The page wanted this, and it was refused.
     Refused(WebAsk),
+    /// The view has a profile that is kept, in this folder. macOS doesn't say where. Or it can't be kept, for this reason, and the
+    /// view forgets everything when it goes. It comes once, before anything of the page.
+    Kept(Result<Option<PathBuf>, String>),
+    /// The page wants all of this at once and waits, as [`Web::later`] said. Ask the user, and answer with [`WebDo::Answer`]. When
+    /// the page goes before that, it was a no.
+    Asks {
+        /// The number to answer with.
+        id: u64,
+        /// What it wants. A camera and a microphone often come together.
+        what: Vec<WebAsk>,
+        /// Who asks: the beginning of an address, as `https://example.com`. Linux only knows the page, not a frame in it.
+        from: String,
+    },
+    /// The page wants to download this, and that waits, as [`Web::later`] said. Answer with [`WebDo::Save`] or [`WebDo::Drop`].
+    Download {
+        /// The number to answer with.
+        id: u64,
+        /// Where it comes from.
+        url: String,
+        /// What the website calls it: the name of a file, never a path.
+        name: String,
+        /// How many bytes it has, if the website says so.
+        size: Option<u64>,
+    },
+    /// How far a download is. It comes a few times a second at most.
+    Downloading {
+        /// Its number.
+        id: u64,
+        /// How many bytes are there.
+        got: u64,
+        /// How many there will be, if the website says so.
+        of: Option<u64>,
+    },
     /// A download ended.
     Downloaded {
+        /// Its number.
+        id: u64,
         /// Where it came from.
         from: String,
         /// Where it is now.
@@ -325,6 +379,23 @@ pub enum WebDo {
     /// Forgets all that the profile of this view keeps: cookies, storage, caches, workers. A page that is open goes on with what
     /// it has in its hands, so load it again. What the view is told next waits. The answer is [`WebEvent::Cleared`].
     Clear(u64),
+    /// Answers [`WebEvent::Asks`]: true allows all of it.
+    Answer {
+        /// Its number.
+        id: u64,
+        /// Whether the page may.
+        yes: bool,
+    },
+    /// Lets a download that waits go to this file, with its whole path. It never replaces one: when there is a file already, it
+    /// goes on waiting, and [`WebEvent::Failed`] says so.
+    Save {
+        /// The number from [`WebEvent::Download`].
+        id: u64,
+        /// The file.
+        to: PathBuf,
+    },
+    /// Stops a download, or refuses one that waits. [`WebEvent::Downloaded`] comes for one that had begun.
+    Drop(u64),
 }
 
 /// A cookie, for [`WebDo::Cookies`]. Its value is a secret: `Debug` doesn't write it.
@@ -433,6 +504,7 @@ impl Web {
             profile: Profile::Throwaway,
             messages: false,
             allow: None,
+            later: None,
             before: None,
             through: None,
             served: None,
@@ -463,7 +535,13 @@ impl Web {
         self.profile = Profile::Named(name.into());
         self
     }
-    /// The browser extensions of the profile, which has to have a name. There are no others: one that is left out is removed. The
+    /// Keeps cookies and data on disk, in this folder, which needs its whole path and is made when it isn't there. Only this may use
+    /// it. macOS lets no app choose: there it is kept in a place of the system's, and another folder is another profile.
+    pub fn profile_in(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.profile = Profile::In(folder.into());
+        self
+    }
+    /// The browser extensions of the profile, which has to be kept. There are no others: one that is left out is removed. The
     /// answer is [`WebEvent::Extensions`], and nothing is loaded before that. An extension gets everything its manifest asks for,
     /// and may see and change all that the user does on websites, so ask the user first. Views with the same profile have to
     /// give the same ones.
@@ -481,14 +559,25 @@ impl Web {
         self.allow = Some(Rc::new(f));
         self
     }
+    /// Lets permissions and downloads wait for an answer, for an app that asks the user: true for what waits. It is only asked
+    /// about what `allow` doesn't allow. The app is told with [`WebEvent::Asks`] or [`WebEvent::Download`]. Pages and windows
+    /// can't wait: see [`WebAsk::can_wait`].
+    pub fn later(mut self, f: impl Fn(&WebAsk) -> bool + 'static) -> Self {
+        self.later = Some(Rc::new(f));
+        self
+    }
     /// This, with all that a window has from the page that opened it.
     #[doc(hidden)]
     pub fn opened_by(self, web: &Self) -> Self {
-        Self { page: self.page, allow: self.allow, unseen: self.unseen, ..web.clone() }
+        Self { page: self.page, allow: self.allow, later: self.later, unseen: self.unseen, ..web.clone() }
     }
     /// Whether the page may do this.
     pub fn allows(&self, ask: &WebAsk) -> bool {
         self.allow.as_ref().is_some_and(|f| f(ask))
+    }
+    /// Whether this waits for the app's answer, when it isn't allowed already.
+    pub fn waits(&self, ask: &WebAsk) -> bool {
+        ask.can_wait() && self.later.as_ref().is_some_and(|f| f(ask))
     }
 }
 
