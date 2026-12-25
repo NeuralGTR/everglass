@@ -1558,8 +1558,8 @@ impl<A: App> Runtime<A> {
                         || matches!(node.el.kind, Kind::Input { multiline: false, .. });
                     let wrap = match (known.width, room.width) {
                         _ if one_line => None,
-                        (Some(w), _) => Some(w),
-                        (None, AvailableSpace::Definite(w)) => Some(w),
+                        // Boxes end on whole pixels, which may take a part of one away, and the text has to fit then as well.
+                        (Some(w), _) | (None, AvailableSpace::Definite(w)) => Some((w + 0.01).floor()),
                         (None, AvailableSpace::MinContent) => Some(0.0),
                         (None, AvailableSpace::MaxContent) => None,
                     };
@@ -1577,7 +1577,9 @@ impl<A: App> Runtime<A> {
                     };
                     // As wide as its longest line, unless it wants the whole room as soon as it needs a second one.
                     let all = match wrap {
-                        Some(w) if node.el.look.wrap_wide && w > 0.0 && layout.calculate_content_widths().max.ceil() > w => w,
+                        Some(w) if node.el.look.wrap_wide && w > 0.0 && layout.calculate_content_widths().max.ceil() > w => {
+                            known.width.or(room.width.into_option()).unwrap_or(w)
+                        }
                         _ => layout.width().ceil(),
                     };
                     taffy::Size { width: known.width.unwrap_or(all), height: known.height.unwrap_or(layout.height().ceil()) }

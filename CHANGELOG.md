@@ -33,6 +33,7 @@
 - **Quitting from the Dock**, or by logging out, asks `App::leaving` as the menu does.
 - **Scrolling to the middle**, at once or gliding: `cx.reveal_as` and `cx.reveal_row_as` with `Reveal`. Several reveals in one update are all done; before, only the last was.
 - **Text that takes the whole width** once it has a second line, `wrap_wide`.
+- **Text in a box that ends within a pixel**, as when 337 are shared by two columns, is no longer cut off at its last line.
 - **A light that sweeps over text**, `shimmer`, for a line that says what is being waited for.
 - **Letters closer together or further apart**, `letter_spacing`, as large headings have it.
 - **A weight for a part of a text**, `Span::weight`, beside `bold`.

@@ -226,3 +226,20 @@ fn one_can_give_way_before_its_neighbour() {
     let [empty, name] = wide(150.0);
     assert!(empty < 1.0 && (name - 150.0).abs() < 1.0, "{empty} and {name}");
 }
+
+/// Boxes end on whole pixels, so one that is 168.5 wide may be drawn on 168. Its text has to fit that too.
+#[test]
+fn text_fits_columns_that_end_within_a_pixel() {
+    let mut s = everglass::test(Shows(|| {
+        const WORDS: &str = "One ferry leaves at seven and comes back when the lights are on, and two letters lie in a receipt";
+        let column = |from: usize| col().share(1.0).align(Align::Stretch).child(text(&WORDS[from..]).key(from.to_string()));
+        // A line has to end within that half of a pixel to go wrong, so there are many.
+        let rows = (0..40).map(|i| row().w_full().fixed().align(Align::Start).child(column(i)).child(column(i + 40)));
+        col().w_full().align(Align::Stretch).children(rows)
+    }));
+    for wide in (201..520).step_by(2) {
+        s.set(&format!("size {wide}x4000")).unwrap();
+        let cut: Vec<_> = s.audit().into_iter().filter(|f| f.rule == Rule::CutText).collect();
+        assert!(cut.is_empty(), "{wide} wide: {cut:#?}");
+    }
+}
