@@ -45,6 +45,8 @@ pub struct Span {
     pub text: String,
     /// In bold letters.
     pub bold: bool,
+    /// How heavy its letters are, instead of those of the text around it.
+    pub weight: Option<f32>,
     /// In italic letters.
     pub italic: bool,
     /// In letters that are all as wide.
@@ -153,6 +155,7 @@ impl Span {
         Self {
             text: text.into(),
             bold: false,
+            weight: None,
             italic: false,
             mono: false,
             underline: false,
@@ -189,6 +192,11 @@ impl Span {
     /// In bold letters.
     pub fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+    /// How heavy its letters are: 400 is usual, 700 is bold. It goes before [`bold`](Self::bold).
+    pub fn weight(mut self, w: f32) -> Self {
+        self.weight = Some(w);
         self
     }
     /// In italic letters.
@@ -1193,6 +1201,13 @@ impl<M> El<M> {
     pub fn share(mut self, part: f32) -> Self {
         self.style.flex_grow = part;
         self.style.flex_basis = length(0.0_f32);
+        self
+    }
+    /// How much of what is missing it gives up, next to others that get smaller: 1 is usual, and one with 100 gives way long
+    /// before one with 1. It is never smaller than its [`min_w`](Self::min_w). As in CSS, a row whose weights are less than 1
+    /// together doesn't give up all that is missing, so make one larger instead of the others smaller.
+    pub fn shrink(mut self, part: f32) -> Self {
+        self.style.flex_shrink = part.max(0.0);
         self
     }
     /// Never made smaller than it asks to be.

@@ -36,7 +36,7 @@ assert_eq!(s.find("#main").unwrap().rect.width(), 600.0);
 ## Sizes and room
 
 - `w`, `h` and `size` fix a size. `min_w`, `max_w` and the like limit it. `w_full` and `h_full` take all there is.
-- `grow` takes the room that is left. `share(2.0)` takes twice as much of it as `share(1.0)`. `fixed` keeps an element from getting smaller.
+- `grow` takes the room that is left. `share(2.0)` takes twice as much of it as `share(1.0)`. `fixed` keeps an element from getting smaller. Where there is too little room, `shrink(100.0)` with `min_w(0.0)` lets an element give way long before its neighbours do.
 - `p`, `px`, `py`, `pt`, `pb`, `ps` and `pe` leave room inside. `s` and `e` are the start and the end in the direction of reading, so they change sides in Arabic.
 - `gap` leaves room between children.
 - `align` places children across the direction, `justify` along it, and `center` does both.

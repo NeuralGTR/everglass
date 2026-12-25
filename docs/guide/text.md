@@ -1,6 +1,6 @@
 # Text
 
-`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `line_height` and `letter_spacing` hold for that text. `color` also holds for everything inside an element. Large headings often look better with `letter_spacing(-0.6)`, which moves letters that many pixels closer together.
+`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `line_height` and `letter_spacing` hold for that text. `color` also holds for everything inside an element. Large headings often look better with `letter_spacing(-0.6)`, which moves letters that many pixels closer together. In `rich` text it holds for all of it, while a `Span` can be `bold` or have a `weight` of its own.
 
 The user's own text size multiplies every size you give, so leave text room to grow: use `min_h` where you would write `h`.
 
@@ -19,7 +19,7 @@ impl App for Words {
     fn view(&self, env: &Env) -> El<()> {
         rich(vec![
             Span::new("Press "),
-            Span::new("Save").bold(),
+            Span::new("Save").weight(500.0),
             Span::new(" or read "),
             Span::new("the manual").link("https://example.com/manual").color(env.theme.accent),
         ])

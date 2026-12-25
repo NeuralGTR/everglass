@@ -149,7 +149,7 @@ impl Ask<'_> {
                 s.color.map(bytes_of),
                 s.chip.map(|c| (bytes_of(c.fill), c.edge.map(bytes_of), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
                 s.link.is_some(),
-                (s.behind.map(bytes_of), s.wavy.map(bytes_of)),
+                (s.behind.map(bytes_of), s.wavy.map(bytes_of), s.weight.map(f32::to_bits)),
                 s.in_line().map(|d| ([d.size.width, d.size.height, d.depth].map(f64::to_bits), d.nth)),
             )
                 .hash(&mut h);
@@ -396,8 +396,8 @@ impl TextEngine {
                     vertical_align: Default::default(),
                 });
             }
-            if s.bold {
-                b.push(StyleProperty::FontWeight(FontWeight::new(ask.look.weight.max(650.0))), range.clone());
+            if let Some(weight) = s.weight.or(s.bold.then_some(ask.look.weight.max(650.0))) {
+                b.push(StyleProperty::FontWeight(FontWeight::new(weight)), range.clone());
             }
             if s.italic {
                 b.push(StyleProperty::FontStyle(FontStyle::Italic), range.clone());
@@ -619,6 +619,25 @@ mod tests {
         // 32 letters.
         assert!((wide(0.0, 1.0) - wide(-0.6, 1.0) - 19.2).abs() < 0.1);
         assert!((wide(0.0, 2.0) - wide(-0.6, 2.0) - 38.4).abs() < 0.2);
+    }
+
+    #[test]
+    fn a_word_can_be_a_little_heavier() {
+        let mut engine = TextEngine::new(Fonts::Bundled);
+        let look = crate::el::text::<()>("").look.clone();
+        // What the first letters ask their font for. The bundled one has a single weight, so they look the same with it.
+        let mut weight = |first: Span| {
+            let spans = vec![first, Span::new(" Drinks green tea")];
+            let ask = Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false };
+            let layout = engine.layout(&ask, None);
+            layout.lines().find_map(|l| l.runs().next().map(|r| r.font_attrs().weight.value()))
+        };
+        let saved = || Span::new("Saved:");
+        assert_eq!(weight(saved()), Some(400.0));
+        assert_eq!(weight(saved().weight(500.0)), Some(500.0), "another weight is another text");
+        assert_eq!(weight(saved().weight(600.0)), Some(600.0));
+        assert_eq!(weight(saved().bold()), Some(650.0));
+        assert_eq!(weight(saved().bold().weight(500.0)), Some(500.0));
     }
 
     #[test]

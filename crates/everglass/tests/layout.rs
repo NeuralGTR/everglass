@@ -201,3 +201,28 @@ fn what_grows_keeps_its_least_size() {
     assert_eq!(s.find("slider").unwrap().rect.height(), 32.0);
     assert!(s.audit().is_empty());
 }
+
+/// A name with an empty box beside it that gives way first.
+struct Gives(f32);
+impl App for Gives {
+    type Msg = ();
+    fn update(&mut self, (): (), _: &mut Cx<()>) {}
+    fn view(&self, _: &Env) -> El<()> {
+        let empty = row().key("empty").w(40.0).h(10.0).min_w(0.0).shrink(100.0);
+        let name = row().key("name").w(200.0).h(10.0).min_w(0.0);
+        col().child(row().w(self.0).fixed().child(empty).child(name))
+    }
+}
+
+#[test]
+fn one_can_give_way_before_its_neighbour() {
+    let wide = |room: f32| {
+        let mut s = everglass::test(Gives(room));
+        ["#empty", "#name"].map(|k| s.find(k).unwrap().rect.width())
+    };
+    assert_eq!(wide(240.0), [40.0, 200.0]);
+    let [empty, name] = wide(210.0);
+    assert!(empty < 13.0 && name > 197.0, "{empty} and {name}");
+    let [empty, name] = wide(150.0);
+    assert!(empty < 1.0 && (name - 150.0).abs() < 1.0, "{empty} and {name}");
+}

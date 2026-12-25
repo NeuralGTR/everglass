@@ -21,6 +21,8 @@
 - **Text that takes the whole width** once it has a second line, `wrap_wide`.
 - **A light that sweeps over text**, `shimmer`, for a line that says what is being waited for.
 - **Letters closer together or further apart**, `letter_spacing`, as large headings have it.
+- **A weight for a part of a text**, `Span::weight`, beside `bold`.
+- **What gives way first** where there is too little room, `shrink`.
 - **A chip at the start of a line** has its room on the left too, and no longer reaches out of the text.
 - **Cells that light up with their row**, `group_hover_fill`.
 - **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
