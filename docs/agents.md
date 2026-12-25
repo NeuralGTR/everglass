@@ -18,13 +18,14 @@ When more than one element matches, nothing is done and the answer lists them.
 | Step | Does |
 | --- | --- |
 | `click #save` | brings it into sight and presses it |
+| `click-at #page 120 40` | presses a place so many pixels right and down from its upper left corner, as in the picture of another program |
 | `fill #name = Ada` | replaces the text of a field; `\n` is a new line |
 | `type hello` | types where the keyboard is: a field, or something marked `takes keys` |
 | `key primary+k` | presses a key; `primary` is Command on macOS and Control elsewhere |
 | `scroll #list 300` | scrolls down so many pixels, or up when negative |
 | `zoom #map 1.5` | two fingers on it that move so many times apart; under 1 is together |
 | `row #list 300` | scrolls a list until its row 300 can be seen; the first is 1 |
-| `wait 0.5` | lets the app's clock run |
+| `wait 0.5` | lets the app's clock run. While the picture of another program is there, it waits in real time |
 | `until "Ready"` | waits in real time until this can be seen, ten seconds at most: for what comes from work that goes on |
 | `shift-click #row`, `primary-click #row` | presses it while Shift, or Command or Control, is held |
 | `right-click #file` | opens its context menu |

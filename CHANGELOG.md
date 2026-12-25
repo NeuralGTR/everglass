@@ -2,6 +2,7 @@
 
 ## Not yet published
 
+- **The picture of another program**, `live_view`, with the mouse, the keyboard and input methods going back to it. It comes as plain pixels from any thread, or through a pipe. The step `click-at` presses a place in it. See [the guide](docs/guide/live.md).
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees. See [the guide](docs/guide/web.md).
 - **Why a page can't be reached**, `WebEvent::Unreachable`, and `WebEvent::Gone` when its process ends. **Whose page is seen**, `WebEvent::Arrived`, also when it never ends loading. Frames in a page are asked about apart, with `WebAsk::Frame`: an app that allowed them with `WebAsk::Go` has to allow that too.
 - **Windows that a page opens** know the page that opened them, as signing in with another website needs it: `WebAsk::Window` allows one, `WebEvent::Window` gives its number, `Web::opened` shows it, and `WebEvent::Closed` says that it closed itself. A page can ask only right after a press; before, a script could at any time. An app that took the address from `WebEvent::Window` now finds it in `WebEvent::Refused`. See [the guide](docs/guide/web.md#windows-that-a-page-opens).

@@ -294,6 +294,8 @@ pub enum Kind<M> {
     Canvas(Draws),
     /// A web page, shown by the system.
     Web(Box<crate::Web>),
+    /// The picture of another program.
+    Live(crate::Live),
     /// A shape in one colour.
     Icon {
         /// The shape.
@@ -306,6 +308,8 @@ pub enum Kind<M> {
 }
 
 pub(crate) type Suggests<M> = Rc<dyn Fn() -> Option<El<M>>>;
+
+pub(crate) type OnLive<M> = Rc<dyn Fn(crate::LiveEvent) -> Option<M>>;
 
 type Draws = Rc<dyn Fn(&mut Pen<'_>)>;
 
@@ -679,6 +683,7 @@ impl<M> More<M> {
         on_files_over: None,
         on_paste: None,
         on_web: None,
+        on_live: None,
         on_text: None,
         on_letters: None,
         on_select: None,
@@ -790,6 +795,7 @@ pub struct More<M> {
     pub(crate) on_files_over: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) on_paste: Option<Rc<dyn Fn(Pasted) -> M>>,
     pub(crate) on_web: Option<Rc<dyn Fn(crate::WebEvent) -> M>>,
+    pub(crate) on_live: Option<OnLive<M>>,
     pub(crate) on_text: Option<Rc<dyn Fn(String) -> M>>,
     pub(crate) on_letters: Option<Rc<dyn Fn(usize, usize) -> M>>,
     pub(crate) on_select: Option<OnSelect<M>>,
@@ -1009,6 +1015,18 @@ pub fn canvas<M>(draw: impl Fn(&mut Pen<'_>) + 'static) -> El<M> {
 #[track_caller]
 pub fn web<M>(web: crate::Web) -> El<M> {
     make(Kind::Web(Box::new(web)), FlexDirection::Row)
+}
+
+/// The picture of another program, or of another part of this one, with the mouse and the keyboard going back to it. It has
+/// the size it is given or grows to. Give it a key, a label that says what it is, and [`on_live`](El::on_live).
+///
+/// The picture is drawn pixel for pixel from the upper left corner. While its size changes, what is too large is cut and what
+/// is missing stays empty, until a picture in the new size comes. The app's own things can be in front of it.
+///
+/// It keeps Tab and Escape for itself, so give people another key to leave it with, in [`on_key`](El::on_key).
+#[track_caller]
+pub fn live_view<M>(live: &crate::Live) -> El<M> {
+    make(Kind::Live(live.clone()), FlexDirection::Row)
 }
 
 /// Takes the space that is left.
@@ -1930,6 +1948,12 @@ impl<M> El<M> {
         self.on_web = Some(Rc::new(f));
         self
     }
+    /// What a [`live_view`] has to pass on to the program whose picture it shows. Pass it on right here and give None, and the
+    /// view isn't made again for every move of the mouse. A message is for what the app itself wants to know.
+    pub fn on_live(mut self, f: impl Fn(crate::LiveEvent) -> Option<M> + 'static) -> Self {
+        self.on_live = Some(Rc::new(f));
+        self
+    }
     /// Takes the keyboard, and what is typed and pasted, for something that isn't a field: a terminal, a game. Keys that
     /// write nothing go to [`on_key`](Self::on_key).
     pub fn on_text(mut self, f: impl Fn(String) -> M + 'static) -> Self {
@@ -2021,6 +2045,7 @@ impl<M> El<M> {
             Kind::Image { image, fit } => Kind::Image { image, fit },
             Kind::Canvas(draw) => Kind::Canvas(draw),
             Kind::Web(w) => Kind::Web(w),
+            Kind::Live(l) => Kind::Live(l),
             Kind::Icon { path, view, line } => Kind::Icon { path, view, line },
         };
         let on_input = made.input.map(|g| {
@@ -2084,6 +2109,10 @@ impl<M> El<M> {
             let on_web = m.on_web.map(|g| {
                 let f = f.clone();
                 Rc::new(move |v| f(g(v))) as Rc<dyn Fn(crate::WebEvent) -> N>
+            });
+            let on_live = m.on_live.map(|g| {
+                let f = f.clone();
+                Rc::new(move |e| g(e).map(&f)) as OnLive<N>
             });
             let on_text = m.on_text.map(|g| {
                 let f = f.clone();
@@ -2161,6 +2190,7 @@ impl<M> El<M> {
                 on_carry,
                 on_files_over,
                 on_paste,
+                on_live,
                 on_web,
                 on_text,
                 on_letters,

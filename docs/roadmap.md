@@ -23,6 +23,8 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [ ] **The boxes of a web page**, `alert`, `confirm` and `prompt`, shown by the app.
 - [ ] **`hover_color`**, the colour of a text while the pointer is over it, beside `hover_fill`.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
+- [x] **The picture of another program**, with the mouse, the keyboard and input methods going back to it, `live_view`.
+- [ ] That picture without a copy, from memory that both programs and the graphics card share; and its buttons and fields for screen readers and agents.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.
 - [ ] Pasting without style, looking up a word and reading aloud in menus, zoom of the whole window.
@@ -56,6 +58,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
 - **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, `ui::DateField` with a calendar, `ui::time` and `ui::color`. Behind them, for any field: `on_commit` and `suggests`.
 - **Several windows**: `cx.part`, `cx.in_window`, `cx.window`, `App::key_in`, `App::menus_in` and `App::placed`.
+- **The picture of another program**, `live_view`, from plain pixels, with a `screen` example.
 - **Video**, `video`, for MP4 files, with a `player` example.
 - **Sound**, `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes the echo out, with a `voice` example, and the step `hear`.
 - **A drawing in a line of text**, `Span::drawn`, for a formula in a sentence.

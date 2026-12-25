@@ -31,6 +31,8 @@ pub enum Input {
     },
     /// The other mouse button, or a long press.
     Context(Point),
+    /// The other mouse button was let go here.
+    ContextUp(Point),
     /// The middle mouse button, usually the wheel, went down here, or was let go.
     Middle {
         /// Where it is.
@@ -65,6 +67,17 @@ pub enum Input {
         /// What was held with it.
         mods: Mods,
     },
+    /// A key was let go.
+    KeyUp {
+        /// The key.
+        key: Key,
+        /// What was held with it.
+        mods: Mods,
+    },
+    /// What is held on the keyboard changed.
+    Held(Mods),
+    /// The window got the keyboard, or lost it to another one.
+    Front(bool),
     /// One of [`App::global_keys`](crate::App::global_keys), as the app writes it.
     Global(String),
     /// Another copy of the app was started with these words.

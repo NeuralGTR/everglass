@@ -55,7 +55,7 @@ crates/everglass-windows `unsafe` for Windows: steering a web page, signing in t
 crates/everglass-video   MP4 videos: H.264 pictures and AAC sound
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
-examples/gallery, notes, chat, browser, voice, player   apps that are also the behaviour tests
+examples/gallery, notes, chat, browser, voice, player, screen   apps that are also the behaviour tests
 docs/guide               the guide; its Rust examples run as tests
 docs/agents.md           steps, options and tools
 docs/speed.md            how fast it is, beside others, and how that was measured

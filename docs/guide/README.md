@@ -15,5 +15,6 @@ Read the first two chapters in order. The others stand alone. Every Rust example
 11. [Web pages in a window](web.md)
 12. [Sound](sound.md)
 13. [Video](video.md)
-14. [Several windows](windows.md)
-15. [Packaging](packaging.md)
+14. [The picture of another program](live.md)
+15. [Several windows](windows.md)
+16. [Packaging](packaging.md)

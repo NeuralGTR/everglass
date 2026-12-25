@@ -16,6 +16,8 @@ pub enum Place {
 pub enum Step {
     /// Presses an element: `click #save`.
     Click(String),
+    /// Presses a place so many pixels right and down from the upper left corner of an element: `click-at #page 120 40`.
+    ClickAt(String, f64, f64),
     /// Replaces the text of a field: `fill #name = Ada`.
     Fill(String, String),
     /// Types where the keyboard is.
@@ -107,7 +109,7 @@ fn paths(s: &str) -> Vec<String> {
 
 impl Step {
     /// Reads `click button "Save"`, `shift-click #row`, `primary-click #row`, `fill #name = Ada`, `type hello`, `key primary+k`, `scroll #list 300`, `row #list 300`, `wait 0.5`, `until "Ready"`, `zoom #map 1.5`,
-    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `point #chart 120 40`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
+    /// `set size 375x812, dark`, `right-click #file`, `hover #save`, `point #chart 120 40`, `click-at #page 120 40`, `drag #handle 40 0`, `carry #card to #done`, `carry #row above #other`, `put #volume = 30`,
     /// `drop #photos = a.png, b.png`, `over #photos`, `paste-files a.png`, `paste-picture a.png`, `hear voice = a.wav`, `locate 52.52 13.4`,
     /// `files a.png`,
     /// `choose File > Save`, `tray Settings…`, `window settings`, `show`, `alt`, `close` or `quit`.
@@ -168,6 +170,14 @@ impl Step {
                     _ => return bad("write drag #handle 40 0, in pixels right and down"),
                 }
             }
+            "click-at" => {
+                let mut parts = rest.rsplitn(3, ' ');
+                let (y, x, s) = (parts.next(), parts.next(), parts.next());
+                match (s, x.and_then(|x| x.parse().ok()), y.and_then(|y| y.parse().ok())) {
+                    (Some(s), Some(x), Some(y)) => Step::ClickAt(s.trim().into(), x, y),
+                    _ => return bad("write click-at #page 120 40, in pixels right and down from its upper left corner"),
+                }
+            }
             "point" => {
                 let mut parts = rest.rsplitn(3, ' ');
                 let (y, x, s) = (parts.next(), parts.next(), parts.next());
@@ -209,7 +219,7 @@ impl Step {
             "window" => Step::Window(rest.into()),
             _ => {
                 return bad(
-                    "the verbs are click, shift-click, primary-click, right-click, middle-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, locate, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
+                    "the verbs are click, click-at, shift-click, primary-click, right-click, middle-click, hover, point, drag, carry, fill, type, key, scroll, zoom, row, put, over, drop, paste-files, paste-picture, hear, locate, files, choose, tray, global, open, window, show, alt, close, quit, wait, until and set",
                 );
             }
         })
@@ -246,6 +256,7 @@ impl std::fmt::Display for Step {
             Step::RightClick(s) => write!(f, "right-click {s}"),
             Step::MiddleClick(s) => write!(f, "middle-click {s}"),
             Step::Hover(s) => write!(f, "hover {s}"),
+            Step::ClickAt(s, x, y) => write!(f, "click-at {s} {x} {y}"),
             Step::Point(s, x, y) => write!(f, "point {s} {x} {y}"),
             Step::Drag(s, x, y) => write!(f, "drag {s} {x} {y}"),
             Step::Carry(s, place, to) => {

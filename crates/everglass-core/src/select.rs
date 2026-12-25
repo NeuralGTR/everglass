@@ -411,6 +411,7 @@ impl<A: App> Runtime<A> {
                 pressable: true,
                 middle: false,
                 takes_text: false,
+                live: false,
                 sorted: None,
                 level: None,
                 expanded: None,

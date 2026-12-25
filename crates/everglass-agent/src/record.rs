@@ -65,7 +65,10 @@ impl Recorder {
                     }
                     return Ok(());
                 }
-                if by.hypot() > 4.0 {
+                if n.live && by.hypot() <= 4.0 && !(self.mods.shift || self.mods.primary()) {
+                    let at = from - n.rect.origin();
+                    self.write(Step::ClickAt(s, at.x.round(), at.y.round()))?;
+                } else if by.hypot() > 4.0 {
                     self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
                 } else if n.pressable || n.takes_text {
                     let held = self.mods.shift || self.mods.primary();
@@ -96,10 +99,13 @@ impl Recorder {
             }
             Input::Global(keys) => self.write(Step::Global(keys.clone()))?,
             Input::Opened(words) => self.write(Step::Open(words.clone()))?,
+            // What it writes comes after it.
+            Input::Key { key: Key::Char(_), mods } if field.is_some_and(|f| f.live) && !(mods.ctrl || mods.alt || mods.meta) => {}
             Input::Key { key, mods } => self.write(Step::Key(keys(key, *mods)))?,
             Input::Wheel { at, by, .. } => {
                 let nodes_under = app.under(*at);
-                let Some(n) = nodes_under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).find(|n| n.scroll.is_some()) else {
+                let Some(n) = nodes_under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).find(|n| n.scroll.is_some() || n.live)
+                else {
                     return Ok(());
                 };
                 let s = selector(&nodes, n);
@@ -133,6 +139,7 @@ impl Recorder {
             }
             // Its pixels aren't in a file that a step could name.
             Input::PasteThing(Pasted::Picture(_)) => self.note("a picture was pasted here")?,
+            Input::ContextUp(_) | Input::KeyUp { .. } | Input::Held(_) | Input::Front(_) => {}
             Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit(_) | Input::Middle { .. } => {}
         }
         Ok(())

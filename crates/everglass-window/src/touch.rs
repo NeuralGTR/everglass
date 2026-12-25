@@ -73,6 +73,7 @@ impl Touches {
                 app.handle(Input::Up(p));
                 if f.selects {
                     app.handle(Input::Context(p));
+                    app.handle(Input::ContextUp(p));
                 }
                 app.handle(Input::Leave);
                 self.finger = None;
@@ -102,6 +103,7 @@ impl Touches {
             (TouchPhase::Ended, Some(f)) if f.id == id => {
                 if !f.scrolling && now - f.since > HOLD {
                     app.handle(Input::Context(p));
+                    app.handle(Input::ContextUp(p));
                 } else if !f.scrolling {
                     app.handle(Input::Down { at: p, clicks: 1, mods: Mods::default() });
                     app.handle(Input::Up(p));

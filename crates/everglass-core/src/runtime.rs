@@ -24,6 +24,7 @@ use crate::el::{Drag, El, Enter, Fit, Kind, Phase, Pointer, Range, Side, Source,
 use crate::film::Film;
 use crate::input::{Input, Key, Mods, WheelUnit};
 use crate::language::{choose_language, reads_right_to_left};
+use crate::live::Button;
 use crate::menu::{AppMenu, Chosen, Does, FileAsk, Menu, Numbered, Tray, Window};
 use crate::motion::{Offset, Spring};
 use crate::page::{self, Page, Place};
@@ -228,6 +229,8 @@ pub struct NodeInfo {
     pub waits: bool,
     /// What is typed goes into it while it is focused.
     pub takes_text: bool,
+    /// It shows the picture of another program, and what is pressed and typed goes there.
+    pub live: bool,
     /// It can be picked up and let go somewhere else.
     pub carries: bool,
     /// Things can be let go on it.
@@ -319,6 +322,10 @@ pub trait Drive {
     fn reveal(&mut self, id: u64);
     /// Where text goes that is typed now, for an input method's window. None when it goes nowhere.
     fn caret(&mut self) -> Option<Rect>;
+    /// Whether the keyboard is on the picture of another program, which wants to hear of every key, also of one that writes.
+    fn takes_keys(&mut self) -> bool;
+    /// Whether the picture of another program is in the window. That one goes by the time of the clock on the wall.
+    fn shows_live(&mut self) -> bool;
     /// Called from other threads when there is something for [`poll`](Self::poll).
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>);
     /// Text the app or the user copied, once.
@@ -475,6 +482,7 @@ pub struct Runtime<A: App> {
     pub(crate) pressed: Option<u64>,
     /// What was held when the pointer went down.
     down_mods: Mods,
+    pub(crate) lives: crate::live::Lives,
     /// Who hears that the press was not in them, once it is let go.
     outside: Vec<u64>,
     /// What the middle button went down on.
@@ -604,6 +612,7 @@ impl<A: App> Runtime<A> {
             hover: None,
             pressed: None,
             down_mods: Mods::default(),
+            lives: crate::live::Lives::default(),
             outside: Vec::new(),
             middle: None,
             dragged: None,
@@ -759,6 +768,7 @@ impl<A: App> Runtime<A> {
             let version = self.shared.borrow().version;
             if !self.dirty && version == self.version {
                 self.tell_selected();
+                self.tell_lives();
                 if version == self.shared.borrow().version {
                     return;
                 }
@@ -1333,7 +1343,11 @@ impl<A: App> Runtime<A> {
         self.keep_layout(index);
         self.adopt_popup(index);
         self.any_front |= self.nodes[index].is_front();
-        if self.nodes[index].el.motion.is_some() || self.nodes[index].el.film.is_some() || self.nodes[index].el.video.is_some() {
+        if self.nodes[index].el.motion.is_some()
+            || self.nodes[index].el.film.is_some()
+            || self.nodes[index].el.video.is_some()
+            || matches!(self.nodes[index].el.kind, Kind::Live(_))
+        {
             self.moving.push(index);
         }
         self.ids.insert(id, index);
@@ -1388,7 +1402,7 @@ impl<A: App> Runtime<A> {
             if n.special {
                 self.special.push(now);
                 self.any_front |= n.is_front();
-                if n.el.motion.is_some() || n.el.film.is_some() || n.el.video.is_some() {
+                if n.el.motion.is_some() || n.el.film.is_some() || n.el.video.is_some() || matches!(n.el.kind, Kind::Live(_)) {
                     self.moving.push(now);
                 }
             }
@@ -2211,6 +2225,8 @@ impl<A: App> Runtime<A> {
             self.write(i, new, typed);
         } else if let Some(i) = self.editor() {
             self.write_code(i, new, typed);
+        } else if let Some(i) = self.live_typist() {
+            self.live_text(i, new);
         } else if let Some(f) = self.typist().and_then(|i| self.nodes[i].el.on_text.clone()).filter(|_| !new.is_empty()) {
             self.send(f(new.to_owned()));
         }
@@ -2255,6 +2271,20 @@ impl<A: App> Runtime<A> {
         }
         if self.key_in_web(&key, mods) {
             return;
+        }
+        if let Some(i) = self.live_typist() {
+            // A letter is never a shortcut there: it may be written.
+            let writes = matches!(key, Key::Char(_)) && !(mods.ctrl || mods.alt || mods.meta);
+            if !writes {
+                if self.key_in_menus(&key, mods) {
+                    return;
+                }
+                let m = self.shared.borrow().app.key_in(&self.env.window, &key, mods);
+                if let Some(m) = m {
+                    return self.send(m);
+                }
+            }
+            return self.live_key(i, key, mods);
         }
         if let Some(i) = self.editor()
             && self.key_in_code(i, &key, mods)
@@ -2396,7 +2426,8 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    fn down(&mut self, at: Point, clicks: u8, shift: bool) {
+    /// True when the press went on to what is there.
+    fn down(&mut self, at: Point, clicks: u8, shift: bool) -> bool {
         self.focus_shown = false;
         self.redraw = true;
         self.tip = None;
@@ -2407,16 +2438,17 @@ impl<A: App> Runtime<A> {
         self.link_down = None;
         self.put_back();
         if self.inspect {
-            return self.inspected(at);
+            self.inspected(at);
+            return false;
         }
         if self.press_outside(at) {
-            return;
+            return false;
         }
         self.outside = self.outside_of(at);
         self.tell_points();
         if let Some(id) = self.link_at(at) {
             (self.link_down, self.pressed, self.focused) = (Some(id), None, None);
-            return;
+            return false;
         }
         let hit = self.hit(at);
         self.hover = hit.map(|i| self.nodes[i].id);
@@ -2462,6 +2494,7 @@ impl<A: App> Runtime<A> {
                 };
             }
         }
+        true
     }
 
     fn moved(&mut self, at: Point) {
@@ -2663,6 +2696,21 @@ impl<A: App> Runtime<A> {
                     weight: 400.0,
                 });
                 c.push(Op::Pop);
+            }
+            Kind::Live(_) if covered => fill_with(c, inner(n) + moved, radii, theme.muted),
+            Kind::Live(live) => {
+                if let Some(image) = live.picture() {
+                    let room = inner(n) + moved;
+                    let to = crate::live::place(&image, room, self.env.scale);
+                    let fits = (to.x1 - room.x1).abs() < 1.0 && (to.y1 - room.y1).abs() < 1.0;
+                    if !fits {
+                        c.push(Op::PushClip { rect: room, radius: radii });
+                    }
+                    c.push(Op::Image { image, rect: to, radius: if fits { radii } else { 0.0.into() } });
+                    if !fits {
+                        c.push(Op::Pop);
+                    }
+                }
             }
             // What a window shows instead of the page while something is in front of it, and what is in pictures.
             Kind::Web(_) => {
@@ -2898,7 +2946,7 @@ pub(crate) fn focusable<M>(n: &Node<M>) -> bool {
 }
 
 pub(crate) fn takes_text<M>(n: &Node<M>) -> bool {
-    matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }) || n.el.on_text.is_some()
+    matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. } | Kind::Live(_)) || n.el.on_text.is_some()
 }
 
 /// The box its text is in: without padding and border.
@@ -3013,6 +3061,7 @@ impl<A: App> Drive for Runtime<A> {
         }
         self.seek_videos();
         self.play_videos(dt);
+        self.look_at_lives();
         for i in self.moving.clone() {
             let Some(f) = self.runs(i) else { continue };
             let Some(s) = self.states.get_mut(&self.nodes[i].id) else { continue };
@@ -3237,10 +3286,23 @@ impl<A: App> Drive for Runtime<A> {
         if let Some(i) = self.editor() {
             return self.code_caret(i);
         }
+        if let Some(i) = self.live_typist() {
+            return self.live_caret(i);
+        }
         let i = self.field()?;
         let n = &self.nodes[i];
         let b = n.page.as_ref()?.caret(self.states.get(&n.id)?.edit.selection.focus, 1.5);
         Some(b + self.text_origin(i).to_vec2())
+    }
+
+    fn takes_keys(&mut self) -> bool {
+        self.refresh();
+        self.live_typist().is_some()
+    }
+
+    fn shows_live(&mut self) -> bool {
+        self.refresh();
+        self.any_live()
     }
 
     fn set_waker(&mut self, wake: Box<dyn Fn() + Send>) {
@@ -3339,6 +3401,7 @@ impl<A: App> Drive for Runtime<A> {
         }
         match self.up(i, |n| n.el.pointer.is_some()) {
             Some(k) => self.nodes[k].el.pointer.unwrap_or_default(),
+            None if let Some(p) = self.live_pointer(i) => p,
             None if matches!(self.nodes[i].el.kind, Kind::Input { .. } | Kind::Code { .. }) || self.selectable(i) => Pointer::Text,
             None => Pointer::Arrow,
         }
@@ -3550,8 +3613,12 @@ impl<A: App> Runtime<A> {
                 let m = self.shared.borrow().app.opened(&words);
                 m.into_iter().for_each(|m| self.send_from(None, m));
             }
-            Input::Move(p) => self.moved(p),
+            Input::Move(p) => {
+                self.moved(p);
+                self.live_moved(p);
+            }
             Input::Leave => {
+                self.live_left();
                 self.pointer = None;
                 self.hover = None;
                 self.redraw = true;
@@ -3562,11 +3629,14 @@ impl<A: App> Runtime<A> {
             Input::Down { at, clicks, mods } => {
                 self.pointer = Some(at);
                 self.down_mods = mods;
-                self.down(at, clicks, mods.shift);
+                if self.down(at, clicks, mods.shift) {
+                    self.live_down(at, Button::Main, clicks, mods);
+                }
                 self.refresh();
                 self.retarget();
             }
             Input::Up(at) => {
+                self.live_up(at, Button::Main);
                 // Not when it went down: what goes away then would move other things from under the press.
                 let outside = std::mem::take(&mut self.outside);
                 self.tell_outside(&outside);
@@ -3598,12 +3668,15 @@ impl<A: App> Runtime<A> {
                 self.tell_outside(&self.outside_of(at));
                 if let Some(i) = owner {
                     self.toggle_popup(self.nodes[i].id, Some(at));
-                } else {
+                } else if !self.live_down(at, Button::Other, 1, self.live_mods()) {
                     self.text_menu_at(at);
                 }
                 self.refresh();
             }
+            Input::ContextUp(at) => self.live_up(at, Button::Other),
+            Input::Middle { at, down: true } if self.live_down(at, Button::Middle, 1, self.live_mods()) => {}
             Input::Middle { at, down } => {
+                self.live_up(at, Button::Middle);
                 let on =
                     self.hit(at).and_then(|i| self.up(i, |n| n.el.middle.is_some() || n.disabled)).filter(|i| !self.nodes[*i].disabled);
                 // What is behind a menu or a dialog isn't pressed.
@@ -3639,6 +3712,7 @@ impl<A: App> Runtime<A> {
                     self.send(f(p));
                 }
             }
+            Input::Wheel { at, by, unit } if self.live_wheel(at, by, unit) => {}
             Input::Wheel { at, by, unit } => {
                 let by = if unit == WheelUnit::Lines { by * 40.0 } else { by };
                 if by.x.abs() > by.y.abs() {
@@ -3663,9 +3737,13 @@ impl<A: App> Runtime<A> {
                 }
             }
             Input::Key { key, mods } => self.key(key, mods),
+            Input::KeyUp { key, mods } => self.live_key_up(&key, mods),
+            Input::Held(mods) => self.live_held(mods),
+            Input::Front(yes) => self.live_front(yes),
             Input::Text(t) => self.type_text(&t, true),
             Input::Paste(t) => self.type_text(&t.replace("\r\n", "\n"), false),
             Input::Preedit(t) => {
+                self.live_composing(t.clone());
                 if let Some(s) = self.editor().and_then(|i| self.states.get_mut(&self.nodes[i].id)) {
                     (s.code.composing, s.code.follow) = (t.clone(), true);
                     self.dirty = true;

@@ -819,6 +819,78 @@ mod tests {
         }
     }
 
+    struct Shows(everglass_core::Live);
+
+    impl everglass_core::App for Shows {
+        type Msg = ();
+        fn update(&mut self, (): (), _: &mut everglass_core::Cx<()>) {}
+        fn view(&self, _: &Env) -> everglass_core::El<()> {
+            everglass_core::live_view(&self.0).label("Another program").grow()
+        }
+    }
+
+    /// The same for the picture of another program, that comes through a pipe 60 times a second. `LIVE=2000x1400x300` says how
+    /// large it is and how many there are. `docs/speed.md` says how it was used.
+    #[test]
+    #[ignore = "it measures, and needs a graphics card and a release build"]
+    fn the_cost_of_a_live_picture() {
+        use everglass_core::{Frame, Live, Order};
+        let asked = std::env::var("LIVE").unwrap_or_else(|_| "2000x1400x300".into());
+        let n: Vec<u32> = asked.split('x').map(|n| n.parse().unwrap()).collect();
+        let (width, height, many) = (n[0], n[1], u64::from(n[2]));
+        let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let size = everglass_core::Size::new(f64::from(width) / 2.0, f64::from(height) / 2.0);
+        let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, true).unwrap();
+        let window = canvas(&painter, width, height);
+        let (live, feed) = Live::new();
+        let mut app = Runtime::new(Shows(live.clone()), Env { size, scale: 2.0, ..Env::default() }, Fonts::Bundled);
+        let mut old = app.paint(PaintMode::Screen);
+        let stride = width as usize * 4;
+        let pictures: Vec<Vec<u8>> =
+            (0..2_u8).map(|k| (0..stride * height as usize).map(|i| (i % 251) as u8 ^ k.wrapping_mul(85)).collect()).collect();
+        let (from, mut to) = std::io::pipe().unwrap();
+        let reader = std::thread::spawn(move || feed.read(from));
+        let mut all = [const { Vec::new() }; 4];
+        let begin = Instant::now();
+        for k in 0..many {
+            std::thread::sleep((begin + Duration::from_micros(16_667 * k)).saturating_duration_since(Instant::now()));
+            let bytes = &pictures[k as usize % 2];
+            let start = Instant::now();
+            Frame::write(&mut to, width, height, stride, Order::Bgra, bytes).unwrap();
+            while live.pictures() <= k {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            all[1].push(start.elapsed());
+            app.tick(begin.elapsed().as_secs_f64());
+            let new = app.paint(PaintMode::Screen);
+            let start = Instant::now();
+            painter.show(&new, Some(&old), 2.0, &window, start).unwrap();
+            all[2].push(start.elapsed());
+            painter.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            all[3].push(start.elapsed());
+            old = new;
+        }
+        println!("{asked} took {:.2} s", begin.elapsed().as_secs_f64());
+        drop(to);
+        reader.join().unwrap().unwrap();
+        for bytes in pictures.iter().cycle().take(20) {
+            let start = Instant::now();
+            Frame::pixels(width, height, stride, Order::Bgra, bytes).unwrap();
+            all[0].push(start.elapsed());
+        }
+        for (mut v, what) in all.into_iter().zip(["copied", "through the pipe and copied", "handed to the card", "until the card is done"])
+        {
+            v.sort();
+            if let Some(half) = v.get(v.len() / 2) {
+                println!(
+                    "{asked} {what}: {:.2} ms, slowest of twenty {:.2}",
+                    half.as_secs_f64() * 1e3,
+                    v[v.len() * 19 / 20].as_secs_f64() * 1e3
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_part_is_never_more_than_it_saves() {
         let parts = |all: &[[f64; 4]]| {

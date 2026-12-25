@@ -38,7 +38,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
 
 use desktop::Desktop;
@@ -219,6 +219,7 @@ fn start(
         open: Vec::new(),
         mods: ModifiersState::empty(),
         alt: false,
+        keys: Vec::new(),
         clipboard: Clipboard::default(),
         watch,
         failed: None,
@@ -279,6 +280,8 @@ struct Open {
     cursor: Pointer,
     last_click: Option<(Instant, Point, u8)>,
     touches: Touches,
+    /// The main button went down as the other one, with Control on a Mac.
+    other: bool,
     /// Files being let go over the window, which come one by one.
     dropped: Vec<std::path::PathBuf>,
     /// Files are held over the window.
@@ -312,6 +315,8 @@ struct Shell {
     mods: ModifiersState,
     /// Alt is held, and nothing else was pressed since.
     alt: bool,
+    /// The keys that are down, and what each was when it went down: with Shift let go before it, it would be another one.
+    keys: Vec<(PhysicalKey, Key)>,
     clipboard: Clipboard,
     desktop: Desktop,
     watch: Option<Watch>,
@@ -376,6 +381,7 @@ impl Open {
             ime: false,
             covered: false,
             hid: false,
+            other: false,
             away: false,
             dock: None,
             coming: false,
@@ -1008,7 +1014,10 @@ impl ApplicationHandler<Event> for Shell {
                     o.back();
                     still::ask();
                     self.calm();
+                } else {
+                    self.keys.clear();
                 }
+                self.handle(i, Input::Front(yes));
             }
             WindowEvent::CloseRequested if i == 0 => return self.close(events),
             WindowEvent::CloseRequested => {
@@ -1029,7 +1038,11 @@ impl ApplicationHandler<Event> for Shell {
                 o.fit();
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_) => o.fit(),
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                let held = self.mods();
+                self.handle(i, Input::Held(held));
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f64>(scale);
                 o.pointer = Point::new(p.x, p.y);
@@ -1053,7 +1066,15 @@ impl ApplicationHandler<Event> for Shell {
                 }
                 // Control and a press is the other button on a Mac.
                 let other = button == MouseButton::Right || cfg!(target_os = "macos") && button == MouseButton::Left && mods.ctrl;
+                if state == ElementState::Pressed && button == MouseButton::Left {
+                    o.other = other;
+                }
                 let input = match state {
+                    ElementState::Released
+                        if button == MouseButton::Right || button == MouseButton::Left && std::mem::take(&mut o.other) =>
+                    {
+                        Input::ContextUp(at)
+                    }
                     ElementState::Pressed if other => Input::Context(at),
                     ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), mods },
                     ElementState::Released if button == MouseButton::Left => Input::Up(at),
@@ -1121,14 +1142,34 @@ impl ApplicationHandler<Event> for Shell {
                 let command = mods.ctrl && !mods.alt || mods.meta || alone;
                 let writes = event.text.as_ref().is_some_and(|t| !t.chars().any(char::is_control));
                 let named = key(&event.logical_key);
+                if let Some(key) = &named {
+                    self.keys.retain(|k| k.0 != event.physical_key);
+                    self.keys.push((event.physical_key, key.clone()));
+                }
                 if cfg!(debug_assertions) && named == Some(Key::Char('i')) && mods.primary() && mods.shift {
                     let on = !o.app.inspecting();
                     o.app.set_inspect(on);
+                } else if o.app.takes_keys() {
+                    // The program behind the picture hears of the key, and then of what it writes.
+                    if let Some(key) = named {
+                        // AltGr, which comes as Control and Alt, only chose the letter.
+                        let mods = if writes && !command && mods.ctrl { Mods { ctrl: false, alt: false, ..mods } } else { mods };
+                        self.handle(i, Input::Key { key, mods });
+                    }
+                    if writes && !command && self.open[i].app.takes_keys() {
+                        self.handle(i, Input::Text(event.text.map(|t| t.to_string()).unwrap_or_default()));
+                    }
                 } else if writes && !command && o.app.caret().is_some() {
                     // In a field a letter is text; anywhere else it may be a shortcut.
                     self.handle(i, Input::Text(event.text.map(|t| t.to_string()).unwrap_or_default()));
                 } else if let Some(key) = named {
                     self.handle(i, Input::Key { key, mods });
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                if let Some(k) = self.keys.iter().position(|k| k.0 == event.physical_key) {
+                    let key = self.keys.remove(k).1;
+                    self.handle(i, Input::KeyUp { key, mods });
                 }
             }
             _ => {}

@@ -175,6 +175,9 @@ impl std::fmt::Display for NodeInfo {
         if self.takes_text && self.value.is_none() {
             marks.push("takes keys".to_owned());
         }
+        if self.live {
+            marks.push("picture of another program: click-at reaches what is in it".to_owned());
+        }
         if self.carried {
             marks.push("carried".to_owned());
         } else if self.carries {
@@ -253,6 +256,7 @@ pub(crate) fn role<M>(n: &Node<M>) -> Role {
         Kind::List { .. } => Role::List,
         Kind::Image { .. } | Kind::Canvas(_) | Kind::Icon { .. } => Role::Image,
         Kind::Web(_) => Role::WebView,
+        Kind::Live(_) => Role::Application,
         Kind::Box if n.el.carries.is_some() => Role::ListItem,
         Kind::Box if n.el.scroll => Role::ScrollView,
         Kind::Box => Role::GenericContainer,
@@ -298,6 +302,8 @@ impl<A: App> Runtime<A> {
             Kind::Code { .. } if n.secret => Some(HIDDEN.to_owned()),
             Kind::Code { value, .. } => Some(value.to_string()),
             Kind::Web(_) => self.web_address(i),
+            Kind::Live(_) if n.secret => Some(HIDDEN.to_owned()),
+            Kind::Live(_) => self.live_said(i),
             _ if n.el.more.is_some() && n.el.video.is_some() => self.video_said(i),
             // Nothing of what goes into it may be told.
             _ if n.secret && n.el.on_text.is_some() => Some(HIDDEN.to_owned()),
@@ -319,6 +325,7 @@ impl<A: App> Runtime<A> {
             unfinished: self.unfinished(n.id),
             waits: self.away(i),
             takes_text: takes_text(n),
+            live: matches!(n.el.kind, Kind::Live(_)),
             carries: n.el.carries.is_some(),
             takes: n.el.takes.is_some(),
             carried: self.carry.as_ref().is_some_and(|c| c.held && c.id == n.id),

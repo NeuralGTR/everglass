@@ -97,7 +97,7 @@ impl<A: App> Runtime<A> {
             let (across, along) = (out_by[0].max(out_by[1]), out_by[2].max(out_by[3]));
             let worst = if slides { 0.0_f64 } else { across }.max(if scrolls { 0.0 } else { along });
             let named = |n: &Node<A::Msg>| pressable(n) || n.el.role == Some(accesskit::Role::GraphicsDocument) && n.el.label.is_some();
-            if matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_) | Kind::Web(_))
+            if matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_) | Kind::Web(_) | Kind::Live(_))
                 && info.name.trim().is_empty()
                 && self.up(i, named).is_none()
             {
@@ -108,7 +108,7 @@ impl<A: App> Runtime<A> {
                 say(Rule::NoName, "say what the drawing in the text shows with its label".into());
             }
             let draws = shows
-                || matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_) | Kind::Web(_))
+                || matches!(n.el.kind, Kind::Image { .. } | Kind::Canvas(_) | Kind::Web(_) | Kind::Live(_))
                 || n.el.look.fill.is_some()
                 || n.el.look.paint.is_some();
             let placed = n.el.layer || n.el.style.position == taffy::Position::Absolute;

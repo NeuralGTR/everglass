@@ -21,6 +21,7 @@ mod film;
 mod image;
 mod input;
 mod language;
+mod live;
 #[cfg(feature = "languages")]
 pub mod local;
 mod located;
@@ -54,7 +55,7 @@ pub use carry::Carried;
 pub use draw::{Drawing, GlyphRun, Light, Op, Paint, PaintMode, Words};
 pub use el::{
     Align, Chip, Cut, Drag, Drawn, El, Enter, Fit, Icon, Justify, Kind, Phase, Pointer, Range, Side, Source, Span, Track, Zoom, canvas,
-    code, col, feed, film, grid, grid_of, icon, image, input, lines, list, rich, row, spacer, stack, text, video, web,
+    code, col, feed, film, grid, grid_of, icon, image, input, lines, list, live_view, rich, row, spacer, stack, text, video, web,
 };
 pub use film::Film;
 pub use image::Image;
@@ -62,6 +63,7 @@ pub use input::{Input, Key, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use language::{choose_language, reads_right_to_left};
+pub use live::{Button, Feed, Frame, Live, LiveEvent, Order};
 pub use located::Located;
 pub use menu::{AppMenu, Does, FileAsk, FileKind, Item, Menu, Place, TextMenu, Tray, Window};
 pub use motion::Spring;

@@ -433,6 +433,10 @@ impl Session {
         let until = self.app().now() + seconds.max(0.0);
         while self.app().now() < until {
             let next = (self.app().now() + FRAME).min(until);
+            // Another program needs real time for its answer.
+            if self.app().shows_live() {
+                std::thread::sleep(Duration::from_secs_f64(next - self.app().now()));
+            }
             self.app().tick(next);
             self.app().poll();
             self.effects();
@@ -632,6 +636,7 @@ impl Session {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));
                 self.app().handle(Input::Context(at));
+                self.app().handle(Input::ContextUp(at));
             }
             Step::MiddleClick(s) => {
                 let (_, at) = self.reach(s)?;
@@ -643,13 +648,20 @@ impl Session {
                 let (_, at) = self.reach(s)?;
                 self.app().handle(Input::Move(at));
             }
-            Step::Point(s, x, y) => {
+            Step::Point(s, x, y) | Step::ClickAt(s, x, y) => {
                 let (n, _) = self.reach(s)?;
+                if n.disabled && matches!(step, Step::ClickAt(..)) {
+                    return Err(format!("{n} is disabled."));
+                }
                 let at = n.rect.origin() + Vec2::new(*x, *y);
                 if !n.visible.contains(at) || !self.app().under(at).contains(&n.id) {
                     return Err(format!("{x} {y} is not a place of {n} that can be reached."));
                 }
-                self.app().handle(Input::Move(at));
+                if matches!(step, Step::ClickAt(..)) {
+                    self.press_at(at, 1);
+                } else {
+                    self.app().handle(Input::Move(at));
+                }
             }
             Step::Drag(s, x, y) => {
                 let (_, at) = self.reach(s)?;
@@ -737,6 +749,9 @@ impl Session {
             }
             Step::Fill(s, text) => {
                 let (n, at) = self.reach(s)?;
+                if n.live {
+                    return Err(format!("{n} is the picture of another program. Press a field in it with click-at, then type."));
+                }
                 if n.value.is_none() || n.disabled {
                     return Err(format!("{n} can't be typed in."));
                 }
@@ -749,14 +764,18 @@ impl Session {
                 if !self.app().nodes().iter().any(|n| n.focused && n.takes_text) {
                     return Err("The keyboard isn't in a field. Click one first, or fill it.".into());
                 }
-                self.app().handle(Input::Text(text.clone()));
+                if self.app().takes_keys() {
+                    text.chars().for_each(|c| self.write_live(c));
+                } else {
+                    self.app().handle(Input::Text(text.clone()));
+                }
             }
             Step::Key(k) => self.stroke(k)?,
             Step::Scroll(s, by) => {
                 let n = self.find(s)?;
                 let nodes = self.app().nodes();
                 let mut at = Some(&n);
-                while at.is_some_and(|n| n.scroll.is_none()) {
+                while at.is_some_and(|n| n.scroll.is_none() && !n.live) {
                     at = at.and_then(|n| nodes.iter().find(|p| Some(p.id) == n.parent));
                 }
                 let target = at.ok_or_else(|| format!("{n} isn't in anything that scrolls."))?;
@@ -864,17 +883,39 @@ impl Session {
         Ok(())
     }
 
+    /// A letter for the picture of another program: the key goes down, writes, and is let go.
+    fn write_live(&mut self, c: char) {
+        let key = match c {
+            '\n' => Key::Enter,
+            '\t' => Key::Tab,
+            c => Key::Char(c.to_lowercase().next().unwrap_or(c)),
+        };
+        let mods = Mods { shift: c.is_uppercase(), ..Mods::default() };
+        self.app().handle(Input::Key { key: key.clone(), mods });
+        if !c.is_control() {
+            self.app().handle(Input::Text(c.into()));
+        }
+        self.app().handle(Input::KeyUp { key, mods });
+    }
+
     fn stroke(&mut self, key: &str) -> Result<(), String> {
         let (key, mods) = Key::parse(key).ok_or_else(|| format!("{key} isn't a key. Write it like enter, a or primary+shift+k."))?;
         // As on a keyboard: a plain letter types, one with Command or Control doesn't.
         let types = !mods.ctrl && !mods.meta && !mods.alt;
         let in_field = self.app().nodes().iter().any(|n| n.focused && n.takes_text);
         match key {
+            Key::Char(c) if types && self.app().takes_keys() => {
+                let upper = if mods.shift { c.to_uppercase().next() } else { None };
+                self.write_live(upper.unwrap_or(c));
+            }
             Key::Char(c) if types && in_field => {
                 let text = if mods.shift { c.to_uppercase().to_string() } else { c.to_string() };
                 self.app().handle(Input::Text(text));
             }
-            key => self.app().handle(Input::Key { key, mods }),
+            key => {
+                self.app().handle(Input::Key { key: key.clone(), mods });
+                self.app().handle(Input::KeyUp { key, mods });
+            }
         }
         self.settle();
         Ok(())

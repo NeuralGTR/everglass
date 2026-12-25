@@ -22,6 +22,7 @@ chapters! {
     web "docs/guide/web.md"
     sound "docs/guide/sound.md"
     video "docs/guide/video.md"
+    live "docs/guide/live.md"
     windows "docs/guide/windows.md"
     packaging "docs/guide/packaging.md"
 }
