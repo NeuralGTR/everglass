@@ -13,7 +13,7 @@ location = ["everglass-macos/location", "windows/Devices_Geolocation", "windows/
 # The microphone and the loudspeaker.
 sound = ["dep:cpal", "dep:sonora", "everglass-macos/sound"]
 # Web pages inside windows.
-web = ["dep:gdkx11", "dep:gtk", "dep:javascriptcore-rs", "dep:webkit2gtk", "dep:url", "dep:wry", "dep:x11rb", "everglass-macos/web"]
+web = ["dep:gdkx11", "dep:gtk", "dep:javascriptcore-rs", "dep:webkit2gtk", "dep:url", "dep:wry", "dep:x11rb", "dep:everglass-windows", "everglass-macos/web"]
 
 [dependencies]
 everglass-core.workspace = true
@@ -67,6 +67,7 @@ default-features = false
 features = ["default-rt", "proxy"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
+everglass-windows = { workspace = true, optional = true }
 windows = { version = "0.62", default-features = false, features = ["std", "UI_ViewManagement"] }
 # The system's dictionary.
 spellkit = "0.5"

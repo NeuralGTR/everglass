@@ -11,9 +11,9 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] The colour of a field's border with the keyboard and of its placeholder, scrolling sideways without a bar, popups that are never taller than the window.
 - [x] Where the user is, asked once: `cx.locate`.
 - [x] The middle mouse button, `on_middle_press`, and parts that stay in sight while columns go by, `stays_at_start`.
-- [ ] **Web pages that can be steered**, on macOS done, on Linux all but presses and keys, on Windows still to do: a script with its answer, apart from the page's own; a picture of the page; presses and typing that the page takes for real; all of it also for a page nobody sees.
-- [ ] **Web pages as in a browser**, there but for Windows and for muting on macOS, which has no call for it: stopping, zoom, finding words, muting, the app's own files as a page, a script before the page's own.
-- [ ] **Web pages through a proxy** with a name and a password, and a test for each way around it: done on macOS and Linux, on Windows still to do.
+- [x] **Web pages that can be steered**: a script with its answer, apart from the page's own; a picture of the page; presses and typing that the page takes for real; all of it also for a page nobody sees.
+- [x] **Web pages as in a browser**, but for muting on macOS, which has no call for it: stopping, zoom, finding words, muting, the app's own files as a page, a script before the page's own.
+- [x] **Web pages through a proxy** with a name and a password, and a test for each way around it.
 - [ ] **Why a page isn't there**: which part of a page wants to go somewhere, and why an address couldn't be reached.
 - [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
 - [ ] **Web pages with the user's own things**: putting cookies into a kept profile, and adding, listing, turning off and removing extensions, on the systems whose web view has them.
@@ -72,7 +72,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **The system**: `App::one_copy` and `opened`, `App::global_keys`, with the steps `open` and `global`.
 - **Going on without a window**: `cx.hide` and `cx.show`, and `App::leaving` for quitting beside `closing`.
 - **Menus like the system's own**: `App::app_menu` for the one with the app's name, `Does` for what every app can do, a drawn bar that waits for Alt, `App::badge`, and a tray icon that is only a shape.
-- **Links on macOS**, through a small crate of its own that holds the only `unsafe`.
+- **Links on macOS**, through a small crate of its own for `unsafe`.
 - **Web pages in a window**, `web`, on macOS, Windows and Linux with X11, with a `browser` example.
 - **Shipping**: `everglass bundle` signs on macOS, makes a disk image and sends it to Apple when told to, and makes an archive on Linux whose desktop entry takes links.
 - **What changed between two texts**, `ui::Diff`, in one column or side by side.

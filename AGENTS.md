@@ -13,7 +13,7 @@ For AI agents and people changing this repository.
 - Every feature is for every platform. When one can't have it yet, say so in the README's table.
 - Say of another framework only what its own pages say, with the date, and never that it lacks something unless they say so.
 - Always keep the README and everything in `docs/` up to date, in the same change as the code. The README claims only what was checked.
-- No `unsafe`: the workspace forbids it. The one exception is `everglass-macos`, for calls to macOS that safe Rust can't make: keep it tiny, and say above each use why it is sound.
+- No `unsafe`: the workspace forbids it. There are two exceptions, for calls that safe Rust can't make: `everglass-macos`, and `everglass-windows` for what web pages need of WebView2 and nothing else. Keep them tiny, and say above each use why it is sound. Any other use needs the maintainer's yes first.
 - The repository is meant for the public: no names, paths, addresses, keys or private matters in files or commits, and no lines that advertise an AI product.
 - Write plainly, in short sentences, without em dashes.
 
@@ -50,7 +50,8 @@ crates/everglass         what apps depend on; run(), test(), the command line
 crates/everglass-core    app, elements, layout, text, editing, input, motion, screen-reader tree, audit
 crates/everglass-paint   one drawing code for the processor and the graphics card
 crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen readers, sound
-crates/everglass-macos   the only `unsafe`: links from macOS, a box for a web view, asking for the microphone
+crates/everglass-macos   `unsafe` for macOS: links, a box for a web view, asking for the microphone
+crates/everglass-windows `unsafe` for Windows: steering a web page, signing in to a proxy
 crates/everglass-video   MP4 videos: H.264 pictures and AAC sound
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle

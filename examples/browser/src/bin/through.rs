@@ -77,6 +77,8 @@ struct Seen {
     asked: Vec<String>,
     /// What came past it.
     past: Vec<String>,
+    /// How often it was asked with a name and a password that are wrong.
+    refused: usize,
 }
 
 type Notes = Arc<Mutex<Seen>>;
@@ -112,9 +114,10 @@ fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
         let mut words = asked.split_whitespace();
         let (method, at) = (words.next()?, words.next()?);
         if tunnel.is_none() {
-            let signed =
-                asked.lines().filter_map(|l| l.split_once(": ")).any(|(k, v)| k.eq_ignore_ascii_case("proxy-authorization") && v == SIGNED);
-            if !signed {
+            let mut lines = asked.lines().filter_map(|l| l.split_once(": "));
+            let sign = lines.find(|(k, _)| k.eq_ignore_ascii_case("proxy-authorization")).map(|(_, v)| v);
+            if sign != Some(SIGNED) {
+                note(notes, |s| s.refused += usize::from(sign.is_some()));
                 answer(&mut c, "407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"test\"\r\n", "")?;
                 continue;
             }
@@ -192,6 +195,8 @@ struct Page {
     wrong: bool,
     /// Everglass said that the proxy couldn't be used.
     failed: bool,
+    /// How many seconds it has waited for that.
+    waited: u32,
 }
 
 #[derive(Clone)]
@@ -230,19 +235,12 @@ impl App for Page {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(40.0, Msg::Late);
+        cx.after(60.0, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         match m {
-            Msg::Late => self.end(Err("Nothing more in 40 seconds".into()), cx),
-            Msg::Page(WebEvent::Failed(why)) if cfg!(windows) => {
-                // Everglass can't do it there yet, and says so instead of going without.
-                println!("{why}");
-                let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
-                let none = s.asked.is_empty() && s.past.is_empty();
-                self.end(none.then_some(()).ok_or("Something was loaded all the same".into()), cx);
-            }
+            Msg::Late => self.end(Err("Nothing more in 60 seconds".into()), cx),
             Msg::Page(WebEvent::Title(t)) if t.starts_with("Ended") => {
                 println!("{t}");
                 if let Err(why) = self.check() {
@@ -254,10 +252,18 @@ impl App for Page {
             }
             Msg::Look => {
                 let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
-                println!("With a wrong password: {:?}, past it: {:?}", s.asked, s.past);
-                let none = s.asked.is_empty() && s.past.is_empty();
                 // macOS says nothing of it.
                 let told = self.failed || cfg!(target_os = "macos");
+                let none = s.asked.is_empty() && s.past.is_empty();
+                // A browser that starts anew takes its time on a slow computer.
+                if none && (!told || s.refused == 0) && self.waited < 20 {
+                    self.waited += 1;
+                    return cx.after(1.0, Msg::Look);
+                }
+                println!("With a wrong password: {:?}, past it: {:?}, refused {} times", s.asked, s.past, s.refused);
+                if s.refused == 0 {
+                    return self.end(Err("The wrong password was never tried".into()), cx);
+                }
                 self.end(
                     if !none { Err("A wrong password was enough".into()) } else { told.then_some(()).ok_or("The app wasn't told".into()) },
                     cx,
@@ -287,5 +293,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let notes = Notes::default();
     let (port, trap) = open(&notes)?;
     println!("The proxy is at {port}, what nothing may reach at {trap}.");
-    everglass::run("Through", Page { port, notes, wrong: false, failed: false })
+    everglass::run("Through", Page { port, notes, wrong: false, failed: false, waited: 0 })
 }

@@ -59,10 +59,10 @@ mod real {
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, PoisonError};
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     use everglass_core::Vec2;
     use everglass_core::{Drive, Page, Profile, Rect, Serve, Through, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     use everglass_core::{Image, Key};
     use winit::window::Window;
     #[cfg(not(target_os = "macos"))]
@@ -163,7 +163,6 @@ mod real {
     }
 
     /// The body of a function around a script, which gives back text whatever the script gives.
-    #[cfg(not(target_os = "windows"))]
     fn body(script: &str) -> String {
         format!("const it = await (async () => {{\n{script}\n}})(); return typeof it === \"string\" ? it : JSON.stringify(it) ?? \"\";")
     }
@@ -262,6 +261,8 @@ mod real {
         view: WebView,
         #[cfg(target_os = "macos")]
         room: everglass_macos::Room,
+        #[cfg(target_os = "windows")]
+        steer: everglass_windows::Page,
         /// The number the app's window has in X11.
         #[cfg(target_os = "linux")]
         around: u32,
@@ -416,8 +417,15 @@ mod real {
             #[cfg(target_os = "linux")]
             linux::start(window)?;
             KEPT.with_borrow_mut(|kept| {
-                let new = !kept.contains_key(&w.web.profile);
-                let context = kept.entry(w.web.profile.clone()).or_insert_with(|| WebContext::new(folder(&w.web.profile)));
+                // On Windows the browser of a folder is started once, with its proxy. Views that keep nothing get another one.
+                let apart = cfg!(windows) && w.web.profile == Profile::Throwaway;
+                let which = (w.web.profile.clone(), w.web.through.clone().filter(|_| apart));
+                let new = !kept.contains_key(&which);
+                let others = kept.keys().filter(|k| k.0 == which.0 && k.1.is_some()).count();
+                let context = kept.entry(which).or_insert_with_key(|(profile, through)| {
+                    let own = folder(profile);
+                    WebContext::new(if through.is_some() { own.map(|f| f.with_extension(format!("proxy{others}"))) } else { own })
+                });
                 let builder = WebViewBuilder::new_with_web_context(context);
                 // On Linux the views of a profile share this too, and it can be said only once.
                 let builder = if new && cfg!(target_os = "linux") { with_files(builder) } else { builder };
@@ -427,9 +435,10 @@ mod real {
 
         fn build(builder: WebViewBuilder<'_>, w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
             #[cfg(target_os = "windows")]
-            if w.web.through.is_some() {
-                return Err("Everglass can't send a page through a proxy on Windows yet, so it isn't loaded.".into());
-            }
+            let builder = {
+                use wry::WebViewBuilderExtWindows;
+                builder.with_additional_browser_args(options(w.web.through.as_ref())?)
+            };
             #[cfg(target_os = "linux")]
             let relay = w.web.through.as_ref().map(relay_to).transpose()?;
             #[cfg(target_os = "linux")]
@@ -523,6 +532,14 @@ mod real {
             if let Some(t) = &w.web.through {
                 go_through(&room, &w.web.profile, t, n)?;
             }
+            #[cfg(target_os = "windows")]
+            let steer = everglass_windows::Page::new(wry::WebViewExtWindows::webview(&view));
+            #[cfg(target_os = "windows")]
+            if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
+                steer.sign_in(&t.host, t.port, name, password, move || {
+                    tell(n, WebEvent::Failed("The proxy doesn't take this name and password.".into()));
+                })?;
+            }
             #[cfg(target_os = "linux")]
             linux::listen(&wry::WebViewExtUnix::webview(&view), n, w.web.through.is_some());
             Ok(Self {
@@ -531,6 +548,8 @@ mod real {
                 view,
                 #[cfg(target_os = "macos")]
                 room,
+                #[cfg(target_os = "windows")]
+                steer,
                 #[cfg(target_os = "linux")]
                 around: linux::number(window),
                 #[cfg(target_os = "linux")]
@@ -609,8 +628,8 @@ mod real {
                 self.placed = Some((place, seen));
                 self.put(place, seen);
             }
-            // On Linux a page that goes on unseen stays in the window, and all of it is cut off.
-            let there = visible || cfg!(target_os = "linux") && w.web.unseen.is_some();
+            // On Linux and Windows a page that goes on unseen stays in the window, beside what can be seen of it.
+            let there = visible || !cfg!(target_os = "macos") && w.web.unseen.is_some();
             if (visible, there) != (self.visible, self.there) {
                 self.there = there;
                 self.visible = visible;
@@ -620,7 +639,7 @@ mod real {
                 #[cfg(target_os = "macos")]
                 self.room.show(visible);
                 _ = self.view.set_visible(there);
-                #[cfg(target_os = "linux")]
+                #[cfg(not(target_os = "macos"))]
                 if visible {
                     self.put(place, seen);
                 } else if let Some((place, _)) = self.placed.filter(|_| there) {
@@ -655,7 +674,7 @@ mod real {
         /// Without a box that cuts it off, the page gets the part that can be seen.
         #[cfg(target_os = "windows")]
         fn put(&self, place: Rect, seen: Rect) {
-            _ = self.view.set_bounds(bounds(if seen.is_zero_area() { place } else { seen }));
+            _ = self.view.set_bounds(bounds(if seen.is_zero_area() { place - Vec2::new(place.x1 + 10.0, 0.0) } else { seen }));
         }
 
         fn loading(&self) -> bool {
@@ -755,14 +774,73 @@ mod real {
 
         #[cfg(target_os = "windows")]
         fn steered(&self, what: WebDo) -> Result<(), String> {
-            const NOT_YET: &str = "Everglass can't do this to a page on Windows yet.";
+            use everglass_core::Does;
+            use everglass_windows::{Edit, Tap};
+            let (n, page) = (self.n, &self.steer);
+            let wide = self.placed.map_or(0.0, |(place, _)| place.width());
+            // What it is told next waits until this is done.
+            let busy = || at_desk(n, |d| d.busy = true);
+            let done = move |worked: Result<(), String>| {
+                at_desk(n, |d| {
+                    d.busy = false;
+                    d.told.extend(worked.err().map(WebEvent::Failed));
+                });
+            };
             match what {
-                WebDo::Run { id, .. } => tell(self.n, WebEvent::Ran { id, answer: Err(NOT_YET.into()) }),
-                WebDo::Picture(id) => tell(self.n, WebEvent::Pictured { id, picture: Err(NOT_YET.into()), scale: 1.0 }),
+                WebDo::Run { id, script } => page.run(&body(&script), move |answer| tell(n, WebEvent::Ran { id, answer })),
+                WebDo::Picture(id) => page.picture(move |png| {
+                    let picture = png.and_then(|png| Image::decode(&png));
+                    let scale = picture.as_ref().map_or(1.0, |p| if wide > 0.0 { f64::from(p.width()) / wide } else { 1.0 });
+                    tell(n, WebEvent::Pictured { id, picture, scale });
+                }),
+                WebDo::Press { x, y, clicks } => {
+                    busy();
+                    page.press(x, y, clicks, done);
+                }
+                WebDo::Type(text) => {
+                    busy();
+                    page.write(&text, done);
+                }
+                WebDo::Key(key) => {
+                    let tap = match key {
+                        Key::Enter => Tap::Enter,
+                        Key::Tab => Tap::Tab,
+                        Key::Escape => Tap::Escape,
+                        Key::Backspace => Tap::Backspace,
+                        Key::Delete => Tap::Delete,
+                        Key::Left => Tap::Left,
+                        Key::Right => Tap::Right,
+                        Key::Up => Tap::Up,
+                        Key::Down => Tap::Down,
+                        Key::Home => Tap::Home,
+                        Key::End => Tap::End,
+                        Key::PageUp => Tap::PageUp,
+                        Key::PageDown => Tap::PageDown,
+                        _ => return Err(NO_KEY.into()),
+                    };
+                    busy();
+                    page.tap(tap, done);
+                }
                 WebDo::Stop => self.view.evaluate_script("stop()").map_err(|e| e.to_string())?,
-                // The web view has the keys for this itself.
-                WebDo::Edit(_) => {}
-                _ => return Err(NOT_YET.into()),
+                WebDo::Find { words, back } => {
+                    page.find(&words, back, move |many| tell(n, WebEvent::Found { any: many > 0, matches: Some(many) }))?;
+                }
+                WebDo::FindStop => page.find_stop()?,
+                WebDo::Mute(yes) => page.mute(yes)?,
+                WebDo::Edit(what) => {
+                    let what = match what {
+                        Does::Undo => Edit::Undo,
+                        Does::Redo => Edit::Redo,
+                        Does::Cut => Edit::Cut,
+                        Does::Copy => Edit::Copy,
+                        Does::Paste => Edit::Paste,
+                        Does::SelectAll => Edit::SelectAll,
+                        _ => return Ok(()),
+                    };
+                    busy();
+                    page.edit(what, done);
+                }
+                _ => {}
             }
             Ok(())
         }
@@ -891,7 +969,24 @@ mod real {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    /// What the browser of WebView2 is started with.
+    #[cfg(target_os = "windows")]
+    fn options(through: Option<&Through>) -> Result<String, String> {
+        // As wry has it: no menu over chosen words, and no address is sent to Microsoft to be judged.
+        let mut all = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".to_owned();
+        if let Some(t) = through {
+            // It becomes part of a line of options, so it must not add one.
+            if !t.host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b)) {
+                return Err("The proxy's host has to be a name or a number.".into());
+            }
+            // Without the second, what is for this computer would go past it, and calls between pages without the others.
+            all += &format!(" --proxy-server=http://{}:{} --proxy-bypass-list=<-loopback>", t.host, t.port);
+            all += " --force-webrtc-ip-handling-policy=disable_non_proxied_udp --webrtc-ip-handling-policy=disable_non_proxied_udp";
+            all += " --disable-quic --dns-prefetch-disable";
+        }
+        Ok(all)
+    }
+
     const NO_KEY: &str = "This key can't be pressed in a page. Use WebDo::Type for text.";
 
     /// The app's own files get addresses.
@@ -923,7 +1018,7 @@ mod real {
     #[cfg(not(target_os = "macos"))]
     thread_local! {
         /// What the views of a profile share, for as long as the app runs.
-        static KEPT: RefCell<HashMap<Profile, WebContext>> = RefCell::default();
+        static KEPT: RefCell<HashMap<(Profile, Option<Through>), WebContext>> = RefCell::default();
     }
 
     /// The folder of a profile, by the name of the program. Windows would put it beside the program, where an installed app
@@ -949,9 +1044,11 @@ mod real {
     mod linux {
         use std::cell::Cell;
 
-        use everglass_core::{Does, Image, Rect, WebDo, WebEvent};
+        use everglass_core::{Does, Image, Key, Rect, WebDo, WebEvent};
         use gtk::cairo::ImageSurface;
-        use gtk::prelude::{Cast, WidgetExt};
+        use gtk::gdk::{EventButton, EventKey, EventType};
+        use gtk::glib::translate::ToGlibPtr;
+        use gtk::prelude::{Cast, SeatExt, WidgetExt};
         use javascriptcore::ValueExt;
         use webkit2gtk::{FindControllerExt, FindOptions, SettingsExt, SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -1072,8 +1169,17 @@ mod real {
                     });
                 }
                 WebDo::Type(text) => page.execute_editing_command_with_argument("InsertText", &text),
-                WebDo::Press { .. } | WebDo::Key(_) => {
-                    return Err("GTK has no safe call that presses something in a page, so Everglass can't on Linux yet.".into());
+                WebDo::Press { x, y, clicks } => {
+                    let clicks = clicks.clamp(1, 3);
+                    let at = moment();
+                    for k in 0..clicks {
+                        button(page, x, y, at + k * 2)?;
+                    }
+                    taken(page.clone(), n, clicks * 2);
+                }
+                WebDo::Key(which) => {
+                    key(page, which)?;
+                    taken(page.clone(), n, 2);
                 }
                 WebDo::Stop => page.stop_loading(),
                 WebDo::Find { words, back } => {
@@ -1107,6 +1213,89 @@ mod real {
                 _ => {}
             }
             Ok(())
+        }
+
+        /// The time of the next press, in thousandths of a second. Presses in the same place close after each other count as
+        /// one of several clicks, so two of them are never that close.
+        fn moment() -> u32 {
+            thread_local!(static LAST: Cell<i64> = const { Cell::new(0) });
+            let now = (gtk::glib::monotonic_time() / 1000).max(LAST.get() + 2000);
+            LAST.set(now);
+            // It counts around after 49 days, as the time of X11 does.
+            now as u32
+        }
+
+        const NOWHERE: &str = "The page has no place on screen, so nothing can be pressed in it.";
+
+        /// Presses the left button here and lets it go, as GTK would tell the page of the user's. The page takes it for real.
+        fn button(page: &WebView, x: f64, y: f64, time: u32) -> Result<(), String> {
+            let window = page.window().ok_or(NOWHERE)?;
+            let pointer = page.display().default_seat().and_then(|s| s.pointer());
+            for (kind, time, held) in
+                [(EventType::ButtonPress, time, 0), (EventType::ButtonRelease, time + 1, gtk::gdk::ffi::GDK_BUTTON1_MASK)]
+            {
+                let mut event = gtk::gdk::Event::new(kind);
+                event.set_device(pointer.as_ref());
+                let mut event = event.downcast::<EventButton>().map_err(|_| NOWHERE)?;
+                let (_, left, top) = window.origin();
+                let e = event.as_mut();
+                // The event lets go of the window when it is dropped.
+                e.window = window.to_glib_full();
+                (e.time, e.x, e.y, e.button, e.state) = (time, x, y, 1, held);
+                (e.x_root, e.y_root) = (f64::from(left) + x, f64::from(top) + y);
+                page.event(&event);
+            }
+            Ok(())
+        }
+
+        /// Presses a key and lets it go.
+        fn key(page: &WebView, which: Key) -> Result<(), String> {
+            use gtk::gdk::keys::constants as k;
+            let value = *match which {
+                Key::Enter => k::Return,
+                Key::Tab => k::Tab,
+                Key::Escape => k::Escape,
+                Key::Backspace => k::BackSpace,
+                Key::Delete => k::Delete,
+                Key::Left => k::Left,
+                Key::Right => k::Right,
+                Key::Up => k::Up,
+                Key::Down => k::Down,
+                Key::Home => k::Home,
+                Key::End => k::End,
+                Key::PageUp => k::Page_Up,
+                Key::PageDown => k::Page_Down,
+                _ => return Err(super::NO_KEY.into()),
+            };
+            let window = page.window().ok_or(NOWHERE)?;
+            let display = page.display();
+            let keyboard = display.default_seat().and_then(|s| s.keyboard());
+            // Which key that is on this keyboard.
+            let place = gtk::gdk::Keymap::for_display(&display).and_then(|m| m.entries_for_keyval(value).into_iter().next());
+            let time = moment();
+            for (kind, time) in [(EventType::KeyPress, time), (EventType::KeyRelease, time + 1)] {
+                let mut event = gtk::gdk::Event::new(kind);
+                event.set_device(keyboard.as_ref());
+                let mut event = event.downcast::<EventKey>().map_err(|_| NOWHERE)?;
+                let e = event.as_mut();
+                e.window = window.to_glib_full();
+                (e.time, e.keyval) = (time, value);
+                e.hardware_keycode = place.as_ref().and_then(|p| u16::try_from(p.keycode()).ok()).unwrap_or(0);
+                page.event(&event);
+            }
+            Ok(())
+        }
+
+        /// Lets what comes after wait until the page has taken so many events. It gets one after the other, and answers a script
+        /// only after the one before it.
+        fn taken(page: WebView, n: u64, many: u32) {
+            const NEVER: Option<&gtk::gio::Cancellable> = None;
+            super::at_desk(n, |d| d.busy = many > 0);
+            if many == 0 {
+                return;
+            }
+            let next = page.clone();
+            page.call_async_javascript_function("return ''", None, Some("everglass"), None, NEVER, move |_| taken(next, n, many - 1));
         }
 
         /// The colours of a page's picture, which come as blue, green and red, already covered by how clear they are.

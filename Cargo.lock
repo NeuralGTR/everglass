@@ -1437,6 +1437,7 @@ dependencies = [
  "everglass-core",
  "everglass-macos",
  "everglass-paint",
+ "everglass-windows",
  "gdkx11",
  "global-hotkey",
  "gtk",
@@ -1461,6 +1462,15 @@ dependencies = [
  "wry",
  "x11rb 0.14.0",
  "zbus 6.8.0",
+]
+
+[[package]]
+name = "everglass-windows"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

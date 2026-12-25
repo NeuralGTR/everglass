@@ -34,9 +34,6 @@ fn file(path: &str) -> Option<(Vec<u8>, String)> {
     Some((text.into(), kind.into()))
 }
 
-/// Whether Everglass can press keys and buttons in a page here.
-const PRESSES: bool = cfg!(target_os = "macos");
-
 fn run(script: &str) -> WebDo {
     WebDo::Run { id: 7, script: script.into() }
 }
@@ -47,10 +44,6 @@ fn find(words: &str) -> WebDo {
 
 /// What the page is told, one after another.
 fn orders() -> Vec<WebDo> {
-    if cfg!(windows) {
-        // Everglass can't do more there yet, and says so.
-        return vec![run("return ''"), WebDo::Picture(8), WebDo::Zoom(2.0), WebDo::Stop];
-    }
     let mut all = vec![
         run("return document.querySelector('p').textContent.slice(0, 8) + ' ' + innerWidth + 'x' + innerHeight"),
         run("return typeof log + ' ' + typeof before"),
@@ -61,21 +54,18 @@ fn orders() -> Vec<WebDo> {
         find("nowhere"),
         WebDo::FindStop,
     ];
-    if PRESSES {
-        all.push(WebDo::Press { x: 40.0, y: 25.0, clicks: 1 });
-    } else {
-        all.push(run("document.querySelector('#field').focus(); return ''"));
-    }
+    all.push(WebDo::Press { x: 40.0, y: 25.0, clicks: 1 });
     all.push(WebDo::Type("grüße".into()));
-    if PRESSES {
-        all.push(WebDo::Key(Key::Enter));
-    }
+    all.push(WebDo::Key(Key::Enter));
     all.push(run(
         "await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value + ': ' + document.body.dataset.log",
     ));
     all.push(WebDo::Edit(Does::SelectAll));
     all.push(WebDo::Type("b".into()));
     all.push(run("await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value"));
+    // Three clicks take the paragraph, and the one before must not count with them.
+    all.push(WebDo::Press { x: 40.0, y: 160.0, clicks: 3 });
+    all.push(run("await new Promise(r => setTimeout(r, 300)); return getSelection().toString().trim().split(' ').length"));
     all.push(WebDo::Zoom(2.0));
     all.push(run("await new Promise(r => setTimeout(r, 300)); return innerWidth"));
     all
@@ -83,10 +73,6 @@ fn orders() -> Vec<WebDo> {
 
 /// The answers, as far as they are the same everywhere.
 fn answers() -> Vec<String> {
-    if cfg!(windows) {
-        return vec!["on Windows yet".into(), "on Windows yet".into()];
-    }
-    let typed = if PRESSES { "click true, input true, keydown true, submit true" } else { "input true" };
     [
         "Ok(\"One word 400x300\")",
         "Ok(\"undefined undefined\")",
@@ -95,8 +81,9 @@ fn answers() -> Vec<String> {
         "red and blue",
         "found true",
         "found false",
-        &format!("Ok(\"grüße: {typed}\")"),
+        "Ok(\"grüße: click true, input true, keydown true, submit true\")",
         "Ok(\"b\")",
+        "Ok(\"8\")",
         "Ok(\"200\")",
     ]
     .map(String::from)

@@ -128,17 +128,19 @@ s.page("#page", WebEvent::Ran { id: 1, answer: Ok("Welcome".into()) }).unwrap();
 assert!(s.look().contains("Welcome"));
 ```
 
+On Windows a page that was pressed or written in believes from then on that it has the keyboard.
+
 With `Web::unseen` a page goes on in this size while its element has no room on screen, and all of the above works with it. On macOS its timers then tick about once a second, as in every page there that is out of sight.
 
 What each system can do so far:
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| `Run`, `Picture`, `Type`, `Find` | yes | yes | not yet |
-| `Press`, `Key` | yes | not yet: GTK has no safe call for it | not yet |
-| `Mute` | no: macOS has no call for it | yes | not yet |
+| `Run`, `Picture`, `Press`, `Type`, `Key` | yes | yes | yes |
+| `Find` | yes | yes | with a WebView2 that is new enough |
+| `Mute` | no: macOS has no call for it | yes | yes |
 | `Zoom`, `Stop`, files of the app's own, `before` | yes | yes | yes |
-| How often `Find` found something | not told | told | not yet |
+| How often `Find` found something | not told | told | told |
 
 What can't be done is told, never left out in silence: `Run` and `Picture` answer with why, and the others come back as `WebEvent::Failed`.
 
@@ -157,14 +159,14 @@ fn page(port: u16, password: &str) -> El<()> {
 
 That is for an app that wants to decide where pages may go, by a proxy of its own. So it either holds or nothing is loaded: when the proxy can't be reached, doesn't take the password, or the system can't do it, the page stays empty. The password is never written out, also not by `Debug`.
 
-| | macOS 14 and later | Linux | Windows, older macOS |
+| | macOS 14 and later | Linux and Windows | Older macOS |
 | --- | --- | --- | --- |
 | Pages, frames, files, films in pieces, redirects, sockets, events, beacons, workers | through the proxy | through the proxy | `WebEvent::Failed` |
 | Names | the proxy looks them up | the proxy looks them up | |
 | Addresses of this computer | blocked, as the system would never send them through a proxy: `localhost` and every address made of numbers | through the proxy | |
 | Calls between pages, WebRTC | off | off | |
 
-Every connection is asked for with `CONNECT`, also one to `http://`, so the proxy has to allow that for port 80. On Linux the page gets there through a door that Everglass opens on this computer, because the system's network library mixes up addresses when a proxy asks for a password. The door wants a long secret that is made anew each time and that only the web view is given, so other programs don't get to the proxy through it.
+On macOS and Linux every connection is asked for with `CONNECT`, also one to `http://`, so the proxy has to allow that for port 80. On Linux the page gets there through a door that Everglass opens on this computer, because the system's network library mixes up addresses when a proxy asks for a password. The door wants a long secret that is made anew each time and that only the web view is given, so other programs don't get to the proxy through it.
 
 On macOS two of the calls that close the ways around are Apple's own and not in its manual. An app for the App Store may be refused for them. Without a proxy they are never made. Views with the same named profile go through one proxy.
 
@@ -244,7 +246,7 @@ Where there is none, or without the feature, the app gets `WebEvent::Failed`, an
 
 ## Why wry
 
-The web views come through [wry](https://github.com/tauri-apps/wry), under MIT or Apache-2.0. Bindings of our own would need hundreds of lines of `unsafe` for macOS and more for Windows, and this repository forbids it outside one tiny crate. A hostile page was tried against it: windows without an address, frames without one, odd messages, and downloads with a path in their name. None got through or stopped the app.
+The web views come through [wry](https://github.com/tauri-apps/wry), under MIT or Apache-2.0. Bindings of our own would need hundreds of lines of `unsafe` for macOS and more for Windows, and this repository forbids it outside two tiny crates. A hostile page was tried against it: windows without an address, frames without one, odd messages, and downloads with a path in their name. None got through or stopped the app.
 
 It makes a release of the example 0.7 MB larger, 22.4 MB instead of 21.7 on macOS, measured on 2026-12-23. Without the feature nothing of it is built. All it brings is under MIT, Apache-2.0 or licenses as free, but for one small package under MPL-2.0, `option-ext`, on macOS and Linux. That license covers only its own files.
 
