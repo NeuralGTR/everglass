@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+    branches: [try-lin]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  # Debug info filled the disk of the Linux machine, and no one reads it there.
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  pages:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev weston xwayland libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
+          cargo clippy -p browser --features web --all-targets --locked -- -D warnings
+          cargo build -p browser --features web --bin extended --bin through --bin steer --locked
+          xvfb-run -a target/debug/extended
+          xvfb-run -a target/debug/through
+      - if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          cargo build -p browser --bin extended --bin through --bin steer --locked
+          target/debug/extended
+          target/debug/through
+          target/debug/steer

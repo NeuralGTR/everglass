@@ -53,7 +53,7 @@ impl App for Browser {
                 }
                 WebEvent::Title(t) => self.title = t,
                 // One page is all there is, so what wants a window goes there. The page is asked about like any other.
-                WebEvent::Window(url) => cx.web("page", WebDo::Go(url)),
+                WebEvent::Refused(WebAsk::Window(url)) => cx.web("page", WebDo::Go(url)),
                 WebEvent::Refused(ask) => self.note = Some(format!("Refused: {ask:?}")),
                 WebEvent::Failed(why) => self.note = Some(why),
                 // Nothing else is asked for.

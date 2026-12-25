@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSError, NSString};
-use objc2_web_kit::{WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKWebView};
+use objc2_web_kit::{WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKUIDelegate, WKWebView};
 
 use crate::Room;
 
@@ -118,6 +118,57 @@ mod class {
         }
     );
 
+    pub(super) struct Shut {
+        /// The delegate that was there, kept as above.
+        pub old: Retained<ProtocolObject<dyn WKUIDelegate>>,
+        pub closed: Box<dyn Fn()>,
+    }
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "EverglassShut"]
+        #[ivars = Shut]
+        pub(super) struct Shuts;
+
+        impl Shuts {
+            // SAFETY: As for `Watch`.
+            #[unsafe(method(respondsToSelector:))]
+            fn responds(&self, what: Sel) -> bool {
+                // SAFETY: The same method of the class above this one.
+                let own: bool = unsafe { msg_send![super(self), respondsToSelector: what] };
+                own || self.ivars().old.respondsToSelector(what)
+            }
+
+            // SAFETY: As for `Watch`.
+            #[unsafe(method(forwardingTargetForSelector:))]
+            fn other(&self, _what: Sel) -> *const AnyObject {
+                let old: &ProtocolObject<dyn WKUIDelegate> = &self.ivars().old;
+                std::ptr::from_ref(old).cast()
+            }
+        }
+
+        // SAFETY: NSObject does all of this.
+        unsafe impl NSObjectProtocol for Shuts {}
+
+        // SAFETY: This has the form that WebKit's own headers give it.
+        unsafe impl WKUIDelegate for Shuts {
+            #[unsafe(method(webViewDidClose:))]
+            fn closed(&self, _page: &WKWebView) {
+                (self.ivars().closed)();
+            }
+        }
+    );
+
+    impl Shuts {
+        pub(super) fn new(main: MainThreadMarker, shut: Shut) -> Retained<Self> {
+            let this = main.alloc::<Self>().set_ivars(shut);
+            // SAFETY: NSObject's `init` can be called on every object that was just made.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
     impl Watch {
         pub(super) fn new(main: MainThreadMarker, told: Told) -> Retained<Self> {
             let this = main.alloc::<Self>().set_ivars(told);
@@ -129,18 +180,20 @@ mod class {
 
 pub(crate) struct Watching {
     _watch: Retained<class::Watch>,
+    _shuts: Retained<class::Shuts>,
 }
 
 impl Room {
     /// Tells what happens to the page in it, beside what its own delegate does. `before` comes right before that one is asked
     /// whether the page may go somewhere, and says whether it is for a frame in the page. `failed` gets the address, where
-    /// the system says it, and why it can't be reached.
+    /// the system says it, and why it can't be reached. `closed` is called when the page closes its window.
     #[allow(unsafe_code)]
     pub fn watch(
         &self,
         main: MainThreadMarker,
         before: impl Fn(bool) + 'static,
         failed: impl Fn(Option<String>, Trouble) + 'static,
+        closed: impl Fn() + 'static,
     ) -> Result<(), String> {
         let page = self.page().ok_or("There is no page.")?;
         // SAFETY: This only reads a property, on the main thread, where web views are.
@@ -151,7 +204,12 @@ impl Room {
         // SAFETY: This is the main thread. The page doesn't keep its delegate, but forgets it when it is gone, and the room
         // keeps it until then.
         unsafe { page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*watch))) };
-        self.watching.set(Some(Watching { _watch: watch }));
+        // SAFETY: As above.
+        let old = unsafe { page.UIDelegate() }.ok_or("The page has nobody to ask.")?;
+        let shuts = class::Shuts::new(main, class::Shut { old, closed: Box::new(closed) });
+        // SAFETY: As above.
+        unsafe { page.setUIDelegate(Some(ProtocolObject::from_ref(&*shuts))) };
+        self.watching.set(Some(Watching { _watch: watch, _shuts: shuts }));
         Ok(())
     }
 }
