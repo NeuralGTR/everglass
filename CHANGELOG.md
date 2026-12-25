@@ -12,6 +12,7 @@
 - **Long lists whose rows have buttons that wait for the pointer** are read out, pressed and tried in tests in a time that grows with their length, not with its square.
 - **A press that an agent makes in a web page on Linux** counts as a person's for all that needs one, such as asking to send notifications.
 - **A browser extension with a background** no longer runs in a profile that goes through a proxy on macOS. Its background could reach this computer and its network past the proxy.
+- **What moves costs the graphics card less.** The part that changed is drawn on its own and put in its place, instead of drawing on all of the window.
 - **A computer without a graphics card** gets its windows drawn by the processor. On Windows a whole frame took over a second there, and closing a window waited for the last ones.
 - **A web page's `alert`, `confirm` and `prompt`** show nothing, and a page can't keep itself from being left. On Windows they stopped the whole app until someone answered, also where no one saw the page.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. See [the guide](docs/guide/web.md#through-a-proxy).

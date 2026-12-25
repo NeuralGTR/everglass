@@ -4,8 +4,7 @@ use std::time::{Duration, Instant};
 
 use everglass_core::{Drawing, Image, Rect};
 use everglass_paint::vello_gpu::{
-    ClearSettings, MemorySettings, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TargetInit,
-    TextureBindings, TextureId,
+    MemorySettings, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId,
 };
 
 use winit::window::Window;
@@ -112,10 +111,34 @@ struct Card {
     renderer: Renderer,
     resources: Resources,
     scene: Scene,
-    /// The same for a part of the window, and how large that is.
-    small: Option<(Scene, (u32, u32))>,
+    /// The same for a part of the window.
+    small: Option<Small>,
     /// Pictures on the graphics card, and how many frames ago each was last shown.
     pictures: HashMap<u64, OnCard>,
+}
+
+/// A part of the window is drawn as if the window were only that large, and then put in its place. Many cards take all of what
+/// they draw on into their own memory and put it back, however little is drawn there.
+struct Small {
+    scene: Scene,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+}
+
+impl Small {
+    fn new(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Self { scene: Scene::new(side(size.0), side(size.1)), size, texture }
+    }
 }
 
 /// A picture on the graphics card.
@@ -282,41 +305,36 @@ impl Card {
             };
             bound.insert(TextureId(image.id()), view);
         }
-        let mut options = RenderOptions::default();
-        let cleared;
-        let scene = match part {
+        let (scene, texture) = match part {
             None => {
                 self.scene.reset();
                 everglass_paint::paint_gpu(&mut self.scene, &mut self.resources, scale, drawing);
-                &self.scene
+                (&self.scene, onto)
             }
             Some(p) => {
-                let (scene, _) = match &mut self.small {
-                    Some(s) if s.1 == p.size => s,
-                    s => s.insert((Scene::new(side(p.size.0), side(p.size.1)), p.size)),
+                let small = match &mut self.small {
+                    Some(s) if s.size == p.size => s,
+                    s => s.insert(Small::new(device, p.size, onto.format())),
                 };
-                scene.reset();
-                everglass_paint::paint_gpu_part(scene, &mut self.resources, scale, drawing, Some(p.rect()));
-                let end = |at: u32, long: u32, most: u32| (at + long).min(most) as u16;
-                cleared = [everglass_paint::vello_gpu::RectU16::new(
-                    p.at.0 as u16,
-                    p.at.1 as u16,
-                    end(p.at.0, p.size.0, onto.width()),
-                    end(p.at.1, p.size.1, onto.height()),
-                )];
-                options.offset = (p.at.0 as i32, p.at.1 as i32);
-                options.target_init =
-                    TargetInit::Clear(ClearSettings::Rects { color: everglass_core::Color::TRANSPARENT, rects: &cleared });
-                scene
+                small.scene.reset();
+                everglass_paint::paint_gpu_part(&mut small.scene, &mut self.resources, scale, drawing, Some(p.rect()));
+                (&small.scene, &small.texture)
             }
         };
-        let view = onto.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // Without a depth buffer: it takes as much memory as the window itself, and little of a screen is painted over.
         let target = RenderTarget { view: &view, depth_view: None };
         self.renderer
-            .render(scene, &mut self.resources, &mut commands, target, &bound, options)
+            .render(scene, &mut self.resources, &mut commands, target, &bound, RenderOptions::default())
             .map_err(|e| Error::new("The window could not be drawn", e))?;
+        if let Some(p) = part {
+            let mut to = onto.as_image_copy();
+            to.origin = wgpu::Origin3d { x: p.at.0, y: p.at.1, z: 0 };
+            // It may reach past the window's end.
+            let (width, height) = (p.size.0.min(onto.width() - p.at.0), p.size.1.min(onto.height() - p.at.1));
+            commands.copy_texture_to_texture(texture.as_image_copy(), to, wgpu::Extent3d { width, height, depth_or_array_layers: 1 });
+        }
         queue.submit([commands.finish()]);
         Ok(())
     }
@@ -422,6 +440,9 @@ impl Gpu {
             return Some(until);
         }
         self.kept = None;
+        if let By::Card(c) = &mut self.painter.by {
+            c.small = None;
+        }
         None
     }
 
@@ -434,7 +455,7 @@ impl Gpu {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.config.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         Kept { texture, good: false, moved }

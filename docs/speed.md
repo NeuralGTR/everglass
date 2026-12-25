@@ -61,6 +61,8 @@ GPUI drew fewer frames of the list than the others for the same turns of the whe
 
 To the eye they are the same: a few frames in a thousand are missed at most, and which of them misses one more is chance. But **Everglass works harder for it**: it takes the graphics card nearly two to five times as long, and the processor one and a half to nearly three times where things move by themselves. That costs battery. The processor's time includes the start of the program. It was measured once, so small differences say little.
 
+On 2026-12-25 one reason was found: Apple's cards take all of what is drawn on into their own memory and put it back, so a small part of a window cost nearly as much as a large one. Now the part is drawn on its own and put in its place. Without a window, the springing box at 2048 by 1408 pixels, old and new in turns, three rounds, the middle of 390 frames: from handing over a frame until the card is done went from 0.58 to 0.40 ms, of which about 0.3 are the way there and back, and the processor's part from 0.21 to 0.18 ms. The table above is from before that. It was not measured again, as it needs a machine that no one uses: the card changes its speed with what else is going on, and the same frame shows as 0.7 or as 2.6 ms.
+
 ## Without a graphics card
 
 Some computers have none: virtual machines, some remote desktops, or a broken driver. A program of the system then acts as one, and drawing with it is slow. Everglass notices that and draws with the processor instead, so only the finished picture goes through that program. A window of 1024 by 704 pixels with text, a moving box and glass, on GitHub's machines on 2026-12-25, release build:
