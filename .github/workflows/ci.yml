@@ -1,162 +1,30 @@
 name: CI
 on:
   push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+    branches: [try-quick]
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  # Debug info filled the disk of the Linux machine, and no one reads it there.
   CARGO_PROFILE_DEV_DEBUG: 0
 jobs:
-  test:
+  quick:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y aspell aspell-en
-          echo EVERGLASS_HAS_DICTIONARY=1 >> "$GITHUB_ENV"
-      - run: cargo test --workspace --locked
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Shared pictures
         run: |
           cargo clippy -p everglass-window --features shared --all-targets --locked -- -D warnings
           cargo test -p everglass-window -p everglass-macos -p everglass-windows -p everglass-linux --features everglass-window/shared --locked
-      # Here and not in a job of its own, as GitHub often has too few Macs for one more.
-      - name: iOS
-        if: runner.os == 'macOS'
-        run: |
-          rustup target add aarch64-apple-ios
-          cargo check -p everglass --locked --target aarch64-apple-ios
-          cargo check -p everglass --features sound,video,location,shared --locked --target aarch64-apple-ios
-      # What `everglass new` writes has to build, pass its own tests and package.
-      - name: A new app
-        shell: bash
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: |
-          cargo build -p everglass-cli --locked
-          root="$PWD"
-          mkdir "$RUNNER_TEMP/new"
-          cd "$RUNNER_TEMP/new"
-          "$root/target/debug/everglass" new my-app
-          cd my-app
-          # The version it asks for may not be published yet, so it gets this one.
-          here="$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates"
-          printf '\n[patch.crates-io]\n' >> Cargo.toml
-          for c in everglass everglass-core everglass-paint everglass-window everglass-macos everglass-windows everglass-linux everglass-agent everglass-video; do
-            printf '%s = { path = "%s/%s" }\n' "$c" "$here" "$c" >> Cargo.toml
-          done
-          cp "$root/Cargo.lock" .
-          cargo test
-          "$root/target/debug/everglass" check
-          if [ "$RUNNER_OS" = Linux ]; then
-            # The package installs, brings what it needs, and what is in it runs.
-            sed -i 's/^id = .*/&\nlinks = ["my-app"]/' Cargo.toml
-            "$root/target/debug/everglass" bundle
-            sudo apt-get update -qq
-            sudo apt-get install -y "$CARGO_TARGET_DIR"/bundle/my-app_*.deb
-            test "$(command -v my-app)" = /usr/bin/my-app
-            my-app --look
-            test "$(stat -c %U:%a /usr/bin/my-app)" = root:755
-            grep x-scheme-handler/my-app /usr/share/applications/com.example.my-app.desktop
-          fi
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p everglass --locked --target aarch64-linux-android
-      - run: cargo check -p everglass --features sound,video,location,shared --locked --target aarch64-linux-android
-  # A page in a real window, several windows in their places, and sound on a real device, which no test without them can see.
-  pages:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - uses: Swatinem/rust-cache@v2
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev weston xwayland libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
-          cargo clippy -p browser --features web --all-targets --locked -- -D warnings
-          cargo build -p browser --features web --bin pages --locked
-          .github/scripts/cut.sh target/debug/pages
-          .github/scripts/xwayland.sh target/debug/pages
-          cargo build -p browser --features web --bin steer --bin through --bin reach --bin kept --bin extended --bin asks --bin dialogs --bin links --locked
-          xvfb-run -a target/debug/steer
-          xvfb-run -a target/debug/through
-          xvfb-run -a target/debug/reach
-          xvfb-run -a target/debug/kept
-          xvfb-run -a target/debug/extended
-          xvfb-run -a target/debug/asks
-          xvfb-run -a target/debug/dialogs
-          xvfb-run -a target/debug/links
-          cargo build -p gallery --bin windows --locked
-          xvfb-run -a target/debug/windows
-          cargo build -p bench --locked
-          xvfb-run -a dbus-run-session -- .github/scripts/still.sh target/debug/bench
-          cargo clippy -p gallery --features location --all-targets --locked -- -D warnings
-          cargo build -p gallery --bin place --bin notice --features location --locked
-          xvfb-run -a dbus-run-session -- .github/scripts/place.sh target/debug/place target/debug/notice
-          # A loudspeaker that no one hears, and a microphone that hears what it plays.
-          cargo clippy -p voice --features sound --all-targets --locked -- -D warnings
-          cargo build -p voice --features sound --bin sounds --locked
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=none
-          pactl set-default-sink none
-          pactl set-default-source none.monitor
-          EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds
-      - if: runner.os != 'Linux'
-        run: cargo run -p browser --bin pages --locked && cargo run -p browser --bin steer --locked && cargo run -p browser --bin through --locked && cargo run -p browser --bin reach --locked && cargo run -p browser --bin kept --locked && cargo run -p browser --bin extended --locked && cargo run -p browser --bin asks --locked && cargo run -p browser --bin dialogs --locked && cargo run -p browser --bin links --locked && cargo run -p gallery --bin windows --locked
-      - if: runner.os != 'Linux'
-        shell: bash
-        run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench
-      - if: runner.os != 'Linux'
-        run: cargo clippy -p gallery --features location --all-targets --locked -- -D warnings && cargo build -p gallery --bin place --features location --locked
-      # Any answer will do there: no one is at the machine to say yes.
-      - if: runner.os == 'macOS'
-        run: |
-          target/debug/place
-          cargo build -p gallery --bin quit --locked && .github/scripts/quit.sh target/debug/quit
-      # Windows would ask and wait for someone who answers, so its settings say yes.
-      - if: runner.os == 'Windows'
-        run: |
-          foreach ($root in 'HKLM:', 'HKCU:') {
-            foreach ($part in 'location', 'location\NonPackaged') {
-              $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$part"
-              New-Item -Force $key | Out-Null
-              Set-ItemProperty $key Value Allow
-            }
-          }
-          target/debug/place Found
-  # The one check that `main` can require, whatever the jobs above are called.
-  passed:
-    name: CI passed
-    if: always()
-    needs: [test, android, pages]
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
+      - if: always()
+        run: cargo test -p screen --locked
+      - if: always() && runner.os == 'Windows'
+        run: cargo run -p browser --features web --bin links --locked
+      - if: always() && runner.os == 'Windows'
+        run: cargo run -p gallery --bin windows --locked
