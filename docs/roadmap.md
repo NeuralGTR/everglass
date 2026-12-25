@@ -16,7 +16,7 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] **Web pages through a proxy** with a name and a password, and a test for each way around it.
 - [x] **Why a page isn't there**: whether the page or a frame in it wants to go somewhere, why an address couldn't be reached, and that a page's process ended.
 - [x] **What a web page keeps**: putting cookies into a profile, and clearing it.
-- [ ] **Web pages that remember**: choosing the folder of a kept profile, downloads and permissions that the app answers later, new windows that know who opened them.
+- [ ] **Web pages that remember**: choosing the folder of a kept profile, downloads and permissions that the app answers later.
 - [x] **Browser extensions** in a kept profile, on Windows and on macOS 15.4 and later. Linux has none.
 - [ ] **The buttons and popups of extensions**.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.

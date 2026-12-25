@@ -16,7 +16,7 @@ use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ClientCertificateRequestedEventHandler,
     FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-    ServerCertificateErrorDetectedEventHandler, take_pwstr,
+    ServerCertificateErrorDetectedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
@@ -132,13 +132,14 @@ impl Page {
     /// A server with a wrong certificate is never opened: the browser would offer the user a way past it. The user's own
     /// certificates are never offered to a server.
     ///
-    /// `window` is told for each window the page asks for whether the user pressed for it, before anyone is asked about it.
+    /// `closed` is called when the page closes its window. `window` is told for each window the page asks for whether the user pressed for it, before anyone is asked about it.
     pub fn watch(
         &self,
         window: impl Fn(bool) + 'static,
         frame: impl Fn(String) -> bool + 'static,
         ended: impl Fn() -> Box<dyn FnOnce(Option<Trouble>)> + 'static,
         gone: impl Fn() + 'static,
+        closed: impl Fn() + 'static,
     ) -> Result<(), String> {
         let frames = NavigationStartingEventHandler::create(Box::new(move |_, way| {
             let Some(way) = way else { return Ok(()) };
@@ -230,6 +231,10 @@ impl Page {
             window(pressed.as_bool());
             Ok(())
         }));
+        let shuts = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            closed();
+            Ok(())
+        }));
         let (five, fourteen): (ICoreWebView2_5, ICoreWebView2_14) = (newer(&self.view)?, newer(&self.view)?);
         let mut token = 0;
         // SAFETY: The view is alive, as we hold references to it. Each handler counts its own references, and WebView2 keeps one
@@ -241,6 +246,7 @@ impl Page {
                 .and_then(|()| self.view.add_NavigationCompleted(&ends, &mut token))
                 .and_then(|()| self.view.add_ProcessFailed(&dies, &mut token))
                 .and_then(|()| self.view.add_NewWindowRequested(&opens, &mut token))
+                .and_then(|()| self.view.add_WindowCloseRequested(&shuts, &mut token))
                 .and_then(|()| fourteen.add_ServerCertificateErrorDetected(&wrong, &mut token))
                 .and_then(|()| five.add_ClientCertificateRequested(&own, &mut token))
         })

@@ -13,9 +13,11 @@ use everglass::prelude::*;
 /// Each path that was asked for.
 type Asked = Arc<Mutex<Vec<String>>>;
 
-/// It says after a while what was done to it.
+/// It says after a while what was done to it. On macOS 26 a background that is still being started may leave the first
+/// message without an answer, so the extension says it again.
 const PAGE: &str = "<title>Alone</title><script>
-setTimeout(() => window.ipc.postMessage(location.pathname + '|' + (document.documentElement.dataset.touched ?? 'nobody')), 1500);
+setTimeout(() => window.ipc.postMessage(location.pathname + '|' + (document.documentElement.dataset.touched ?? 'nobody')), 4000);
+setTimeout(() => window.ipc.postMessage('said:' + document.documentElement.dataset.said), 3900);
 </script>";
 
 fn answer(mut c: TcpStream, asked: &Asked) -> Option<()> {
@@ -46,7 +48,11 @@ fn write(folder: &Path, port: u16) -> std::io::Result<()> {
     std::fs::write(folder.join("manifest.json"), manifest)?;
     let mark = "const page = document.documentElement.dataset;
 page.touched = 'marked';
-(globalThis.browser ?? chrome).runtime.sendMessage('hello').then(a => page.touched += ', ' + a, e => page.touched += ', ' + e);";
+const say = left => (globalThis.browser ?? chrome).runtime.sendMessage('hello').then(a => {
+  page.said = (page.said ?? '') + ' ' + a;
+  if (a || !left) page.touched += ', ' + a; else setTimeout(say, 200, left - 1);
+}, e => page.touched += ', ' + e);
+say(10);";
     std::fs::write(folder.join("mark.js"), mark)?;
     let back = "(globalThis.browser ?? chrome).runtime.onMessage.addListener((what, from, answer) => { answer('heard ' + what); });";
     std::fs::write(folder.join("back.js"), format!("{back}\nfetch('http://127.0.0.1:{port}/background').catch(() => {{}});"))
@@ -108,6 +114,9 @@ impl App for Extended {
             }
             WebEvent::Message { text, .. } => {
                 println!("{text}");
+                if text.starts_with("said:") {
+                    return;
+                }
                 let there = self.at.is_multiple_of(2) && self.at < 3 && !cfg!(target_os = "linux");
                 if text != format!("/{}|{}", self.at, if there { "marked, heard hello" } else { "nobody" }) {
                     wrong("The page should have been marked only by an extension that runs.");

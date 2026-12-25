@@ -70,17 +70,33 @@ A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, u
 - going to another address, `WebAsk::Go`. Redirects are asked about too: allow what the site needs, such as its address with `www`
 - showing an address in a frame of the page, `WebAsk::Frame`, at any depth. Windows may ask the server for the address of a refused frame all the same, but shows nothing of it. So does Linux where your answers for the page and for a frame differ, as it doesn't say beforehand which of them goes. An address that neither may go to is told as `Go` there
 - downloads. An allowed one goes into the folder for downloads and never replaces a file
+- opening a window, `WebAsk::Window`. A page can ask for one only right after the user pressed in it
 - the camera and the microphone. The system then asks the user as well
 
 `allow` is asked while the page waits, so it only looks at what the view already knows.
-
-A page never opens a window, and may ask for one only right after the user pressed in it. `WebEvent::Window` says which address wanted one, and the app shows it where it likes.
 
 Pictures, scripts and requests of a page are not asked about. HTML of the app's own that must not reach the web needs to say so itself:
 
 ```html
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 ```
+
+## Windows that a page opens
+
+A page never opens a window of the system's. When `allow` says yes to `WebAsk::Window`, the new page is there, but no one sees it, and `WebEvent::Window` gives its number. Show it as a view of its own, in the same window of the app:
+
+```rust
+use everglass::prelude::*;
+
+fn opened(id: u64) -> El<WebEvent> {
+    let page = Web::opened(id).allow(|ask| matches!(ask, WebAsk::Go(_)));
+    web(page).key(format!("opened-{id}")).label("Page").on_web(|e| e)
+}
+```
+
+The two pages know each other, which signing in with another website often needs. The new one has the profile, the proxy, the messages, the script and the files of the page that opened it. Until it is shown, that page's `allow` decides for it. It is closed when it isn't shown within ten seconds, or when the view that opened it goes before that. `WebEvent::Closed` comes when the page closes itself: take its view away then.
+
+An app that has one place for pages can say no, and take the address from `WebEvent::Refused(WebAsk::Window(url))`.
 
 ## Steering a page
 

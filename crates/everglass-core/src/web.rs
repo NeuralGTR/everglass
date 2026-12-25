@@ -104,6 +104,8 @@ pub enum Page {
     Html(Arc<str>),
     /// One of the files that [`Web::served`] gives. Its address is `app://page/` and this.
     Own(String),
+    /// The window that a page asked for, by the number that [`WebEvent::Window`] gave it.
+    Opened(u64),
 }
 
 /// Where a page keeps its cookies and data.
@@ -126,6 +128,8 @@ pub enum WebAsk {
     Frame(String),
     /// Download this address.
     Download(String),
+    /// Open a window for this address, right after the user pressed in the page.
+    Window(String),
     /// Use the camera.
     Camera,
     /// Use the microphone.
@@ -160,8 +164,17 @@ pub enum WebEvent {
         /// The text. It may be anything.
         text: String,
     },
-    /// The page wants a new window for this address, right after a press. None is opened: show it where it fits, or not at all.
-    Window(String),
+    /// The page opened a window for this address, as [`WebAsk::Window`] allowed. It is there, but no one sees it: show it with
+    /// [`Web::opened`]. It is closed when that doesn't
+    /// happen within ten seconds, or when the view that opened it goes before.
+    Window {
+        /// Its number.
+        id: u64,
+        /// What the page said it is for. It may go elsewhere.
+        url: String,
+    },
+    /// The page closed its window. Its view shows nothing any more, so take it away.
+    Closed,
     /// The page wanted this, and it was refused.
     Refused(WebAsk),
     /// A download ended.
@@ -408,6 +421,12 @@ impl Web {
     pub fn served(first: impl Into<String>, file: impl Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync + 'static) -> Self {
         Self { served: Some(Arc::new(file)), ..Self::new(Page::Own(first.into())) }
     }
+    /// The window that a page opened, with the number from [`WebEvent::Window`]. The two pages know each other, as signing in
+    /// with another website needs it. It has the profile, the proxy, the messages, the script and the files of the page that
+    /// opened it. Say here what it may do, and its size out of sight.
+    pub fn opened(id: u64) -> Self {
+        Self::new(Page::Opened(id))
+    }
     fn new(page: Page) -> Self {
         Self {
             page,
@@ -461,6 +480,11 @@ impl Web {
     pub fn allow(mut self, f: impl Fn(&WebAsk) -> bool + 'static) -> Self {
         self.allow = Some(Rc::new(f));
         self
+    }
+    /// This, with all that a window has from the page that opened it.
+    #[doc(hidden)]
+    pub fn opened_by(self, web: &Self) -> Self {
+        Self { page: self.page, allow: self.allow, unseen: self.unseen, ..web.clone() }
     }
     /// Whether the page may do this.
     pub fn allows(&self, ask: &WebAsk) -> bool {
@@ -524,7 +548,7 @@ impl<A: App> Runtime<A> {
         let went = self.states.get(&n.id).and_then(|s| s.web.as_ref()).map(|at| at.url.clone());
         Some(went.filter(|u| !u.is_empty()).unwrap_or_else(|| match &web.page {
             Page::Url(u) => u.clone(),
-            Page::Html(_) => "about:blank".into(),
+            Page::Html(_) | Page::Opened(_) => "about:blank".into(),
             Page::Own(path) => format!("app://page/{path}"),
         }))
     }

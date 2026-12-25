@@ -16,6 +16,11 @@ const SIGNED: &str = "Basic YXBwOnA6c3Mgd29yZA==";
 
 /// What is at the top of the page, which is at a name that nobody but the proxy knows.
 const TOP: &str = r#"<!doctype html><title>Begun</title><body><script>
+addEventListener("DOMContentLoaded", () => {
+  const press = document.body.appendChild(document.createElement("b"));
+  press.style = "position: fixed; left: 0; top: 0; width: 60px; height: 60px; z-index: 9";
+  press.onclick = () => window.open("/opened");
+});
 const quiet = f => { try { return f(); } catch (e) { return String(e).slice(0, 60); } };
 navigator.serviceWorker?.register("/service.js").catch(e => fetch("/unserved?" + e));
 </script>"#;
@@ -173,7 +178,8 @@ fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
         let path = address.split('/').skip(3).collect::<Vec<_>>().join("/");
         let place = |n: &str| Some(format!("{}:{trap}", places().get(n.parse::<usize>().ok()?)?));
         match path.split_once('-').unwrap_or((&path, "")) {
-            ("", _) => {
+            // A window that the page opens tries the same.
+            ("" | "opened", _) => {
                 let ways: String = (places().iter().enumerate())
                     .map(|(n, p)| WAYS.replace("AT", &format!("{p}:{trap}")).replace("-N", &format!("-{n}")))
                     .collect();
@@ -260,6 +266,8 @@ enum Msg {
     Page(WebEvent),
     Late,
     Look,
+    /// Whether all of it came, with so many seconds left to wait for it.
+    Check(u32),
 }
 
 impl Page {
@@ -273,27 +281,36 @@ impl Page {
         }
     }
 
-    /// Everything came to the proxy, and nothing past it.
-    fn check(&self) -> Result<(), String> {
+    /// What should have come to the proxy and didn't yet.
+    fn missing(&self) -> Option<String> {
         let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
-        println!("Came to the proxy: {:#?}", s.asked);
-        // Only macOS has them behind a proxy. Elsewhere none may run, not even one the profile had before.
-        if !cfg!(target_os = "macos") && s.asked.iter().any(|a| a.contains("/own-")) {
-            return Err("An extension ran".into());
+        if s.asked.iter().filter(|a| a.ends_with("/fetch-0")).count() < 2 {
+            return Some("The window that the page opened never asked for anything".into());
         }
-        // Its background may not get anywhere there, but never past the proxy.
         let own: &[&str] = match self.round {
+            // Only macOS has extensions behind a proxy. Their background may not get anywhere there, but never past the proxy.
             1 if cfg!(target_os = "macos") => &["own-page"],
             1 => &["served"],
             _ => &[],
         };
         let ways = (0..sent()).flat_map(|n| COME.iter().chain(own).map(move |w| format!("/{w}-{n}")));
         let missing: Vec<String> = ways.filter(|w| !s.asked.iter().any(|a| a.ends_with(w))).collect();
-        match () {
-            () if !s.past.is_empty() => Err(format!("Came past the proxy: {:#?}", s.past)),
-            () if !missing.is_empty() => Err(format!("Never came: {missing:?}")),
-            () => Ok(()),
+        (!missing.is_empty()).then(|| format!("Never came: {missing:?}"))
+    }
+
+    /// Everything came to the proxy, and nothing past it.
+    fn check(&self) -> Result<(), String> {
+        let missing = self.missing();
+        let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+        println!("Came to the proxy: {:#?}", s.asked);
+        // Not even an extension that the profile had before may run elsewhere.
+        if !cfg!(target_os = "macos") && s.asked.iter().any(|a| a.contains("/own-")) {
+            return Err("An extension ran".into());
         }
+        if !s.past.is_empty() {
+            return Err(format!("Came past the proxy: {:#?}", s.past));
+        }
+        missing.map_or(Ok(()), Err)
     }
 }
 
@@ -301,14 +318,21 @@ impl App for Page {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(60.0, Msg::Late);
+        cx.after(110.0, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         match m {
-            Msg::Late => self.end(Err("Nothing more in 60 seconds".into()), cx),
+            Msg::Late => self.end(Err("Nothing more in 110 seconds".into()), cx),
             Msg::Page(WebEvent::Title(t)) if t.starts_with("Ended") => {
                 println!("{t}");
+                self.update(Msg::Check(20), cx);
+            }
+            Msg::Check(left) => {
+                // The browser opens only so many connections at a time, and a slow computer needs longer for all of them.
+                if left > 0 && self.missing().is_some() {
+                    return cx.after(1.0, Msg::Check(left - 1));
+                }
                 if let Err(why) = self.check() {
                     return self.end(Err(why), cx);
                 }
@@ -344,6 +368,9 @@ impl App for Page {
             }
             Msg::Page(e) => {
                 println!("  {e:?}");
+                if e == WebEvent::Loaded {
+                    cx.web("page", WebDo::Press { x: 30.0, y: 30.0, clicks: 1 });
+                }
                 if let WebEvent::Extensions(became) = &e
                     && became.iter().any(Result::is_ok) != cfg!(target_os = "macos")
                 {
@@ -363,7 +390,7 @@ impl App for Page {
         let page = Web::url(if here { "http://localhost/" } else { "http://site.test/" })
             .through(through)
             .unseen(400.0, 300.0)
-            .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_)));
+            .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_) | WebAsk::Window(_)));
         let page = if self.round == 1 { page.profile("through").extensions([Extension::new(&self.folder)]) } else { page };
         let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
         col().w_full().h_full().center().fill(env.theme.background).child(text("A page looks for a way past a proxy.")).child(page)

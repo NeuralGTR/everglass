@@ -58,7 +58,8 @@ mod real {
     use std::collections::{HashMap, VecDeque};
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
-    use std::sync::{LazyLock, Mutex, PoisonError};
+    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     #[cfg(not(target_os = "linux"))]
     use everglass_core::Across;
@@ -73,11 +74,13 @@ mod real {
     use everglass_macos::Trouble;
     #[cfg(target_os = "windows")]
     use everglass_windows::Trouble;
-    use winit::window::Window;
+    use winit::window::{Window, WindowId};
     #[cfg(not(target_os = "macos"))]
     use wry::WebContext;
     use wry::dpi::{LogicalPosition, LogicalSize};
-    use wry::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder};
+    use wry::{
+        NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebView, WebViewBuilder,
+    };
 
     #[cfg(target_os = "linux")]
     use crate::relay::Relay;
@@ -381,14 +384,67 @@ mod real {
         lay: Vec<Rect>,
     }
 
+    thread_local! {
+        /// Windows that pages opened, until the app shows them.
+        static OPENED: RefCell<Vec<Opened>> = RefCell::default();
+    }
+
+    struct Opened {
+        /// The window of the app that it is in.
+        within: WindowId,
+        since: Instant,
+        /// The number of the view that opened it. It goes with that one.
+        by: u64,
+        shown: Shown,
+    }
+
+    /// How long a window that a page opened waits for the app to show it.
+    const WAITS: Duration = Duration::from_secs(10);
+
+    /// Opens a window for a page, when the app allows it. No one sees it until the app shows it.
+    fn open(n: u64, url: String, what: NewWindowFeatures, window: &Arc<Window>) -> NewWindowResponse {
+        #[cfg(target_os = "windows")]
+        if at_desk(n, |d| d.pressed.pop_front()).flatten() != Some(true) {
+            return NewWindowResponse::Deny;
+        }
+        let url = named(url);
+        if !ask(n, WebAsk::Window(url.clone())) {
+            return NewWindowResponse::Deny;
+        }
+        let Some(mut web) = at_desk(n, |d| d.web.clone()) else { return NewWindowResponse::Deny };
+        web.page = Page::Opened(0);
+        let size = what.size.map(|s| everglass_core::Size::new(s.width.clamp(100.0, 4000.0), s.height.clamp(100.0, 4000.0)));
+        web.unseen = Some(size.unwrap_or(everglass_core::Size::new(800.0, 600.0)));
+        let mut wanted = Wanted { id: 0, web, place: Rect::ZERO, seen: Rect::ZERO, covered: true, focused: false };
+        let mut shown = match Shown::new(&wanted, window, Some(what.opener)) {
+            Ok(s) => s,
+            Err(why) => {
+                tell(n, WebEvent::Failed(why));
+                return NewWindowResponse::Deny;
+            }
+        };
+        wanted.web.page = Page::Opened(shown.n);
+        shown.page = wanted.web.page.clone();
+        shown.become_like(&wanted);
+        #[cfg(target_os = "macos")]
+        let webview = objc2::rc::Retained::into_super(wry::WebViewExtMacOS::webview(&shown.view));
+        #[cfg(target_os = "linux")]
+        let webview = wry::WebViewExtUnix::webview(&shown.view);
+        #[cfg(target_os = "windows")]
+        let webview = wry::WebViewExtWindows::webview(&shown.view);
+        tell(n, WebEvent::Window { id: shown.n, url });
+        OPENED.with_borrow_mut(|o| o.push(Opened { within: window.id(), since: Instant::now(), by: n, shown }));
+        NewWindowResponse::Create { webview }
+    }
+
     impl Webs {
         /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
-        pub fn follow(&mut self, app: &mut dyn Drive, window: &Window) -> bool {
+        pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>) -> bool {
             #[cfg(target_os = "linux")]
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
-            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.kind == kind(&w.web)));
+            self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web)));
             let mut told = false;
             for w in &wanted {
                 if self.failed.contains(&w.id) {
@@ -396,7 +452,7 @@ mod real {
                 }
                 match self.shown.iter_mut().find(|s| s.id == w.id) {
                     Some(s) => s.become_like(w),
-                    None => match Shown::new(w, window) {
+                    None => match Shown::of(w, window) {
                         Ok(mut s) => {
                             // Placed first, so that the page finds itself in its size.
                             s.become_like(w);
@@ -416,6 +472,10 @@ mod real {
                 }
             }
             self.shown.iter_mut().for_each(Shown::go_on);
+            // Closing a page may call back, so it is done once the others can be had again.
+            let gone = |o: &mut Opened| o.since.elapsed() > WAITS || at_desk(o.by, |_| ()).is_none();
+            let late: Vec<_> = OPENED.with_borrow_mut(|o| o.extract_if(.., gone).collect());
+            drop(late);
             for s in &mut self.shown {
                 told |= s.tell(app);
             }
@@ -451,7 +511,26 @@ mod real {
     }
 
     impl Shown {
-        fn new(w: &Wanted, window: &Window) -> Result<Self, String> {
+        /// Whether this is the view for it. One that a page opened can't become another.
+        fn is(&self, web: &Web) -> bool {
+            match web.page {
+                Page::Opened(n) => self.n == n,
+                _ => self.kind == kind(web) && !matches!(self.page, Page::Opened(_)),
+            }
+        }
+
+        /// The view that a page opened, or a new one.
+        fn of(w: &Wanted, window: &Arc<Window>) -> Result<Self, String> {
+            let Page::Opened(n) = w.web.page else { return Self::new(w, window, None) };
+            let mine = |o: &Opened| o.within == window.id() && o.shown.n == n;
+            let it = OPENED.with_borrow_mut(|all| all.iter().position(mine).map(|i| all.remove(i).shown));
+            let mut it = it.ok_or("This window isn't there any more, or it was opened in another window of the app.")?;
+            it.id = w.id;
+            Ok(it)
+        }
+
+        /// A new view, or the one for a window that a page opens.
+        fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, String> {
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             let web = &w.web;
@@ -467,7 +546,7 @@ mod real {
                 unsure: Vec::new(),
                 loading: false,
                 #[cfg(target_os = "macos")]
-                held: web.through.is_some(),
+                held: web.through.is_some() && from.is_none(),
                 busy: false,
                 keeping: false,
                 #[cfg(target_os = "windows")]
@@ -475,19 +554,19 @@ mod real {
                 downloads: Vec::new(),
             };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
-            Self::make(w, window, n).inspect_err(|_| {
+            Self::make(w, window, n, from).inspect_err(|_| {
                 served().remove(&n.to_string());
                 DESKS.with_borrow_mut(|d| d.remove(&n));
             })
         }
 
         #[cfg(target_os = "macos")]
-        fn make(w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
-            Self::build(WebViewBuilder::new(), w, window, n)
+        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, String> {
+            Self::build(WebViewBuilder::new(), w, window, n, from)
         }
 
         #[cfg(not(target_os = "macos"))]
-        fn make(w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, String> {
             #[cfg(target_os = "linux")]
             linux::start(window)?;
             KEPT.with_borrow_mut(|kept| {
@@ -503,11 +582,29 @@ mod real {
                 let builder = WebViewBuilder::new_with_web_context(context);
                 // On Linux the views of a profile share this too, and it can be said only once.
                 let builder = if new && cfg!(target_os = "linux") { with_files(builder) } else { builder };
-                Self::build(builder, w, window, n)
+                Self::build(builder, w, window, n, from)
             })
         }
 
-        fn build(builder: WebViewBuilder<'_>, w: &Wanted, window: &Window, n: u64) -> Result<Self, String> {
+        fn build(
+            builder: WebViewBuilder<'_>,
+            w: &Wanted,
+            window: &Arc<Window>,
+            n: u64,
+            from: Option<NewWindowOpener>,
+        ) -> Result<Self, String> {
+            let opened = from.is_some();
+            #[cfg(target_os = "windows")]
+            let builder = match &from {
+                Some(from) => wry::WebViewBuilderExtWindows::with_environment(builder, from.environment.clone()),
+                None => builder,
+            };
+            #[cfg(target_os = "linux")]
+            let builder = match &from {
+                Some(from) => wry::WebViewBuilderExtUnix::with_related_view(builder, from.webview.clone()),
+                None => builder,
+            };
+            let around = window.clone();
             #[cfg(target_os = "windows")]
             let builder = {
                 use wry::WebViewBuilderExtWindows;
@@ -531,15 +628,7 @@ mod real {
                 .with_devtools(false)
                 .with_autoplay(false)
                 .with_navigation_handler(move |url| goes(n, url))
-                .with_new_window_req_handler(move |url, _| {
-                    #[cfg(target_os = "windows")]
-                    if at_desk(n, |d| d.pressed.pop_front()).flatten() != Some(true) {
-                        return NewWindowResponse::Deny;
-                    }
-                    // The page says that it is this address. The app decides what becomes of it.
-                    tell(n, WebEvent::Window(url));
-                    NewWindowResponse::Deny
-                })
+                .with_new_window_req_handler(move |url, what| open(n, url, what, &around))
                 .with_permission_handler(move |kind| {
                     let what = match kind {
                         PermissionKind::Camera => WebAsk::Camera,
@@ -607,6 +696,7 @@ mod real {
             let extensions = extended(&w.web);
             #[cfg(target_os = "macos")]
             let builder = match (&extensions, objc2::MainThreadMarker::new()) {
+                _ if let Some(from) = from => wry::WebViewBuilderExtMacos::with_webview_configuration(builder, from.target_configuration),
                 (Some(all), Some(main)) => wry::WebViewBuilderExtMacos::with_webview_configuration(builder, all.configuration(main)),
                 _ => builder,
             };
@@ -622,11 +712,25 @@ mod real {
             #[cfg(target_os = "macos")]
             if let Some(main) = objc2::MainThreadMarker::new() {
                 let before = move |frame| _ = at_desk(n, |d| d.frame = frame);
-                room.watch(main, before, move |url, why| unreachable(n, url, why_of(why)))?;
+                room.watch(
+                    main,
+                    before,
+                    move |url, why| unreachable(n, url, why_of(why)),
+                    move || {
+                        tell(n, WebEvent::Closed);
+                    },
+                )?;
             }
             #[cfg(target_os = "macos")]
-            if let Some(t) = &w.web.through {
-                go_through(&room, &w.web.profile, t, n)?;
+            match (&w.web.through, objc2::MainThreadMarker::new()) {
+                // It has the data of the page that opened it, and with that the proxy. It goes on at once.
+                (Some(_), Some(main)) if opened => room.close_ways_around(main, move |done| {
+                    if let Err(why) = done {
+                        tell(n, WebEvent::Failed(why));
+                    }
+                })?,
+                (Some(t), _) => go_through(&room, &w.web.profile, t, n)?,
+                _ => {}
             }
             #[cfg(target_os = "windows")]
             let steer = everglass_windows::Page::new(wry::WebViewExtWindows::webview(&view));
@@ -651,7 +755,13 @@ mod real {
                         None => tell(n, WebEvent::Loaded),
                     })
                 };
-                steer.watch(move |yes| _ = at_desk(n, |d| d.pressed.push_back(yes)), frame, ended, move || tell(n, WebEvent::Gone))?;
+                steer.watch(
+                    move |yes| _ = at_desk(n, |d| d.pressed.push_back(yes)),
+                    frame,
+                    ended,
+                    move || tell(n, WebEvent::Gone),
+                    move || tell(n, WebEvent::Closed),
+                )?;
             }
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
@@ -683,8 +793,8 @@ mod real {
                 waiting: VecDeque::new(),
                 placed: None,
                 visible: false,
-                begun: false,
-                extended: None,
+                begun: opened,
+                extended: opened.then(|| w.web.extensions.clone()),
                 there: false,
                 keyboard: (false, false),
             })
@@ -701,6 +811,7 @@ mod real {
         fn load(&self) {
             match &self.page {
                 Page::Url(url) => self.go(url),
+                Page::Opened(_) => {}
                 Page::Own(path) => {
                     at_desk(self.n, |d| (d.own, d.loading) = (false, true));
                     if let Err(e) = self.view.load_url(&format!("{OWN}{}", path.trim_start_matches('/'))) {
@@ -730,7 +841,12 @@ mod real {
         }
 
         fn become_like(&mut self, w: &Wanted) {
-            at_desk(self.n, |d| d.web = w.web.clone());
+            at_desk(self.n, |d| {
+                d.web = match w.web.page {
+                    Page::Opened(_) => w.web.clone().opened_by(&d.web),
+                    _ => w.web.clone(),
+                };
+            });
             if self.page != w.web.page {
                 self.page = w.web.page.clone();
                 if self.begun {
@@ -1510,6 +1626,8 @@ mod real {
                 super::unreachable(n, Some(url.to_owned()), Unreached::Certificate);
                 true
             });
+            // The web view crate destroys a page that closes itself. One that the app takes away has no desk any more by then.
+            gtk::prelude::WidgetExt::connect_destroy(page, move |_| super::tell(n, WebEvent::Closed));
             page.connect_web_process_terminated(move |_, _| super::tell(n, WebEvent::Gone));
             // The user's own certificates are never offered.
             page.connect_authenticate(|_, ask| {

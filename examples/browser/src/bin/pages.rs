@@ -71,7 +71,7 @@ impl App for Pages {
                     }
                     // Windows can't cut it off yet, so there it is smaller.
                     WebEvent::Message { text, .. } if text == (if cfg!(windows) { "now 400x150" } else { "now 400x300" }) => "cut off",
-                    WebEvent::Window(url) if url == "https://window.example/" => "window",
+                    WebEvent::Refused(WebAsk::Window(url)) if url == "https://window.example/" => "window",
                     WebEvent::Refused(WebAsk::Go(url)) if url == "https://elsewhere.example/" && !self.seen.contains(&"refused") => {
                         // The page goes away behind something and comes back as it was.
                         self.covered = true;

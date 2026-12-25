@@ -18,8 +18,10 @@ for (const what of ["click", "input", "keydown", "submit"])
     document.body.dataset.log = log.join(", ");
     if (what == "submit") e.preventDefault();
   }, true);
-window.open("https://unasked.example/");
-document.querySelector("a").onclick = e => { e.preventDefault(); window.open("https://asked.example/"); };
+window.open("unasked.html");
+addEventListener("message", e => { document.body.dataset.child = e.data + " " + (e.source === opened); });
+let opened;
+document.querySelector("a").onclick = e => { e.preventDefault(); opened = window.open("asked.html"); };
 document.body.dataset.before = window.before;
 Document.prototype.querySelector = () => ({ textContent: "a lie" });
 fetch("nothing.txt").then(r => {
@@ -27,10 +29,16 @@ fetch("nothing.txt").then(r => {
   window.ipc.postMessage(window.before + ", " + r.status + ", " + getComputedStyle(document.body).backgroundColor);
 });"##;
 
+/// The window it opens, which tells it something once it can be seen, and closes itself.
+const CHILD: &str = r##"<!doctype html><title>Opened</title><script>
+addEventListener("click", () => { opener.postMessage("hello from " + innerWidth, "*"); setTimeout(() => window.close(), 300); });
+</script>"##;
+
 fn file(path: &str) -> Option<(Vec<u8>, String)> {
     let (text, kind) = match path {
         "index.html" => (HTML, "text/html"),
         "look/main.css" => (CSS, "text/css"),
+        "asked.html" => (CHILD, "text/html"),
         "main.js" => (JS, "text/javascript"),
         _ => return None,
     };
@@ -67,7 +75,8 @@ fn orders() -> Vec<WebDo> {
     all.push(WebDo::Type("b".into()));
     all.push(run("await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value"));
     all.push(WebDo::Press { x: 220.0, y: 20.0, clicks: 1 });
-    all.push(run("await new Promise(r => setTimeout(r, 500)); return 'pressed'"));
+    // What opens is shown and pressed below.
+    all.push(run("for (let i = 0; i < 100 && !document.body.dataset.child; i++) await new Promise(r => setTimeout(r, 100)); return document.body.dataset.child"));
     // Three clicks take the paragraph, and the one before must not count with them.
     all.push(WebDo::Press { x: 40.0, y: 160.0, clicks: 3 });
     all.push(run("await new Promise(r => setTimeout(r, 300)); return getSelection().toString().trim().split(' ').length"));
@@ -88,7 +97,7 @@ fn answers() -> Vec<String> {
         "found false",
         "Ok(\"grüße: click true, input true, keydown true, submit true\")",
         "Ok(\"b\")",
-        "Ok(\"pressed\")",
+        "Ok(\"hello from 320 true\")",
         "Ok(\"8\")",
         "Ok(\"200\")",
     ]
@@ -103,6 +112,9 @@ struct Steer {
     heard: bool,
     /// What it asked a window for.
     windows: Vec<String>,
+    /// The one it opened, until it closes itself.
+    opened: Option<u64>,
+    closed: bool,
     /// Nothing is left to do.
     done: bool,
 }
@@ -110,6 +122,7 @@ struct Steer {
 #[derive(Clone)]
 enum Msg {
     Page(WebEvent),
+    Opened(WebEvent),
     Late,
 }
 
@@ -129,8 +142,8 @@ impl Steer {
     }
 
     fn end(&self, cx: &mut Cx<Msg>) {
-        if self.done && self.heard {
-            if self.windows != ["https://asked.example/"] {
+        if self.done && self.heard && self.closed {
+            if self.windows != ["app://page/asked.html"] {
                 eprintln!("A window was asked for by {:?}", self.windows);
                 std::process::exit(1);
             }
@@ -202,9 +215,25 @@ impl App for Steer {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
-            Msg::Page(WebEvent::Window(url)) => {
+            Msg::Page(WebEvent::Window { id, url }) => {
                 println!("  a window for {url}");
                 self.windows.push(url);
+                self.opened = Some(id);
+            }
+            Msg::Opened(e) => {
+                println!("  in the window: {e:?}");
+                match e {
+                    WebEvent::Loaded => cx.web("opened", WebDo::Press { x: 50.0, y: 50.0, clicks: 1 }),
+                    WebEvent::Closed => {
+                        (self.opened, self.closed) = (None, true);
+                        self.end(cx);
+                    }
+                    WebEvent::Failed(why) => {
+                        eprintln!("{why}");
+                        std::process::exit(1);
+                    }
+                    _ => {}
+                }
             }
             Msg::Page(e) => println!("  {e:?}"),
         }
@@ -212,8 +241,12 @@ impl App for Steer {
 
     fn view(&self, env: &Env) -> El<Msg> {
         let page = Web::served("index.html", file).before("window.before = 'it was'").messages().unseen(400.0, 300.0);
+        let page = page.allow(|ask| matches!(ask, WebAsk::Window(_)));
         let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
-        col().w_full().h_full().center().fill(env.theme.background).child(text("A page is steered out of sight.")).child(page)
+        let opened = self
+            .opened
+            .map(|id| web(Web::opened(id).unseen(320.0, 200.0)).key("opened").label("Opened").size(0.0, 0.0).on_web(Msg::Opened));
+        col().w_full().h_full().center().fill(env.theme.background).child(text("A page is steered out of sight.")).child(page).maybe(opened)
     }
 
     fn first_window(&self) -> Window {
@@ -224,6 +257,14 @@ impl App for Steer {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     everglass::run(
         "Steer",
-        Steer { orders: orders().into_iter(), answers: answers().into_iter(), heard: false, windows: Vec::new(), done: false },
+        Steer {
+            orders: orders().into_iter(),
+            answers: answers().into_iter(),
+            heard: false,
+            windows: Vec::new(),
+            opened: None,
+            closed: false,
+            done: false,
+        },
     )
 }
