@@ -14,6 +14,7 @@ For AI agents and people changing this repository.
 - Say of another framework only what its own pages say, with the date, and never that it lacks something unless they say so.
 - Always keep the README and everything in `docs/` up to date, in the same change as the code. The README claims only what was checked.
 - No `unsafe`: the workspace forbids it. There are two exceptions, for calls that safe Rust can't make: `everglass-macos`, and `everglass-windows` for what web pages need of WebView2 and nothing else. Keep them tiny, and say above each use why it is sound. Any other use needs the maintainer's yes first.
+- Allowed since 2026-12-25 by the maintainer, for the picture of another program from shared graphics memory and nothing else: IOSurface, Metal and the mach port in `everglass-macos`; the shared D3D handle in `everglass-windows`; the dmabuf through Vulkan in a small crate for Linux that has nothing else in it. Check every size, format and handle before it is used. Plain pixels stay for where sharing isn't possible.
 - The repository is meant for the public: no names, paths, addresses, keys or private matters in files or commits, and no lines that advertise an AI product.
 - Write plainly, in short sentences, without em dashes.
 
