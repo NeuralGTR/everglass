@@ -293,7 +293,7 @@ An extension gets everything its manifest asks for, and may then read and change
 | Windows | With WebView2's own. The same is tried |
 | Linux | WebKitGTK has none for apps. Each is answered with an error, and the page is shown without |
 
-With `Web::through` on macOS, what the pages of an extension ask for goes through the proxy too. Its background gets nothing from the web there: in our trial what it asked for never came to the proxy, nor past it. On Windows its own pages can make calls past it, and nothing the browser offers stops them. So a profile that goes through a proxy has no extensions there: each is answered with an error, and those the profile already had don't run. The same trial as for pages covers this.
+With `Web::through` on macOS, what the pages of an extension ask for goes through the proxy too. Its background would reach this computer and its network past the proxy, and nothing the system offers stops that. So an extension with a background isn't there: it is answered with an error, and the others are. On Windows its own pages can make calls past it, and nothing the browser offers stops them. So a profile that goes through a proxy has no extensions there: each is answered with an error, and those the profile already had don't run. The same trial as for pages covers this.
 
 [`examples/browser/src/bin/extended.rs`](../../examples/browser/src/bin/extended.rs) tries it, and CI runs it on each system.
 

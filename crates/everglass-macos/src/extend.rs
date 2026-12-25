@@ -193,9 +193,14 @@ impl Extensions {
 
     /// Has the extensions in these folders and no others. Those with false are looked at, but don't run. An extension gets
     /// everything its manifest asks for. `then` is called once.
-    pub fn set(self: &Rc<Self>, main: MainThreadMarker, folders: Vec<(PathBuf, bool)>, then: impl FnOnce(Became) + 'static) {
+    ///
+    /// With `proxy`, one that has a background isn't there: macOS lets that reach this computer and its network past the
+    /// proxy, and the rules that stop pages don't hold for it.
+    pub fn set(self: &Rc<Self>, main: MainThreadMarker, folders: Vec<(PathBuf, bool)>, proxy: bool, then: impl FnOnce(Became) + 'static) {
         self.on.borrow_mut().retain(|folder, (_, context)| {
-            let stays = folders.iter().any(|(f, on)| *on && f == folder);
+            // SAFETY: On the main thread. This reads what the manifest of an extension says that is there.
+            let past = proxy && unsafe { context.webExtension().hasBackgroundContent() };
+            let stays = !past && folders.iter().any(|(f, on)| *on && f == folder);
             if !stays {
                 // SAFETY: On the main thread. What isn't there any more gives an error, and is gone all the same.
                 _ = unsafe { self.all.unloadExtensionContext_error(context) };
@@ -225,7 +230,7 @@ impl Extensions {
             let read = RcBlock::new(move |it: *mut WKWebExtension, error: *mut NSError| {
                 // SAFETY: The system hands over an extension or an error, which live as long as the call, on the main thread.
                 let what = unsafe { it.as_ref() }.ok_or_else(|| crate::page::why(error));
-                became.borrow_mut()[i] = what.and_then(|it| own.add(&at, it, on));
+                became.borrow_mut()[i] = what.and_then(|it| own.add(&at, it, on, proxy));
                 one();
             });
             let folder = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&folder.to_string_lossy()), true);
@@ -235,9 +240,12 @@ impl Extensions {
         one();
     }
 
-    fn add(&self, folder: &Path, it: &WKWebExtension, on: bool) -> Result<String, String> {
+    fn add(&self, folder: &Path, it: &WKWebExtension, on: bool, proxy: bool) -> Result<String, String> {
         // SAFETY: On the main thread. These read what the manifest says.
-        let name = unsafe { it.displayName() }.map(|n| n.to_string()).unwrap_or_default();
+        let (name, back) = unsafe { (it.displayName().map(|n| n.to_string()).unwrap_or_default(), it.hasBackgroundContent()) };
+        if proxy && back {
+            return Err(format!("macOS lets the background of {name} past the proxy, so it can't be there."));
+        }
         // Another view may have asked for the same one meanwhile.
         if !on || self.on.borrow().contains_key(folder) {
             return Ok(name);

@@ -11,6 +11,8 @@
 - **A delay that begins when a web page did something**, such as `cx.after`, takes as long as it says. In a window where nothing had happened for a while, it was too short.
 - **Long lists whose rows have buttons that wait for the pointer** are read out, pressed and tried in tests in a time that grows with their length, not with its square.
 - **A press that an agent makes in a web page on Linux** counts as a person's for all that needs one, such as asking to send notifications.
+- **A browser extension with a background** no longer runs in a profile that goes through a proxy on macOS. Its background could reach this computer and its network past the proxy.
+- **A computer without a graphics card** gets its windows drawn by the processor. On Windows a whole frame took over a second there, and closing a window waited for the last ones.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. See [the guide](docs/guide/web.md#through-a-proxy).
 - **Cookies for a web page**: `WebDo::Cookies` puts them into the profile of a view, and `WebDo::Clear` clears that. Their values are left out of `Debug`. See [the guide](docs/guide/web.md#cookies).
 - **Browser extensions** for web pages, `Web::extensions`, on Windows and on macOS 15.4 and later. Linux says that it has none. See [the guide](docs/guide/web.md#extensions).

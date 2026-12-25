@@ -76,27 +76,37 @@ const OWN_WAYS: &str = r#"{
 }
 "#;
 
-/// An extension that tries all of it.
-fn extension(folder: &Path, trap: u16) -> std::io::Result<()> {
+/// An extension that tries all of it, from a page of its own and maybe from a background.
+fn extension(folder: &Path, trap: u16, back: bool) -> std::io::Result<()> {
     let ways = |who: &str| -> String {
         let all = places().into_iter().enumerate();
         all.map(|(n, p)| OWN_WAYS.replace("AT", &format!("{p}:{trap}")).replace("WHO", who).replace("-N", &format!("-{n}"))).collect()
     };
     std::fs::create_dir_all(folder)?;
     let manifest = r#"{"manifest_version": 3, "name": "Ways", "version": "1.0", "description": "Looks for ways.",
-"host_permissions": ["<all_urls>"], "background": {"service_worker": "back.js"},
+"host_permissions": ["<all_urls>"], BACK
 "web_accessible_resources": [{"resources": ["page.html"], "matches": ["<all_urls>"]}],
 "content_scripts": [{"matches": ["<all_urls>"], "js": ["add.js"]}]}"#;
     let add = "const f = document.createElement('iframe');
 f.src = (globalThis.browser ?? chrome).runtime.getURL('page.html');
 document.body.append(f);";
+    let manifest = manifest.replace("BACK", if back { r#""background": {"service_worker": "back.js"},"# } else { "" });
     std::fs::write(folder.join("manifest.json"), manifest)?;
     std::fs::write(folder.join("add.js"), add)?;
     std::fs::write(folder.join("page.html"), "<script src=\"page.js\"></script>")?;
-    std::fs::write(folder.join("page.js"), ways("page"))?;
+    // A page could try to get itself a background.
+    let more = "navigator.serviceWorker?.register('back.js').catch(() => {});\ntry { new Worker('back.js'); } catch (e) {}";
+    std::fs::write(folder.join("page.js"), format!("{}\n{more}", ways("page")))?;
     // More than once, for a background that begins before the proxy is ready.
-    let back = format!("const go = () => {{ {} }};\ngo(); setTimeout(go, 2000); setTimeout(go, 4000);", ways("back"));
+    // Without a WebSocket: on macOS a background stops for good at one, and then what else it would do isn't seen.
+    let ways: String = ways("back").lines().filter(|l| !l.contains("WebSocket")).map(|l| format!("{l}\n")).collect();
+    let back = format!("const go = () => {{ {ways} }};\ngo(); setTimeout(go, 2000); setTimeout(go, 4000);");
     std::fs::write(folder.join("back.js"), back)
+}
+
+/// The one with a background and the one without.
+fn both(folder: &Path) -> [Extension; 2] {
+    ["back", "page"].map(|f| Extension::new(folder.join(f)))
 }
 
 /// What has to come to the proxy at least, for each address that the system gives it.
@@ -300,7 +310,7 @@ impl Page {
             return Some("The window that the page opened never asked for anything".into());
         }
         let own: &[&str] = match self.round {
-            // Only macOS has extensions behind a proxy. Their background may not get anywhere there, but never past the proxy.
+            // Only macOS has extensions behind a proxy, and only those without a background.
             1 if cfg!(target_os = "macos") => &["own-page"],
             1 => &["served"],
             _ => &[],
@@ -399,9 +409,9 @@ impl App for Page {
                     cx.web("page", WebDo::Press { x: 30.0, y: 30.0, clicks: 1 });
                 }
                 if let WebEvent::Extensions(became) = &e
-                    && became.iter().any(Result::is_ok) != cfg!(target_os = "macos")
+                    && became.iter().map(Result::is_ok).collect::<Vec<_>>() != [false, cfg!(target_os = "macos")]
                 {
-                    self.end(Err("Extensions behind a proxy are for macOS alone".into()), cx);
+                    self.end(Err("Behind a proxy there are only extensions without a background, on macOS".into()), cx);
                 }
                 if self.round < 2 && matches!(e, WebEvent::Unreachable { .. }) {
                     self.end(Err("The right password was enough, but the app was told otherwise".into()), cx);
@@ -423,7 +433,7 @@ impl App for Page {
             .through(through)
             .unseen(400.0, 300.0)
             .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_) | WebAsk::Window(_)));
-        let page = if self.round == 1 { page.profile("through").extensions([Extension::new(&self.folder)]) } else { page };
+        let page = if self.round == 1 { page.profile("through").extensions(both(&self.folder)) } else { page };
         let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
         col().w_full().h_full().center().fill(env.theme.background).child(text("A page looks for a way past a proxy.")).child(page)
     }
@@ -450,7 +460,7 @@ impl App for Before {
     }
 
     fn view(&self, _: &Env) -> El<WebEvent> {
-        let page = Web::url("about:blank").unseen(400.0, 300.0).profile("through").extensions([Extension::new(&self.0)]);
+        let page = Web::url("about:blank").unseen(400.0, 300.0).profile("through").extensions(both(&self.0));
         col().child(web(page).key("page").label("Page").size(0.0, 0.0).on_web(|e| e))
     }
 }
@@ -463,7 +473,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (port, trap) = open(&notes)?;
     println!("The proxy is at {port}, what nothing may reach at {trap}.");
     let folder = std::env::temp_dir().join(format!("everglass-through-{}", std::process::id()));
-    extension(&folder, trap)?;
+    extension(&folder.join("back"), trap, true)?;
+    extension(&folder.join("page"), trap, false)?;
     if cfg!(windows) {
         let had = std::process::Command::new(std::env::current_exe()?).arg("before").arg(&folder).status()?;
         if !had.success() {

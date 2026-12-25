@@ -1509,7 +1509,9 @@ mod real {
             then(refused("The web view of Linux has no extensions."));
             #[cfg(target_os = "macos")]
             match (&self.extensions, objc2::MainThreadMarker::new()) {
-                (Some(own), Some(main)) => own.set(main, all.into_iter().map(|e| (e.folder, e.on)).collect(), then),
+                (Some(own), Some(main)) => {
+                    own.set(main, all.into_iter().map(|e| (e.folder, e.on)).collect(), self.kind.4.is_some(), then);
+                }
                 _ => then(refused("Extensions need macOS 15.4 or newer.")),
             }
             #[cfg(target_os = "windows")]
