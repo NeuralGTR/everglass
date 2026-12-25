@@ -20,6 +20,8 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] **Web pages that remember** in a folder that the app chooses, but for macOS, which lets no app choose; and being told when a profile can't be kept.
 - [x] **Browser extensions** in a kept profile, on Windows and on macOS 15.4 and later. Linux has none.
 - [ ] **The buttons and popups of extensions**.
+- [ ] **The boxes of a web page**, `alert`, `confirm` and `prompt`, shown by the app.
+- [ ] **`hover_color`**, the colour of a text while the pointer is over it, beside `hover_fill`.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.

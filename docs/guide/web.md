@@ -76,6 +76,8 @@ A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, u
 
 `allow` is asked while the page waits, so it only looks at what the view already knows.
 
+A page can't hold the app up either. `alert`, `confirm` and `prompt` show nothing: `confirm` is always no, and `prompt` gives nothing back. A page can't ask whether it may be left. An address for another app, such as `mailto:`, is asked about as `WebAsk::Go`, and nothing opens it by itself. [`examples/browser/src/bin/dialogs.rs`](../../examples/browser/src/bin/dialogs.rs) tries this, and CI runs it on each system.
+
 ### Asking the user first
 
 `later` says what may wait for an answer: downloads and permissions. A page that goes somewhere can't wait. What `allow` already allows isn't asked about, and what neither accepts is refused.
