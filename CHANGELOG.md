@@ -5,6 +5,8 @@
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees. See [the guide](docs/guide/web.md).
 - **Why a page can't be reached**, `WebEvent::Unreachable`, and `WebEvent::Gone` when its process ends. Frames in a page are asked about apart, with `WebAsk::Frame`: an app that allowed them with `WebAsk::Go` has to allow that too.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. See [the guide](docs/guide/web.md#through-a-proxy).
+- **Cookies for a web page**: `WebDo::Cookies` puts them into the profile of a view, and `WebDo::Clear` clears that. Their values are left out of `Debug`. See [the guide](docs/guide/web.md#cookies).
+- **Browser extensions** for web pages, `Web::extensions`, on Windows and on macOS 15.4 and later. Linux says that it has none. See [the guide](docs/guide/web.md#extensions).
 - **Web pages on Wayland** through XWayland, when the app asks for X11 with `App::prefers_x11`.
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes what the app plays out of what it hears; and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).
 - **Where the user is**, asked once, with the feature `location`: `cx.locate`, the step `locate`, and `location` for `everglass bundle`. See [the guide](docs/guide/desktop.md#where-the-user-is).

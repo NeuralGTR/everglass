@@ -1,6 +1,7 @@
 //! Web pages inside a window, in the system's own web view. The core only knows where a page is and what the app lets it do:
 //! what is on the page is drawn by the system, and seen in windows alone.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -39,6 +40,29 @@ pub struct Web {
     pub served: Option<Serve>,
     /// How large the page is while there is no place for it on screen.
     pub unseen: Option<Size>,
+    /// The extensions of its profile.
+    pub extensions: Option<Vec<Extension>>,
+}
+
+/// A browser extension, for [`Web::extensions`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extension {
+    /// The folder with its `manifest.json`.
+    pub folder: PathBuf,
+    /// Whether it runs.
+    pub on: bool,
+}
+
+impl Extension {
+    /// The extension in this folder.
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into(), on: true }
+    }
+    /// It stays, with what it keeps, but doesn't run.
+    pub fn off(mut self) -> Self {
+        self.on = false;
+        self
+    }
 }
 
 /// An HTTP proxy for [`Web::through`].
@@ -145,7 +169,7 @@ pub enum WebEvent {
         /// Where it came from.
         from: String,
         /// Where it is now.
-        to: std::path::PathBuf,
+        to: PathBuf,
         /// Whether all of it is there.
         worked: bool,
     },
@@ -171,6 +195,23 @@ pub enum WebEvent {
         any: bool,
         /// How often, where the system counts.
         matches: Option<u32>,
+    },
+    /// What became of each of [`Web::extensions`], in their order: the name of the extension, or why it isn't there. Also on a
+    /// system that has none.
+    Extensions(Vec<Result<String, String>>),
+    /// The cookies of [`WebDo::Cookies`] are in the profile.
+    Cookies {
+        /// The number it was given.
+        id: u64,
+        /// Which of them were refused, counted from 0.
+        refused: Vec<usize>,
+    },
+    /// The profile is empty, for [`WebDo::Clear`], or why it isn't.
+    Cleared {
+        /// The number it was given.
+        id: u64,
+        /// What went wrong, if anything.
+        done: Result<(), String>,
     },
     /// The page can't be shown, and why, or it can't do what it was told. Also where there are no web views.
     Failed(String),
@@ -260,6 +301,78 @@ pub enum WebDo {
     Mute(bool),
     /// Copies, pastes and so on in the page. Its keys and the menus do this by themselves.
     Edit(Does),
+    /// Puts cookies into the profile of this view, for every view that has it. What the view is told next waits until they are
+    /// there, so a [`WebDo::Go`] after it already has them. The answer is [`WebEvent::Cookies`].
+    Cookies {
+        /// Any number, to know the answer by.
+        id: u64,
+        /// The cookies.
+        cookies: Vec<Cookie>,
+    },
+    /// Forgets all that the profile of this view keeps: cookies, storage, caches, workers. A page that is open goes on with what
+    /// it has in its hands, so load it again. What the view is told next waits. The answer is [`WebEvent::Cleared`].
+    Clear(u64),
+}
+
+/// A cookie, for [`WebDo::Cookies`]. Its value is a secret: `Debug` doesn't write it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Cookie {
+    /// The name of the website's computer, such as `www.example.com`.
+    pub site: String,
+    /// Also for every name that ends in this one.
+    pub below: bool,
+    /// Its name.
+    pub name: String,
+    /// Its value.
+    pub value: String,
+    /// The part of the website it is for.
+    pub path: String,
+    /// Only over connections that are encrypted.
+    pub secure: bool,
+    /// Scripts in the page don't see it.
+    pub hidden: bool,
+    /// Whether it goes along when another website leads to this one. Without it the web view decides.
+    pub across: Option<Across>,
+    /// When it ends, in seconds since 1970. Without it, it ends with the program.
+    pub until: Option<u64>,
+}
+
+/// When a cookie goes along with what another website asks for. `SameSite` in the words of the web.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Across {
+    /// Always. Only for a cookie that is `secure`.
+    Always,
+    /// When the user follows a link.
+    Links,
+    /// Never.
+    Never,
+}
+
+impl Cookie {
+    /// A cookie for all of this website, only over encrypted connections, that ends with the program.
+    pub fn new(site: impl Into<String>, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let (site, name, value) = (site.into(), name.into(), value.into());
+        Self { site, below: false, name, value, path: "/".into(), secure: true, hidden: false, across: None, until: None }
+    }
+
+    /// Whether it can be one: a web view would take some of the others for something else.
+    pub fn fits(&self) -> bool {
+        let clean = |s: &str| !s.contains(|c: char| c == ';' || c.is_control());
+        let site = !self.site.is_empty() && !self.site.starts_with('.') && !self.site.contains(['/', ':', '@', ',', ' ']);
+        let name = !self.name.is_empty() && !self.name.contains(['=', ' ']);
+        let across = self.secure || self.across != Some(Across::Always);
+        site && name
+            && across
+            && self.path.starts_with('/')
+            && [&self.site, &self.name, &self.value, &self.path].into_iter().all(|s| clean(s))
+    }
+}
+
+impl std::fmt::Debug for Cookie {
+    /// Without the value, which would end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Cookie({:?} for {:?})", self.name, self.site)
+    }
 }
 
 /// A web view that should be on screen, for whoever shows it.
@@ -296,7 +409,17 @@ impl Web {
         Self { served: Some(Arc::new(file)), ..Self::new(Page::Own(first.into())) }
     }
     fn new(page: Page) -> Self {
-        Self { page, profile: Profile::Throwaway, messages: false, allow: None, before: None, through: None, served: None, unseen: None }
+        Self {
+            page,
+            profile: Profile::Throwaway,
+            messages: false,
+            allow: None,
+            before: None,
+            through: None,
+            served: None,
+            unseen: None,
+            extensions: None,
+        }
     }
     /// Runs a script in the page before anything of its own does, each time one is loaded. The page can see it. Another
     /// script makes another view.
@@ -319,6 +442,14 @@ impl Web {
     /// Keeps cookies and data on disk, under this name.
     pub fn profile(mut self, name: impl Into<String>) -> Self {
         self.profile = Profile::Named(name.into());
+        self
+    }
+    /// The browser extensions of the profile, which has to have a name. There are no others: one that is left out is removed. The
+    /// answer is [`WebEvent::Extensions`], and nothing is loaded before that. An extension gets everything its manifest asks for,
+    /// and may see and change all that the user does on websites, so ask the user first. Views with the same profile have to
+    /// give the same ones.
+    pub fn extensions(mut self, all: impl IntoIterator<Item = Extension>) -> Self {
+        self.extensions = Some(all.into_iter().collect());
         self
     }
     /// Lets the page and the app send each other text. Frames in the page can send too.
@@ -348,6 +479,25 @@ impl<M> Cx<M> {
 fn a_password_is_never_written_down() {
     let proxy = Through::new("127.0.0.1", 8080).sign_in("someone", "a secret");
     assert_eq!(format!("{proxy:?}"), "127.0.0.1:8080 with a password");
+}
+
+#[test]
+fn the_value_of_a_cookie_is_never_written_down() {
+    let cookie = Cookie::new("example.com", "session", "a secret");
+    let told = WebDo::Cookies { id: 1, cookies: vec![cookie.clone()] };
+    assert_eq!(format!("{told:?}"), "Cookies { id: 1, cookies: [Cookie(\"session\" for \"example.com\")] }");
+    assert!(cookie.fits());
+    let wrong = [
+        Cookie { value: "a; Domain=other.example".into(), ..cookie.clone() },
+        Cookie { name: "a=b".into(), ..cookie.clone() },
+        Cookie { name: String::new(), ..cookie.clone() },
+        Cookie { site: "https://example.com".into(), ..cookie.clone() },
+        Cookie { site: ".example.com".into(), ..cookie.clone() },
+        Cookie { path: "part".into(), ..cookie.clone() },
+        Cookie { value: "a\nb".into(), ..cookie.clone() },
+        Cookie { secure: false, across: Some(Across::Always), ..cookie },
+    ];
+    assert!(wrong.iter().all(|c| !c.fits()));
 }
 
 /// What a key does to a text.

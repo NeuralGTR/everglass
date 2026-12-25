@@ -74,7 +74,7 @@ pub use spell::{SpellAsk, spelled_words};
 pub use text::find_fonts;
 pub use theme::{Theme, contrast, over};
 pub use video::{Video, VideoEvent, VideoSource};
-pub use web::{Allow, Page, Profile, Serve, Through, Unreached, Web, WebAsk, WebAt, WebDo, WebEvent, WebView};
+pub use web::{Across, Allow, Cookie, Extension, Page, Profile, Serve, Through, Unreached, Web, WebAsk, WebAt, WebDo, WebEvent, WebView};
 #[cfg(feature = "languages")]
 pub use words::{Put, Say, Translations};
 

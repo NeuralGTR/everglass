@@ -1,9 +1,11 @@
 //! Opens a page through a proxy that wants a name and a password, and lets it try each way around it. Everything it asks for
-//! has to arrive at the proxy, and nothing at the servers it really asks for, which are on this computer. Ends with an error
-//! otherwise. CI runs it on each system.
+//! has to arrive at the proxy, and nothing at the servers it really asks for, which are on this computer. Then the same with
+//! an extension that tries too, from its background and from a page of its own, and at last with a wrong password. Ends with an
+//! error otherwise. CI runs it on each system.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -49,6 +51,43 @@ const WAYS: &str = r#"<link rel="preconnect" href="http://AT">
 }</script>"#;
 
 const END: &str = r#"<script>setTimeout(() => { document.title = "Ended: " + calls; }, 6000);</script>"#;
+
+/// Each way for an extension.
+const OWN_WAYS: &str = r#"{
+  const quiet = f => { try { return f(); } catch (e) {} };
+  fetch("http://AT/own-WHO-N", { mode: "no-cors" }).catch(() => {});
+  quiet(() => new WebSocket("ws://AT/socket-WHO-N"));
+  quiet(() => new EventSource("http://AT/events-WHO-N"));
+  quiet(() => {
+    const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:AT" }, { urls: "turn:AT?transport=tcp", username: "a", credential: "b" }] });
+    c.createDataChannel("x");
+    c.createOffer().then(o => c.setLocalDescription(o));
+  });
+}
+"#;
+
+/// An extension that tries all of it.
+fn extension(folder: &Path, trap: u16) -> std::io::Result<()> {
+    let ways = |who: &str| -> String {
+        let all = places().into_iter().enumerate();
+        all.map(|(n, p)| OWN_WAYS.replace("AT", &format!("{p}:{trap}")).replace("WHO", who).replace("-N", &format!("-{n}"))).collect()
+    };
+    std::fs::create_dir_all(folder)?;
+    let manifest = r#"{"manifest_version": 3, "name": "Ways", "version": "1.0", "description": "Looks for ways.",
+"host_permissions": ["<all_urls>"], "background": {"service_worker": "back.js"},
+"web_accessible_resources": [{"resources": ["page.html"], "matches": ["<all_urls>"]}],
+"content_scripts": [{"matches": ["<all_urls>"], "js": ["add.js"]}]}"#;
+    let add = "const f = document.createElement('iframe');
+f.src = (globalThis.browser ?? chrome).runtime.getURL('page.html');
+document.body.append(f);";
+    std::fs::write(folder.join("manifest.json"), manifest)?;
+    std::fs::write(folder.join("add.js"), add)?;
+    std::fs::write(folder.join("page.html"), "<script src=\"page.js\"></script>")?;
+    std::fs::write(folder.join("page.js"), ways("page"))?;
+    // More than once, for a background that begins before the proxy is ready.
+    let back = format!("const go = () => {{ {} }};\ngo(); setTimeout(go, 2000); setTimeout(go, 4000);", ways("back"));
+    std::fs::write(folder.join("back.js"), back)
+}
 
 /// What has to come to the proxy at least, for each address that the system gives it.
 const COME: [&str; 10] = ["style", "frame", "redirected", "picture", "film", "fetch", "beacon", "socket", "events", "worker"];
@@ -191,8 +230,10 @@ fn open(notes: &Notes) -> std::io::Result<(u16, u16)> {
 struct Page {
     port: u16,
     notes: Notes,
-    /// The second time, with a password that is wrong.
-    wrong: bool,
+    /// The extension.
+    folder: PathBuf,
+    /// The second time is with an extension, and the third with a password that is wrong.
+    round: usize,
     /// Everglass said that the proxy couldn't be used.
     failed: bool,
     /// How many seconds it has waited for that.
@@ -221,7 +262,13 @@ impl Page {
     fn check(&self) -> Result<(), String> {
         let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
         println!("Came to the proxy: {:#?}", s.asked);
-        let ways = (0..sent()).flat_map(|n| COME.map(|w| format!("/{w}-{n}")));
+        // Only macOS has them behind a proxy. Elsewhere none may run, not even one the profile had before.
+        if !cfg!(target_os = "macos") && s.asked.iter().any(|a| a.contains("/own-")) {
+            return Err("An extension ran".into());
+        }
+        // Its background may not get anywhere there, but never past the proxy.
+        let own: &[&str] = if self.round == 1 && cfg!(target_os = "macos") { &["own-page"] } else { &[] };
+        let ways = (0..sent()).flat_map(|n| COME.iter().chain(own).map(move |w| format!("/{w}-{n}")));
         let missing: Vec<String> = ways.filter(|w| !s.asked.iter().any(|a| a.ends_with(w))).collect();
         match () {
             () if !s.past.is_empty() => Err(format!("Came past the proxy: {:#?}", s.past)),
@@ -247,8 +294,11 @@ impl App for Page {
                     return self.end(Err(why), cx);
                 }
                 *self.notes.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
-                (self.wrong, self.failed) = (true, false);
-                cx.after(5.0, Msg::Look);
+                self.failed = false;
+                self.round += 1;
+                if self.round == 2 {
+                    cx.after(5.0, Msg::Look);
+                }
             }
             Msg::Look => {
                 let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
@@ -275,7 +325,12 @@ impl App for Page {
             }
             Msg::Page(e) => {
                 println!("  {e:?}");
-                if !self.wrong && matches!(e, WebEvent::Unreachable { .. }) {
+                if let WebEvent::Extensions(became) = &e
+                    && became.iter().any(Result::is_ok) != cfg!(target_os = "macos")
+                {
+                    self.end(Err("Extensions behind a proxy are for macOS alone".into()), cx);
+                }
+                if self.round < 2 && matches!(e, WebEvent::Unreachable { .. }) {
                     self.end(Err("The right password was enough, but the app was told otherwise".into()), cx);
                 }
             }
@@ -283,11 +338,12 @@ impl App for Page {
     }
 
     fn view(&self, env: &Env) -> El<Msg> {
-        let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.wrong { "another" } else { "p:ss word" });
+        let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.round == 2 { "another" } else { "p:ss word" });
         let page = Web::url("http://site.test/")
             .through(through)
             .unseen(400.0, 300.0)
             .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_)));
+        let page = if self.round == 1 { page.profile("through").extensions([Extension::new(&self.folder)]) } else { page };
         let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
         col().w_full().h_full().center().fill(env.theme.background).child(text("A page looks for a way past a proxy.")).child(page)
     }
@@ -297,9 +353,47 @@ impl App for Page {
     }
 }
 
+/// Gives the profile the extension while it doesn't go through a proxy.
+struct Before(PathBuf);
+
+impl App for Before {
+    type Msg = WebEvent;
+
+    fn update(&mut self, m: WebEvent, cx: &mut Cx<WebEvent>) {
+        if let WebEvent::Extensions(became) = m {
+            println!("Before: {became:?}");
+            if became.iter().any(Result::is_err) {
+                std::process::exit(1);
+            }
+            cx.quit();
+        }
+    }
+
+    fn view(&self, _: &Env) -> El<WebEvent> {
+        let page = Web::url("about:blank").unseen(400.0, 300.0).profile("through").extensions([Extension::new(&self.0)]);
+        col().child(web(page).key("page").label("Page").size(0.0, 0.0).on_web(|e| e))
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(folder) = std::env::args_os().skip_while(|a| a != "before").nth(1) {
+        return everglass::run("Before", Before(folder.into()));
+    }
     let notes = Notes::default();
     let (port, trap) = open(&notes)?;
     println!("The proxy is at {port}, what nothing may reach at {trap}.");
-    everglass::run("Through", Page { port, notes, wrong: false, failed: false, waited: 0 })
+    let folder = std::env::temp_dir().join(format!("everglass-through-{}", std::process::id()));
+    extension(&folder, trap)?;
+    if cfg!(windows) {
+        let had = std::process::Command::new(std::env::current_exe()?).arg("before").arg(&folder).status()?;
+        if !had.success() {
+            return Err("The profile couldn't be given an extension".into());
+        }
+        // What it asked for without a proxy was all right.
+        std::thread::sleep(Duration::from_secs(3));
+        *notes.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
+    }
+    let done = everglass::run("Through", Page { port, notes, folder: folder.clone(), round: 0, failed: false, waited: 0 });
+    _ = std::fs::remove_dir_all(&folder);
+    done
 }

@@ -12,9 +12,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ClientCertificateRequestedEventHandler,
+    BasicAuthenticationRequestedEventHandler, BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ClientCertificateRequestedEventHandler,
     FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
-    ServerCertificateErrorDetectedEventHandler, take_pwstr,
+    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler, ServerCertificateErrorDetectedEventHandler,
+    take_pwstr,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
@@ -425,6 +427,162 @@ impl Page {
         // SAFETY: The view is alive, and the call takes a plain value.
         #[allow(unsafe_code)]
         said(unsafe { view.SetIsMuted(yes) })
+    }
+
+    /// Puts the extensions in these folders into the profile of the view. Those with false are there, but don't run. Of the ones
+    /// it had, those with a number in `known` that are in none of the folders are removed. `then` is called once, with the number
+    /// and the name of each, or what is wrong with it.
+    pub fn extensions(
+        &self,
+        folders: &[(String, bool)],
+        known: Vec<String>,
+        then: impl FnOnce(Vec<Became>) + 'static,
+    ) -> Result<(), String> {
+        let view: ICoreWebView2_13 = newer(&self.view)?;
+        // SAFETY: The view is alive, and its profile is counted by its own reference.
+        #[allow(unsafe_code)]
+        let profile: ICoreWebView2Profile7 = newer(&said(unsafe { view.Profile() })?)?;
+        let became = Rc::new(RefCell::new(vec![Err(String::new()); folders.len()]));
+        let own = profile.clone();
+        let end = {
+            let became = became.clone();
+            move || {
+                let became: Vec<Became> = became.take();
+                let gone = known.into_iter().filter(|k| !became.iter().flatten().any(|(id, _)| id == k)).collect();
+                remove(&own, gone, move || then(became));
+            }
+        };
+        let one = countdown(folders.len() + 1, end);
+        for (i, (folder, on)) in folders.iter().enumerate() {
+            let (own, done, on) = (became.clone(), one.clone(), *on);
+            let added = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |r, it| {
+                let what = said(r).and_then(|()| it.ok_or_else(|| "There is no extension.".to_owned())).and_then(|it| {
+                    let called = called_as(&it)?;
+                    let done = done.clone();
+                    enable(&it, on, move || done())?;
+                    Ok(called)
+                });
+                let wrong = what.is_err();
+                own.borrow_mut()[i] = what;
+                if wrong {
+                    done();
+                }
+                Ok(())
+            }));
+            // SAFETY: The profile is alive, and the call copies the text. The handler counts its own references, and WebView2
+            // keeps one until it has called it.
+            #[allow(unsafe_code)]
+            if let Err(why) = said(unsafe { profile.AddBrowserExtension(&HSTRING::from(folder), &added) }) {
+                became.borrow_mut()[i] = Err(why);
+                one();
+            }
+        }
+        one();
+        Ok(())
+    }
+
+    /// Forgets all that the profile of the view keeps. `then` is called once, unless this gives an error.
+    pub fn clear(&self, then: impl FnOnce(Result<(), String>) + 'static) -> Result<(), String> {
+        let view: ICoreWebView2_13 = newer(&self.view)?;
+        let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
+            then(said(r));
+            Ok(())
+        }));
+        // SAFETY: The view is alive, and its profile is counted by its own reference. The handler counts its own references, and
+        // WebView2 keeps one until it has called it.
+        #[allow(unsafe_code)]
+        unsafe {
+            let profile: ICoreWebView2Profile2 = newer(&said(view.Profile())?)?;
+            said(profile.ClearBrowsingDataAll(&done))
+        }
+    }
+}
+
+/// The number and the name of an extension, or what is wrong with it.
+pub type Became = Result<(String, String), String>;
+
+/// Something that does `end` once, when it was called so many times.
+fn countdown(times: usize, end: impl FnOnce() + 'static) -> Rc<dyn Fn()> {
+    let (left, end) = (Cell::new(times), Cell::new(Some(end)));
+    Rc::new(move || {
+        left.set(left.get().saturating_sub(1));
+        if left.get() == 0
+            && let Some(end) = end.take()
+        {
+            end();
+        }
+    })
+}
+
+/// The number and the name of an extension.
+fn called_as(it: &ICoreWebView2BrowserExtension) -> Result<(String, String), String> {
+    let (mut id, mut name) = (PWSTR::null(), PWSTR::null());
+    // SAFETY: The extension is alive, as we hold a reference to it. Each call writes a text of its own that is ours to free,
+    // which `take_pwstr` does once.
+    #[allow(unsafe_code)]
+    unsafe {
+        said(it.Id(&mut id))?;
+        let id = take_pwstr(id);
+        said(it.Name(&mut name))?;
+        Ok((id, take_pwstr(name)))
+    }
+}
+
+/// Turns an extension on or off. `then` is called once, unless this gives an error.
+fn enable(it: &ICoreWebView2BrowserExtension, on: bool, then: impl FnOnce() + 'static) -> Result<(), String> {
+    let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
+        then();
+        Ok(())
+    }));
+    // SAFETY: As in [`Page::extensions`].
+    #[allow(unsafe_code)]
+    said(unsafe { it.Enable(on, &done) })
+}
+
+/// Removes the extensions with these numbers from a profile. `then` is called once, also when that didn't work.
+fn remove(profile: &ICoreWebView2Profile7, gone: Vec<String>, then: impl FnOnce() + 'static) {
+    let one = countdown(1, then);
+    if gone.is_empty() {
+        return one();
+    }
+    let last = one.clone();
+    let listed = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, all| {
+        let found: Vec<_> = all.iter().flat_map(each).filter(|it| called_as(it).is_ok_and(|(id, _)| gone.contains(&id))).collect();
+        let last = last.clone();
+        let one = countdown(found.len() + 1, move || last());
+        for it in found {
+            let left = one.clone();
+            let removed = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
+                left();
+                Ok(())
+            }));
+            // SAFETY: As in [`Page::extensions`].
+            #[allow(unsafe_code)]
+            if unsafe { it.Remove(&removed) }.is_err() {
+                one();
+            }
+        }
+        one();
+        Ok(())
+    }));
+    // SAFETY: As in [`Page::extensions`].
+    #[allow(unsafe_code)]
+    if unsafe { profile.GetBrowserExtensions(&listed) }.is_err() {
+        one();
+    }
+}
+
+/// The extensions in a list.
+fn each(all: &ICoreWebView2BrowserExtensionList) -> Vec<ICoreWebView2BrowserExtension> {
+    let mut many = 0;
+    // SAFETY: The list is alive while it is lent to us. The count is written before the call returns, and no place past it is
+    // asked for.
+    #[allow(unsafe_code)]
+    unsafe {
+        if all.Count(&mut many).is_err() {
+            return Vec::new();
+        }
+        (0..many).filter_map(|i| all.GetValueAtIndex(i).ok()).collect()
     }
 }
 

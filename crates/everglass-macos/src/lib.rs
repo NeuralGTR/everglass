@@ -12,6 +12,10 @@ mod place;
 #[cfg(feature = "location")]
 pub use place::{Locating, Whereabouts, locate};
 #[cfg(feature = "web")]
+mod extend;
+#[cfg(feature = "web")]
+pub use extend::{Extensions, Opened};
+#[cfg(feature = "web")]
 mod page;
 #[cfg(feature = "web")]
 pub use page::Tap;
@@ -19,6 +23,10 @@ pub use page::Tap;
 mod room;
 #[cfg(feature = "web")]
 pub use room::{Edit, Room};
+#[cfg(feature = "web")]
+mod store;
+#[cfg(feature = "web")]
+pub use store::Cookie;
 #[cfg(feature = "web")]
 mod through;
 #[cfg(feature = "web")]

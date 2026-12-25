@@ -9,7 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, Sel};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_foundation::{NSArray, NSError, NSString};
-use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
+use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKWebView, WKWebViewConfiguration};
 
 use crate::Room;
 
@@ -46,6 +46,19 @@ type Host = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut NSObject;
 type Connect = unsafe extern "C" fn(*mut NSObject, *mut c_void) -> *mut NSObject;
 type SignIn = unsafe extern "C" fn(*mut NSObject, *const c_char, *const c_char);
 type Around = unsafe extern "C" fn(*mut NSObject, bool);
+
+/// What the page is made with, and what the pages of its extensions are made with. Each is a copy that has the same
+/// preferences and rules as the first.
+#[allow(unsafe_code)]
+fn pages(page: &WKWebView) -> Vec<Retained<WKWebViewConfiguration>> {
+    // SAFETY: These only read, on the main thread, where web views are. The second is there from macOS 15.4 on.
+    unsafe {
+        let own = page.configuration();
+        let extensions = if objc2::available!(macos = 15.4) { own.webExtensionController() } else { None };
+        let theirs = extensions.map(|all| all.configuration().webViewConfiguration());
+        std::iter::once(own).chain(theirs).collect()
+    }
+}
 
 impl Room {
     /// Sends all that the page in it asks for through this HTTP proxy, and nothing past it when that can't be reached. It
@@ -104,13 +117,15 @@ impl Room {
         // SAFETY: This is the main thread, where web views are. Both calls are Apple's own, but not in its manual, so they are
         // looked for first. They take a yes or a no.
         unsafe {
-            let how = page.configuration().preferences();
-            let knows = |call: Sel| -> bool { msg_send![&*how, respondsToSelector: call] };
-            if !knows(sel!(_setPeerConnectionEnabled:)) || !knows(sel!(_setDNSPrefetchingEnabled:)) {
-                return Err("This macOS has no way to keep a page from calls past the proxy.".into());
+            for how in pages(&page) {
+                let how = how.preferences();
+                let knows = |call: Sel| -> bool { msg_send![&*how, respondsToSelector: call] };
+                if !knows(sel!(_setPeerConnectionEnabled:)) || !knows(sel!(_setDNSPrefetchingEnabled:)) {
+                    return Err("This macOS has no way to keep a page from calls past the proxy.".into());
+                }
+                let () = msg_send![&*how, _setPeerConnectionEnabled: false];
+                let () = msg_send![&*how, _setDNSPrefetchingEnabled: false];
             }
-            let () = msg_send![&*how, _setPeerConnectionEnabled: false];
-            let () = msg_send![&*how, _setDNSPrefetchingEnabled: false];
         }
         let then = Cell::new(Some(then));
         let answer = RcBlock::new(move |rules: *mut WKContentRuleList, error: *mut NSError| {
@@ -118,7 +133,9 @@ impl Room {
             let done = unsafe {
                 match rules.as_ref() {
                     Some(rules) => {
-                        page.configuration().userContentController().addContentRuleList(rules);
+                        for how in pages(&page) {
+                            how.userContentController().addContentRuleList(rules);
+                        }
                         Ok(())
                     }
                     None => Err(crate::page::why(error)),

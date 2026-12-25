@@ -1451,6 +1451,7 @@ dependencies = [
  "pollster",
  "rfd",
  "sonora",
+ "soup3",
  "spellkit",
  "sys-locale",
  "tray-icon",

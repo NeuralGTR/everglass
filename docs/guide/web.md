@@ -187,6 +187,58 @@ On macOS two of the calls that close the ways around are Apple's own and not in 
 
 Each view forgets everything when it goes. `Web::profile("work")` keeps cookies and data on disk, for every view with that name. On macOS 13 and before a named profile forgets too. On Windows and Linux the data is in the user's folder for app data, under the name of the program. The page of a throwaway one leaves nothing there but what the web view itself needs.
 
+An app can put cookies into the profile of a view, for a user who brings their sign-ins along, and it can clear the profile:
+
+```rust
+use everglass::prelude::*;
+
+fn bring(cx: &mut Cx<()>, session: String) {
+    let cookie = Cookie { below: true, hidden: true, ..Cookie::new("example.com", "session", session) };
+    cx.web("page", WebDo::Clear(1));
+    cx.web("page", WebDo::Cookies { id: 2, cookies: vec![cookie] });
+    cx.web("page", WebDo::Go("https://example.com/".into()));
+}
+```
+
+Each of these waits for the one before, so the page already has the cookies when it loads. `WebEvent::Cleared` and `WebEvent::Cookies` answer with the number. The second says which cookies were refused: those with something in them that can't be part of a cookie, and those the system doesn't take. A page that is open still has in its hands what it had before, so load it again after clearing.
+
+- `below` makes a cookie count for every name that ends in the website's name. Without it, it is for that name alone.
+- `hidden` keeps it from the scripts of the page.
+- `across` says whether it goes along when another website leads there: `Across::Always`, `Links` or `Never`.
+- `until` is when it ends, in seconds since 1970. Without it, it ends with the program.
+
+A cookie can be as good as a password. Its value is left out of `Debug`, and nothing gives it to agents. A view has to be there for both calls. It may be an empty page without room on screen: `web(Web::html("").profile("work"))` with the size 0.
+
+[`examples/browser/src/bin/kept.rs`](../../examples/browser/src/bin/kept.rs) does all of this with a small website of its own and looks at what that gets. CI runs it on each system.
+
+## Extensions
+
+A profile with a name can have browser extensions, each a folder with a `manifest.json`:
+
+```rust
+use everglass::prelude::*;
+
+fn page(folder: &str, on: bool) -> El<()> {
+    let extension = Extension::new(folder);
+    let extension = if on { extension } else { extension.off() };
+    web(Web::url("https://example.com").profile("work").extensions([extension])).key("page").label("Page")
+}
+```
+
+The list is all there are. One that is `off` stays with what it keeps but doesn't run, and one that is left out is removed. When the list changes, the profile follows. `WebEvent::Extensions` says for each its name, or why it isn't there, and no page is loaded before that. The app keeps the list itself, and all views of a profile have to give the same one. A page that is open keeps what an extension already did to it until it is loaded again.
+
+An extension gets everything its manifest asks for, and may then read and change what the user does on websites. So show the user what that is and ask first. Only take folders the user chose.
+
+| | |
+| --- | --- |
+| macOS | From macOS 15.4 on, with WebKit's own extensions. Scripts in pages, the background and messages between them are tried. Buttons, popups and windows of an extension have no place yet |
+| Windows | With WebView2's own. The same is tried |
+| Linux | WebKitGTK has none for apps. Each is answered with an error, and the page is shown without |
+
+With `Web::through` on macOS, what the pages of an extension ask for goes through the proxy too. Its background gets nothing from the web there: in our trial what it asked for never came to the proxy, nor past it. On Windows its own pages can make calls past it, and nothing the browser offers stops them. So a profile that goes through a proxy has no extensions there: each is answered with an error, and those the profile already had don't run. The same trial as for pages covers this.
+
+[`examples/browser/src/bin/extended.rs`](../../examples/browser/src/bin/extended.rs) tries it, and CI runs it on each system.
+
 ## Messages
 
 With `Web::messages` the page and the app can send each other text. Without it the page has no way to.

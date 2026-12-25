@@ -15,8 +15,10 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] **Web pages as in a browser**, but for muting on macOS, which has no call for it: stopping, zoom, finding words, muting, the app's own files as a page, a script before the page's own.
 - [x] **Web pages through a proxy** with a name and a password, and a test for each way around it.
 - [x] **Why a page isn't there**: whether the page or a frame in it wants to go somewhere, why an address couldn't be reached, and that a page's process ended.
-- [ ] **Web pages that remember**: clearing a kept profile and choosing its folder, downloads and permissions that the app answers later, new windows that know who opened them.
-- [ ] **Web pages with the user's own things**: putting cookies into a kept profile, and adding, listing, turning off and removing extensions, on the systems whose web view has them.
+- [x] **What a web page keeps**: putting cookies into a profile, and clearing it.
+- [ ] **Web pages that remember**: choosing the folder of a kept profile, downloads and permissions that the app answers later, new windows that know who opened them.
+- [x] **Browser extensions** in a kept profile, on Windows and on macOS 15.4 and later. Linux has none.
+- [ ] **The buttons and popups of extensions**.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
 - [ ] Frames inside a page on Windows, and pages of more than 2 MB there.
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.

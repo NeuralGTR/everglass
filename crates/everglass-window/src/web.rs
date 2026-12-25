@@ -57,11 +57,16 @@ mod real {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
     use std::path::{Path, PathBuf};
+    use std::rc::Rc;
     use std::sync::{LazyLock, Mutex, PoisonError};
 
+    #[cfg(not(target_os = "linux"))]
+    use everglass_core::Across;
     #[cfg(not(target_os = "macos"))]
     use everglass_core::Vec2;
-    use everglass_core::{Drive, Page, Profile, Rect, Serve, Through, Unreached, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    use everglass_core::{
+        Cookie, Drive, Extension, Page, Profile, Rect, Serve, Through, Unreached, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted,
+    };
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     use everglass_core::{Image, Key};
     #[cfg(target_os = "macos")]
@@ -100,6 +105,8 @@ mod real {
         held: bool,
         /// The page is still busy with a press or a key. What it is told next has to wait.
         busy: bool,
+        /// Cookies or extensions are being put into its profile, or that is being cleared. Until then it is told nothing at all.
+        keeping: bool,
         /// Where each download goes, by where it comes from.
         downloads: Vec<(String, PathBuf)>,
     }
@@ -288,6 +295,11 @@ mod real {
         out
     }
 
+    /// The website of a cookie, as all systems write it: with a dot in front when it is also for those below.
+    fn site(c: &Cookie) -> String {
+        format!("{}{}", if c.below { "." } else { "" }, c.site)
+    }
+
     /// Sixteen bytes that stand for a name, the same every time.
     pub(super) fn number(name: &str) -> [u8; 16] {
         // FNV-1a, which is written down and won't change as the one in the standard library may.
@@ -305,10 +317,16 @@ mod real {
         id: u64,
         /// The number of its desk.
         n: u64,
+        /// The extensions know of it for as long as it is there.
+        #[cfg(target_os = "macos")]
+        _opened: Option<everglass_macos::Opened>,
         /// Dropped before the box it is in.
         view: WebView,
         #[cfg(target_os = "macos")]
         room: everglass_macos::Room,
+        /// The extensions of its profile, when it was made for some.
+        #[cfg(target_os = "macos")]
+        extensions: Option<Rc<everglass_macos::Extensions>>,
         #[cfg(target_os = "windows")]
         steer: everglass_windows::Page,
         /// The number the app's window has in X11.
@@ -327,18 +345,20 @@ mod real {
         visible: bool,
         /// Its first page was asked for.
         begun: bool,
+        /// The extensions its profile was given, once it was.
+        extended: Option<Option<Vec<Extension>>>,
         /// Whether the system has it in the window, seen or not.
         there: bool,
         /// Whether the app and the page had the keyboard on it when last looked.
         keyboard: (bool, bool),
     }
 
-    /// What only another view can have otherwise: its profile, messages, what runs before, whether there are files, and its
-    /// proxy.
-    type Kind = (Profile, bool, Option<std::sync::Arc<str>>, bool, Option<Through>);
+    /// What only another view can have otherwise: its profile, messages, what runs before, whether there are files, its proxy,
+    /// and whether there may be extensions.
+    type Kind = (Profile, bool, Option<std::sync::Arc<str>>, bool, Option<Through>, bool);
 
     fn kind(web: &Web) -> Kind {
-        (web.profile.clone(), web.messages, web.before.clone(), web.served.is_some(), web.through.clone())
+        (web.profile.clone(), web.messages, web.before.clone(), web.served.is_some(), web.through.clone(), web.extensions.is_some())
     }
 
     impl Drop for Shown {
@@ -377,10 +397,6 @@ mod real {
                         Ok(mut s) => {
                             // Placed first, so that the page finds itself in its size.
                             s.become_like(w);
-                            s.begun = !s.held();
-                            if s.begun {
-                                s.load();
-                            }
                             self.shown.push(s);
                         }
                         Err(why) => {
@@ -450,6 +466,7 @@ mod real {
                 #[cfg(target_os = "macos")]
                 held: web.through.is_some(),
                 busy: false,
+                keeping: false,
                 downloads: Vec::new(),
             };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
@@ -489,7 +506,9 @@ mod real {
             #[cfg(target_os = "windows")]
             let builder = {
                 use wry::WebViewBuilderExtWindows;
-                builder.with_additional_browser_args(options(w.web.through.as_ref())?)
+                // The same for all views of a profile, as they share a browser. Behind a proxy not even those it had may run.
+                let extensions = w.web.profile != Profile::Throwaway && w.web.through.is_none();
+                builder.with_additional_browser_args(options(w.web.through.as_ref())?).with_browser_extensions_enabled(extensions)
             };
             #[cfg(target_os = "linux")]
             let relay = w.web.through.as_ref().map(relay_to).transpose()?;
@@ -576,6 +595,13 @@ mod real {
             let builder =
                 wry::WebViewBuilderExtDarwin::with_on_web_content_process_terminate_handler(builder, move || tell(n, WebEvent::Gone));
             #[cfg(target_os = "macos")]
+            let extensions = extended(&w.web);
+            #[cfg(target_os = "macos")]
+            let builder = match (&extensions, objc2::MainThreadMarker::new()) {
+                (Some(all), Some(main)) => wry::WebViewBuilderExtMacos::with_webview_configuration(builder, all.configuration(main)),
+                _ => builder,
+            };
+            #[cfg(target_os = "macos")]
             let room = objc2::MainThreadMarker::new()
                 .and_then(|main| everglass_macos::Room::new(main, window))
                 .ok_or("There is no window to show a web page in.")?;
@@ -629,9 +655,13 @@ mod real {
             Ok(Self {
                 id: w.id,
                 n,
+                #[cfg(target_os = "macos")]
+                _opened: extensions.as_ref().zip(objc2::MainThreadMarker::new()).and_then(|(all, main)| all.open(main, &room)),
                 view,
                 #[cfg(target_os = "macos")]
                 room,
+                #[cfg(target_os = "macos")]
+                extensions,
                 #[cfg(target_os = "windows")]
                 steer,
                 #[cfg(target_os = "linux")]
@@ -645,6 +675,7 @@ mod real {
                 placed: None,
                 visible: false,
                 begun: false,
+                extended: None,
                 there: false,
                 keyboard: (false, false),
             })
@@ -931,8 +962,17 @@ mod real {
 
         /// Tells the page what waits, one after another.
         fn go_on(&mut self) {
-            if self.held() {
+            let keeping = |n| at_desk(n, |d| d.keeping) == Some(true);
+            if self.held() || keeping(self.n) {
                 return;
+            }
+            let wanted = at_desk(self.n, |d| d.web.extensions.clone()).flatten();
+            if self.extended.as_ref() != Some(&wanted) {
+                self.extended = Some(wanted.clone());
+                self.extend(wanted);
+                if keeping(self.n) {
+                    return;
+                }
             }
             if !self.begun {
                 self.begun = true;
@@ -948,6 +988,9 @@ mod real {
                 if let Some(what) = self.waiting.remove(i) {
                     self.does(what);
                 }
+                if keeping(self.n) {
+                    return;
+                }
             }
         }
 
@@ -962,11 +1005,176 @@ mod real {
                 }
                 WebDo::Say(_) => return tell(self.n, WebEvent::Failed("Web::messages is off, so the page was told nothing.".into())),
                 WebDo::Zoom(by) => self.view.zoom(if by.is_finite() { by.clamp(0.25, 5.0) } else { 1.0 }),
+                WebDo::Cookies { id, cookies } => return self.cookies(id, &cookies),
+                WebDo::Clear(id) => {
+                    let n = self.n;
+                    at_desk(n, |d| d.keeping = true);
+                    let then = move |done| {
+                        at_desk(n, |d| {
+                            d.keeping = false;
+                            d.told.push(WebEvent::Cleared { id, done });
+                        });
+                    };
+                    if let Err(why) = self.clear(then) {
+                        then(Err(why));
+                    }
+                    return;
+                }
                 other => return self.steer(other),
             };
             if let Err(e) = done {
                 tell(self.n, WebEvent::Failed(e.to_string()));
             }
+        }
+
+        /// Gives the profile its extensions, and says what became of each.
+        fn extend(&self, wanted: Option<Vec<Extension>>) {
+            let (n, told) = (self.n, wanted.is_some());
+            let all = wanted.unwrap_or_default();
+            let refused = |why: &str| vec![Err(why.to_owned()); all.len()];
+            let then = move |became: Vec<Result<String, String>>| {
+                at_desk(n, |d| {
+                    d.keeping = false;
+                    if told {
+                        d.told.push(WebEvent::Extensions(became));
+                    }
+                });
+            };
+            if self.kind.0 == Profile::Throwaway {
+                return then(refused("Extensions need a profile with a name."));
+            }
+            // Calls from an extension's own pages go past a proxy there, whatever the browser is told.
+            if cfg!(windows) && self.kind.4.is_some() {
+                return then(refused("On Windows a profile that goes through a proxy can't have extensions."));
+            }
+            at_desk(n, |d| d.keeping = true);
+            #[cfg(target_os = "linux")]
+            then(refused("The web view of Linux has no extensions."));
+            #[cfg(target_os = "macos")]
+            match (&self.extensions, objc2::MainThreadMarker::new()) {
+                (Some(own), Some(main)) => own.set(main, all.into_iter().map(|e| (e.folder, e.on)).collect(), then),
+                _ => then(refused("Extensions need macOS 15.4 or newer.")),
+            }
+            #[cfg(target_os = "windows")]
+            {
+                // The browser keeps them, and others of its own. So those that came from here are written down.
+                let list = folder(&self.kind.0).map(|f| f.with_extension("extensions"));
+                let known: Vec<String> = list
+                    .iter()
+                    .filter_map(|f| std::fs::read_to_string(f).ok())
+                    .flat_map(|t| t.lines().map(str::to_owned).collect::<Vec<_>>())
+                    .collect();
+                if all.is_empty() && known.is_empty() {
+                    return then(Vec::new());
+                }
+                let folders: Vec<_> = all
+                    .iter()
+                    .map(|e| {
+                        let folder = std::path::absolute(&e.folder).unwrap_or_else(|_| e.folder.clone());
+                        (folder.to_string_lossy().into_owned(), e.on)
+                    })
+                    .collect();
+                let done = move |became: Vec<everglass_windows::Became>| {
+                    let own: Vec<&str> = became.iter().flatten().map(|(id, _)| &**id).collect();
+                    let kept = list.map(|f| std::fs::write(f, own.join("\n")));
+                    if let Some(Err(e)) = kept {
+                        tell(n, WebEvent::Failed(format!("It can't be written down which extensions there are: {e}.")));
+                    }
+                    then(became.into_iter().map(|b| b.map(|(_, name)| name)).collect());
+                };
+                if let Err(why) = self.steer.extensions(&folders, known, done) {
+                    then(refused(&why));
+                }
+            }
+        }
+
+        /// Puts cookies into the profile, and says when all of them are there.
+        fn cookies(&self, id: u64, cookies: &[Cookie]) {
+            let n = self.n;
+            at_desk(n, |d| d.keeping = true);
+            // One more than there are, so that it isn't over before all of them were begun.
+            let left = Rc::new(RefCell::new((cookies.len() + 1, Vec::new())));
+            let done = move |i: Option<usize>, left: &RefCell<(usize, Vec<usize>)>| {
+                let mut left = left.borrow_mut();
+                left.0 -= 1;
+                left.1.extend(i);
+                if left.0 == 0 {
+                    let mut refused = std::mem::take(&mut left.1);
+                    refused.sort_unstable();
+                    at_desk(n, |d| {
+                        d.keeping = false;
+                        d.told.push(WebEvent::Cookies { id, refused });
+                    });
+                }
+            };
+            for (i, c) in cookies.iter().enumerate() {
+                let left = left.clone();
+                let then = move |worked: bool| done((!worked).then_some(i), &left);
+                if c.fits() { self.cookie(c, then) } else { then(false) }
+            }
+            done(None, &left);
+        }
+
+        #[cfg(target_os = "macos")]
+        fn cookie(&self, c: &Cookie, then: impl Fn(bool) + 'static) {
+            let Some(main) = objc2::MainThreadMarker::new() else { return then(false) };
+            let across = c.across.map(|a| match a {
+                Across::Always => "none",
+                Across::Links => "lax",
+                Across::Never => "strict",
+            });
+            let cookie = everglass_macos::Cookie {
+                site: &site(c),
+                name: &c.name,
+                value: &c.value,
+                path: &c.path,
+                secure: c.secure,
+                hidden: c.hidden,
+                across,
+                until: c.until,
+            };
+            self.room.cookie(main, &cookie, then);
+        }
+
+        #[cfg(target_os = "macos")]
+        fn clear(&self, then: impl Fn(Result<(), String>) + 'static) -> Result<(), String> {
+            let main = objc2::MainThreadMarker::new().ok_or("Web pages are on the main thread.")?;
+            self.room.clear(main, move || then(Ok(())));
+            Ok(())
+        }
+
+        #[cfg(target_os = "linux")]
+        fn cookie(&self, c: &Cookie, then: impl Fn(bool) + 'static) {
+            linux::cookie(&wry::WebViewExtUnix::webview(&self.view), c, &site(c), then);
+        }
+
+        #[cfg(target_os = "linux")]
+        fn clear(&self, then: impl Fn(Result<(), String>) + Send + 'static) -> Result<(), String> {
+            linux::clear(&wry::WebViewExtUnix::webview(&self.view), then)
+        }
+
+        #[cfg(target_os = "windows")]
+        fn cookie(&self, c: &Cookie, then: impl Fn(bool) + 'static) {
+            use wry::cookie::{CookieBuilder, SameSite, time::OffsetDateTime};
+            let made = CookieBuilder::new(&*c.name, &*c.value).domain(site(c)).path(&*c.path).secure(c.secure).http_only(c.hidden);
+            let made = match c.across {
+                Some(Across::Always) => made.same_site(SameSite::None),
+                Some(Across::Links) => made.same_site(SameSite::Lax),
+                Some(Across::Never) => made.same_site(SameSite::Strict),
+                None => made,
+            };
+            let until = c.until.map(|at| i64::try_from(at).ok().and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok()));
+            let made = match until {
+                Some(Some(at)) => made.expires(at),
+                Some(None) => return then(false),
+                None => made,
+            };
+            then(self.view.set_cookie(&made.build()).is_ok());
+        }
+
+        #[cfg(target_os = "windows")]
+        fn clear(&self, then: impl Fn(Result<(), String>) + 'static) -> Result<(), String> {
+            self.steer.clear(then)
         }
 
         /// Tells the app what happened. True when there was something.
@@ -1073,6 +1281,20 @@ mod real {
 
     const NO_KEY: &str = "This key can't be pressed in a page. Use WebDo::Type for text.";
 
+    /// The extensions of a profile, which all its views share for as long as the app runs.
+    #[cfg(target_os = "macos")]
+    fn extended(web: &Web) -> Option<Rc<everglass_macos::Extensions>> {
+        thread_local!(static ALL: RefCell<HashMap<String, Rc<everglass_macos::Extensions>>> = RefCell::default());
+        let (Profile::Named(name), Some(_)) = (&web.profile, &web.extensions) else { return None };
+        let main = objc2::MainThreadMarker::new()?;
+        ALL.with_borrow_mut(|all| {
+            if !all.contains_key(name) {
+                all.insert(name.clone(), everglass_macos::Extensions::new(main, number(name))?);
+            }
+            all.get(name).cloned()
+        })
+    }
+
     /// The app's own files get addresses.
     fn with_files(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
         builder.with_asynchronous_custom_protocol("app".into(), |id, asked, answer| {
@@ -1128,16 +1350,17 @@ mod real {
     mod linux {
         use std::cell::Cell;
 
-        use everglass_core::{Does, Image, Key, Rect, Unreached, WebAsk, WebDo, WebEvent};
+        use everglass_core::{Across, Cookie, Does, Image, Key, Rect, Unreached, WebAsk, WebDo, WebEvent};
         use gtk::cairo::ImageSurface;
         use gtk::gdk::{EventButton, EventKey, EventType};
         use gtk::glib::translate::ToGlibPtr;
         use gtk::prelude::{Cast, SeatExt, WidgetExt};
         use javascriptcore::ValueExt;
         use webkit2gtk::{
-            AuthenticationRequestExt, AuthenticationScheme, FindControllerExt, FindOptions, NetworkError, PolicyDecisionExt,
-            PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, SnapshotOptions,
-            SnapshotRegion, URIRequestExt, WebResourceExt, WebView, WebViewExt,
+            AuthenticationRequestExt, AuthenticationScheme, CookieManagerExt, FindControllerExt, FindOptions, NetworkError,
+            PolicyDecisionExt, PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt,
+            SnapshotOptions, SnapshotRegion, URIRequestExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManagerExt,
+            WebsiteDataManagerExtManual,
         };
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
@@ -1317,6 +1540,38 @@ mod real {
         }
 
         /// Does what WebKitGTK has calls for.
+        /// Puts a cookie into the profile of this page.
+        pub fn cookie(page: &WebView, c: &Cookie, site: &str, then: impl Fn(bool) + 'static) {
+            let Some(jar) = page.website_data_manager().and_then(|m| m.cookie_manager()) else { return then(false) };
+            let mut cookie = soup::Cookie::new(&c.name, &c.value, site, &c.path, -1);
+            cookie.set_secure(c.secure);
+            cookie.set_http_only(c.hidden);
+            if let Some(across) = c.across {
+                cookie.set_same_site_policy(match across {
+                    Across::Always => soup::SameSitePolicy::None,
+                    Across::Links => soup::SameSitePolicy::Lax,
+                    Across::Never => soup::SameSitePolicy::Strict,
+                });
+            }
+            if let Some(at) = c.until {
+                let at = i64::try_from(at).ok().and_then(|at| gtk::glib::DateTime::from_unix_utc(at).ok());
+                let Some(at) = at else { return then(false) };
+                cookie.set_expires(&at);
+            }
+            jar.add_cookie(&mut cookie, None::<&gtk::gio::Cancellable>, move |r| then(r.is_ok()));
+        }
+
+        /// Forgets all that the profile of this page keeps.
+        pub fn clear(page: &WebView, then: impl Fn(Result<(), String>) + Send + 'static) -> Result<(), String> {
+            let kept = page.website_data_manager().ok_or("This page has no profile.")?;
+            // No span means since ever.
+            let ever = gtk::glib::TimeSpan::from_seconds(0);
+            kept.clear(webkit2gtk::WebsiteDataTypes::ALL, ever, None::<&gtk::gio::Cancellable>, move |r| {
+                then(r.map_err(|e| e.message().to_owned()));
+            });
+            Ok(())
+        }
+
         pub fn steer(page: &WebView, n: u64, what: WebDo) -> Result<(), String> {
             const NEVER: Option<&gtk::gio::Cancellable> = None;
             match what {
