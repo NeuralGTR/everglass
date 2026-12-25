@@ -26,8 +26,10 @@ fn the_address_follows_the_page_and_the_page_the_address() {
 fn a_page_gets_nothing_that_was_not_allowed() {
     let mut s = everglass::test(Browser::default());
     assert!(s.page_asks("#page", WebAsk::Go("http://example.com/".into())).unwrap());
+    assert!(s.page_asks("#page", WebAsk::Frame("https://example.com/".into())).unwrap());
     for no in [
         WebAsk::Go("file:///etc/passwd".into()),
+        WebAsk::Frame("file:///etc/passwd".into()),
         WebAsk::Go("mailto:a@example.com".into()),
         WebAsk::Download("https://example.com/a".into()),
         WebAsk::Camera,

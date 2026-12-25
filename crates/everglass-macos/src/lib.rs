@@ -21,6 +21,10 @@ mod room;
 pub use room::{Edit, Room};
 #[cfg(feature = "web")]
 mod through;
+#[cfg(feature = "web")]
+mod watch;
+#[cfg(feature = "web")]
+pub use watch::Trouble;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;

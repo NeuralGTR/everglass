@@ -3,6 +3,7 @@
 ## Not yet published
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees. See [the guide](docs/guide/web.md).
+- **Why a page can't be reached**, `WebEvent::Unreachable`, and `WebEvent::Gone` when its process ends. Frames in a page are asked about apart, with `WebAsk::Frame`: an app that allowed them with `WebAsk::Go` has to allow that too.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. See [the guide](docs/guide/web.md#through-a-proxy).
 - **Web pages on Wayland** through XWayland, when the app asks for X11 with `App::prefers_x11`.
 - **Sound**, with the feature `sound`: `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes what the app plays out of what it hears; and `microphone` for `everglass bundle`. See [the guide](docs/guide/sound.md).

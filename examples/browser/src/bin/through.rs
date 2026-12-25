@@ -273,13 +273,21 @@ impl App for Page {
                 println!("{why}");
                 self.failed = true;
             }
-            Msg::Page(e) => println!("  {e:?}"),
+            Msg::Page(e) => {
+                println!("  {e:?}");
+                if !self.wrong && matches!(e, WebEvent::Unreachable { .. }) {
+                    self.end(Err("The right password was enough, but the app was told otherwise".into()), cx);
+                }
+            }
         }
     }
 
     fn view(&self, env: &Env) -> El<Msg> {
         let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.wrong { "another" } else { "p:ss word" });
-        let page = Web::url("http://site.test/").through(through).unseen(400.0, 300.0).allow(|ask| matches!(ask, WebAsk::Go(_)));
+        let page = Web::url("http://site.test/")
+            .through(through)
+            .unseen(400.0, 300.0)
+            .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_)));
         let page = web(page).key("page").label("Page").size(0.0, 0.0).on_web(Msg::Page);
         col().w_full().h_full().center().fill(env.theme.background).child(text("A page looks for a way past a proxy.")).child(page)
     }

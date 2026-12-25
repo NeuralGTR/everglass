@@ -10,14 +10,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_8, ICoreWebView2_10, ICoreWebView2_28,
-    ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Environment15, ICoreWebView2Find,
-};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler, FindStartCompletedHandler, take_pwstr,
+    BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ClientCertificateRequestedEventHandler,
+    FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+    ServerCertificateErrorDetectedEventHandler, take_pwstr,
 };
-use windows::core::{HSTRING, Interface, PWSTR};
+use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
 /// What the page is asked for in one go, and what then becomes of the answer.
 type Then<T> = Box<dyn FnOnce(Result<T, String>)>;
@@ -51,6 +50,20 @@ pub enum Edit {
     Copy,
     Paste,
     SelectAll,
+}
+
+/// Why a page can't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Trouble {
+    NoSuchName,
+    Refused,
+    TimedOut,
+    Certificate,
+    Offline,
+    /// The proxy wants a name and a password. Until [`Page::sign_in`] has answered, this is no end yet.
+    Proxy,
+    Other(String),
 }
 
 /// The page of a web view. WebView2's own handle isn't `Send`, so neither is this: all of it happens on the thread that made
@@ -108,6 +121,112 @@ impl Page {
         // one for as long as it may call it. The token is written before the call returns.
         #[allow(unsafe_code)]
         said(unsafe { view.add_BasicAuthenticationRequested(&handler, &mut token) })
+    }
+
+    /// Asks `frame` whether a frame in the page may go to an address. `ended` is called when a way of the page ends, and what
+    /// it gives back is told how, maybe a moment later: the page is there, or why not. That isn't called for a way that was only
+    /// stopped. `gone` is called when the page's process ends.
+    ///
+    /// A server with a wrong certificate is never opened: the browser would offer the user a way past it. The user's own
+    /// certificates are never offered to a server.
+    pub fn watch(
+        &self,
+        frame: impl Fn(String) -> bool + 'static,
+        ended: impl Fn() -> Box<dyn FnOnce(Option<Trouble>)> + 'static,
+        gone: impl Fn() + 'static,
+    ) -> Result<(), String> {
+        let frames = NavigationStartingEventHandler::create(Box::new(move |_, way| {
+            let Some(way) = way else { return Ok(()) };
+            let mut to = PWSTR::null();
+            // SAFETY: What is asked about is alive while its event is handled. The address is written before the call returns,
+            // and `take_pwstr` frees it once.
+            #[allow(unsafe_code)]
+            let to = unsafe {
+                way.Uri(&mut to)?;
+                take_pwstr(to)
+            };
+            let yes = frame(to);
+            // SAFETY: As above, and the call takes a plain value.
+            #[allow(unsafe_code)]
+            unsafe {
+                way.SetCancel(!yes)
+            }
+        }));
+        // The browser says of a server that was refused for its certificate only that the connection broke off.
+        let refused = Rc::new(Cell::new(false));
+        let for_it = refused.clone();
+        let page = self.other();
+        let ends = NavigationCompletedEventHandler::create(Box::new(move |_, way| {
+            let Some(way) = way else { return Ok(()) };
+            let (mut worked, mut why) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+            // SAFETY: What is asked about is alive while its event is handled, and both are written before the calls return.
+            #[allow(unsafe_code)]
+            unsafe {
+                way.IsSuccess(&mut worked)?;
+                way.WebErrorStatus(&mut why)?;
+            }
+            let wrong = for_it.take();
+            let told = ended();
+            if worked.as_bool() {
+                told(None);
+            } else if wrong {
+                told(Some(Trouble::Certificate));
+            } else if why == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN {
+                // The browser knows more than it says here: its own page, which is there instead, has the name of the error.
+                page.run("return document.documentElement.innerText.match(/ERR_[A-Z0-9_]+/)?.[0] ?? '';", move |name| {
+                    told(Some(called(&name.unwrap_or_default())));
+                });
+            } else if why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                told(Some(trouble(why)));
+            }
+            Ok(())
+        }));
+        let dies = ProcessFailedEventHandler::create(Box::new(move |_, what| {
+            let Some(what) = what else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            // SAFETY: As above.
+            #[allow(unsafe_code)]
+            unsafe {
+                what.ProcessFailedKind(&mut kind)?;
+            }
+            if matches!(
+                kind,
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED | COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            ) {
+                gone();
+            }
+            Ok(())
+        }));
+        let wrong = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, what| {
+            let Some(what) = what else { return Ok(()) };
+            refused.set(true);
+            // SAFETY: As above, and the call takes a plain value.
+            #[allow(unsafe_code)]
+            unsafe {
+                what.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)
+            }
+        }));
+        let own = ClientCertificateRequestedEventHandler::create(Box::new(|_, what| {
+            let Some(what) = what else { return Ok(()) };
+            // SAFETY: As above. Handled without one that was chosen, the browser goes on without a certificate.
+            #[allow(unsafe_code)]
+            unsafe {
+                what.SetHandled(true)
+            }
+        }));
+        let (five, fourteen): (ICoreWebView2_5, ICoreWebView2_14) = (newer(&self.view)?, newer(&self.view)?);
+        let mut token = 0;
+        // SAFETY: The view is alive, as we hold references to it. Each handler counts its own references, and WebView2 keeps one
+        // for as long as it may call it. The token is written before each call returns.
+        #[allow(unsafe_code)]
+        said(unsafe {
+            self.view
+                .add_FrameNavigationStarting(&frames, &mut token)
+                .and_then(|()| self.view.add_NavigationCompleted(&ends, &mut token))
+                .and_then(|()| self.view.add_ProcessFailed(&dies, &mut token))
+                .and_then(|()| fourteen.add_ServerCertificateErrorDetected(&wrong, &mut token))
+                .and_then(|()| five.add_ClientCertificateRequested(&own, &mut token))
+        })
     }
 
     /// One of the browser's debugging calls. `then` gets the answer, and is always called, once.
@@ -340,6 +459,43 @@ fn cancel(ask: &ICoreWebView2BasicAuthenticationRequestedEventArgs) -> windows::
     }
 }
 
+/// Why, by the name on the browser's own page.
+fn called(name: &str) -> Trouble {
+    match name.trim_start_matches("ERR_") {
+        "NAME_NOT_RESOLVED" => Trouble::NoSuchName,
+        "CONNECTION_REFUSED" => Trouble::Refused,
+        "TIMED_OUT" | "CONNECTION_TIMED_OUT" => Trouble::TimedOut,
+        "INTERNET_DISCONNECTED" => Trouble::Offline,
+        n if n.starts_with("CERT_") => Trouble::Certificate,
+        "" => Trouble::Other("The browser doesn't say why.".into()),
+        _ => Trouble::Other(format!("The browser calls it {name}.")),
+    }
+}
+
+/// Why, by the browser's number.
+fn trouble(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> Trouble {
+    match why {
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Trouble::NoSuchName,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => Trouble::Refused,
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => Trouble::TimedOut,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED => Trouble::Certificate,
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => Trouble::Offline,
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => Trouble::Other("There is no way to this server.".into()),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => {
+            Trouble::Other("The connection broke off.".into())
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE => {
+            Trouble::Other("The server's answer can't be understood.".into())
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED => Trouble::Other("The server sends the page on in a circle.".into()),
+        COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED => Trouble::Proxy,
+        other => Trouble::Other(format!("The browser gives the number {} for it.", other.0)),
+    }
+}
+
 /// What a script gave back, or what went wrong in it.
 fn ran(answer: &Value) -> Result<String, String> {
     let wrong = &answer["exceptionDetails"];
@@ -377,6 +533,15 @@ fn bytes(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_numbers_of_webview2_say_why() {
+        assert_eq!(trouble(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED), Trouble::NoSuchName);
+        assert_eq!(trouble(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID), Trouble::Certificate);
+        assert_eq!(called("ERR_CONNECTION_REFUSED"), Trouble::Refused);
+        assert_eq!(called("ERR_CERT_DATE_INVALID"), Trouble::Certificate);
+        assert!(matches!(called(""), Trouble::Other(_)));
+    }
 
     #[test]
     fn letters_become_bytes() {

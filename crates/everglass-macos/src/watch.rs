@@ -1,0 +1,174 @@
+//! What a page's own delegate isn't told by the web view crate: which frame goes somewhere, and why a page can't be reached.
+
+use std::cell::Cell;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{NSError, NSString};
+use objc2_web_kit::{WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKWebView};
+
+use crate::Room;
+
+/// Why a page can't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// There is no computer of this name.
+    NoSuchName,
+    /// The computer doesn't take the connection.
+    Refused,
+    /// No answer came in time.
+    TimedOut,
+    /// The computer can't show that it is who it says.
+    Certificate,
+    /// This computer has no network.
+    Offline,
+    /// Something else, in the system's words.
+    Other(String),
+}
+
+type Before = Box<dyn Fn(bool)>;
+type Failed = Box<dyn Fn(Option<String>, Trouble)>;
+
+struct Told {
+    /// The delegate that was there. It is kept here as well, since a page doesn't keep its own.
+    old: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
+    before: Before,
+    failed: Failed,
+}
+
+/// Why, by the system's number. Nothing when it was only stopped.
+fn trouble(domain: &str, code: isize, words: impl FnOnce() -> String) -> Option<Trouble> {
+    match (domain, code) {
+        // Stopped, by the app or by going elsewhere.
+        ("NSURLErrorDomain", -999) => None,
+        // Not allowed, or it became a download.
+        ("WebKitErrorDomain", 102) => None,
+        ("NSURLErrorDomain", -1003 | -1006) => Some(Trouble::NoSuchName),
+        ("NSURLErrorDomain", -1004) => Some(Trouble::Refused),
+        ("NSURLErrorDomain", -1001) => Some(Trouble::TimedOut),
+        ("NSURLErrorDomain", -1204..=-1201) => Some(Trouble::Certificate),
+        ("NSURLErrorDomain", -1009) => Some(Trouble::Offline),
+        _ => Some(Trouble::Other(words())),
+    }
+}
+
+impl Told {
+    fn failed(&self, error: &NSError) {
+        let words = || error.localizedDescription().to_string();
+        let Some(why) = trouble(&error.domain().to_string(), error.code(), words) else { return };
+        let at = error.userInfo().objectForKey(&NSString::from_str("NSErrorFailingURLStringKey"));
+        (self.failed)(at.and_then(|a| a.downcast::<NSString>().ok()).map(|a| a.to_string()), why);
+    }
+}
+
+#[allow(unsafe_code)]
+mod class {
+    use super::*;
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "EverglassWatch"]
+        #[ivars = Told]
+        pub(super) struct Watch;
+
+        impl Watch {
+            // SAFETY: This is the method of NSObject, which takes a selector and gives a yes or a no.
+            #[unsafe(method(respondsToSelector:))]
+            fn responds(&self, what: Sel) -> bool {
+                // SAFETY: The same method of the class above this one.
+                let own: bool = unsafe { msg_send![super(self), respondsToSelector: what] };
+                own || self.ivars().old.respondsToSelector(what)
+            }
+
+            // SAFETY: This is the method of NSObject, which gives an object that isn't counted for who asks. It lives as long
+            // as this one, which keeps it.
+            #[unsafe(method(forwardingTargetForSelector:))]
+            fn other(&self, _what: Sel) -> *const AnyObject {
+                let old: &ProtocolObject<dyn WKNavigationDelegate> = &self.ivars().old;
+                std::ptr::from_ref(old).cast()
+            }
+        }
+
+        // SAFETY: NSObject does all of this.
+        unsafe impl NSObjectProtocol for Watch {}
+
+        // SAFETY: These have the forms that WebKit's own headers give them.
+        unsafe impl WKNavigationDelegate for Watch {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn goes(&self, page: &WKWebView, action: &WKNavigationAction, answer: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+                // SAFETY: Both only read, on the main thread. A new window has no frame yet.
+                let frame = unsafe { action.targetFrame().is_some_and(|f| !f.isMainFrame()) };
+                (self.ivars().before)(frame);
+                // SAFETY: It gets what WebKit sent, unchanged, and calls the answer once, as WebKit wants.
+                unsafe { self.ivars().old.webView_decidePolicyForNavigationAction_decisionHandler(page, action, answer) };
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn unreachable(&self, _page: &WKWebView, _way: Option<&WKNavigation>, error: &NSError) {
+                self.ivars().failed(error);
+            }
+
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn broke(&self, _page: &WKWebView, _way: Option<&WKNavigation>, error: &NSError) {
+                self.ivars().failed(error);
+            }
+        }
+    );
+
+    impl Watch {
+        pub(super) fn new(main: MainThreadMarker, told: Told) -> Retained<Self> {
+            let this = main.alloc::<Self>().set_ivars(told);
+            // SAFETY: NSObject's `init` can be called on every object that was just made.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+}
+
+pub(crate) struct Watching {
+    _watch: Retained<class::Watch>,
+}
+
+impl Room {
+    /// Tells what happens to the page in it, beside what its own delegate does. `before` comes right before that one is asked
+    /// whether the page may go somewhere, and says whether it is for a frame in the page. `failed` gets the address, where
+    /// the system says it, and why it can't be reached.
+    #[allow(unsafe_code)]
+    pub fn watch(
+        &self,
+        main: MainThreadMarker,
+        before: impl Fn(bool) + 'static,
+        failed: impl Fn(Option<String>, Trouble) + 'static,
+    ) -> Result<(), String> {
+        let page = self.page().ok_or("There is no page.")?;
+        // SAFETY: This only reads a property, on the main thread, where web views are.
+        let old = unsafe { page.navigationDelegate() }.ok_or("The page has nobody to ask.")?;
+        let watch = class::Watch::new(main, Told { old, before: Box::new(before), failed: Box::new(failed) });
+        // SAFETY: This is the main thread. The page doesn't keep its delegate, but forgets it when it is gone, and the room
+        // keeps it until then.
+        unsafe { page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*watch))) };
+        self.watching.set(Some(Watching { _watch: watch }));
+        Ok(())
+    }
+}
+
+/// What the room keeps for its page.
+pub(crate) type Kept = Cell<Option<Watching>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_numbers_of_macos_say_why() {
+        let why = |domain, code| trouble(domain, code, || "words".into());
+        assert_eq!(why("NSURLErrorDomain", -1003), Some(Trouble::NoSuchName));
+        assert_eq!(why("NSURLErrorDomain", -1202), Some(Trouble::Certificate));
+        assert_eq!(why("NSURLErrorDomain", -1200), Some(Trouble::Other("words".into())));
+        assert_eq!(why("NSURLErrorDomain", -999), None);
+        assert_eq!(why("WebKitErrorDomain", 102), None);
+        assert_eq!(why("NSPOSIXErrorDomain", -1003), Some(Trouble::Other("words".into())));
+    }
+}

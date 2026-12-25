@@ -86,8 +86,8 @@ impl App for Browser {
                     .on_input(Msg::Typed)
                     .on_submit(Msg::Go),
             );
-        let page =
-            Web::url(&self.home).allow(|ask| matches!(ask, WebAsk::Go(url) if url.starts_with("https://") || url.starts_with("http://")));
+        let page = Web::url(&self.home)
+            .allow(|ask| matches!(ask, WebAsk::Go(url) | WebAsk::Frame(url) if url.starts_with("https://") || url.starts_with("http://")));
         col()
             .fill(t.background)
             .child(bar)

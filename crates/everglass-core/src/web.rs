@@ -95,9 +95,11 @@ pub enum Profile {
 /// Something a page wants to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebAsk {
-    /// Go to this address, in the page or in a frame of it. Redirects are asked about one by one. The address the app gave
-    /// is not asked about.
+    /// Go to this address, with the whole page. Redirects are asked about one by one. The address the app gave is not asked
+    /// about.
     Go(String),
+    /// Show this address in a frame of the page. Redirects are asked about too.
+    Frame(String),
     /// Download this address.
     Download(String),
     /// Use the camera.
@@ -113,8 +115,18 @@ pub enum WebAsk {
 pub enum WebEvent {
     /// The page went somewhere, or began or ended loading.
     At(WebAt),
-    /// The page is there. One that can't be reached stops loading without this.
+    /// The page is there.
     Loaded,
+    /// The page can't be reached, or broke off. No `Loaded` comes. A wrong certificate ends here as well: there is no way
+    /// past it.
+    Unreachable {
+        /// The address.
+        url: String,
+        /// Why.
+        why: Unreached,
+    },
+    /// What the system ran the page with is gone, and the page with it. [`WebDo::Reload`] brings it back.
+    Gone,
     /// What the page calls itself. It may say anything.
     Title(String),
     /// The page sent text, with `window.ipc.postMessage(text)`. Only with [`Web::messages`].
@@ -162,6 +174,23 @@ pub enum WebEvent {
     },
     /// The page can't be shown, and why, or it can't do what it was told. Also where there are no web views.
     Failed(String),
+}
+
+/// Why a page can't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unreached {
+    /// There is no computer of this name. Without a network, some systems say this too.
+    NoSuchName,
+    /// The computer doesn't take the connection.
+    Refused,
+    /// No answer came in time.
+    TimedOut,
+    /// The computer can't show that it is who it says.
+    Certificate,
+    /// This computer has no network.
+    Offline,
+    /// Something else, in the system's words.
+    Other(String),
 }
 
 /// Where a web view is.

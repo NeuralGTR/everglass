@@ -57,13 +57,18 @@ Give it a key, so that it stays the same view while the screen around it changes
 
 `Web::url` shows an address that begins with `https://` or `http://`. `Web::html` shows HTML of the app's own. When the view gives another one, that is loaded. `cx.web(key, …)` goes to an address, back, forward, or loads again.
 
-`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. A page that can't be reached stops loading, and no `Loaded` comes. On Windows it does come, for the page that says what went wrong.
+`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. `WebEvent::Loaded` comes when the page is there.
+
+When it can't be reached, `WebEvent::Unreachable` comes instead, with the address and why: `NoSuchName`, `Refused`, `TimedOut`, `Certificate`, `Offline`, or `Other` with the system's words. A server with a wrong certificate is never opened, and the user isn't offered a way past it. The user's own certificates are never shown to a server. Windows shows the browser's page that says what went wrong; on macOS and Linux the page before it stays.
+
+`WebEvent::Gone` comes when the process that the system runs the page with ends, as after a crash. `WebDo::Reload` brings the page back.
 
 ## What a page may do
 
 A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, unless `allow` says yes:
 
-- going to another address, in the page or in a frame of it. Redirects are asked about too: allow what the site needs, such as its address with `www`. On Windows frames are not asked about: `frame-src` in a `Content-Security-Policy` keeps them out of HTML of your own
+- going to another address, `WebAsk::Go`. Redirects are asked about too: allow what the site needs, such as its address with `www`
+- showing an address in a frame of the page, `WebAsk::Frame`, at any depth. Windows may ask the server for the address of a refused frame all the same, but shows nothing of it. So does Linux where your answers for the page and for a frame differ, as it doesn't say beforehand which of them goes. An address that neither may go to is told as `Go` there
 - downloads. An allowed one goes into the folder for downloads and never replaces a file
 - the camera and the microphone. The system then asks the user as well
 
@@ -153,7 +158,7 @@ use everglass::prelude::*;
 
 fn page(port: u16, password: &str) -> El<()> {
     let proxy = Through::new("127.0.0.1", port).sign_in("app", password);
-    web(Web::url("https://example.com").through(proxy).allow(|ask| matches!(ask, WebAsk::Go(_)))).key("page").label("Page")
+    web(Web::url("https://example.com").through(proxy).allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_)))).key("page").label("Page")
 }
 ```
 

@@ -13,6 +13,8 @@ pub struct Room {
     view: Retained<NSView>,
     /// The window's own view, which has the keyboard otherwise.
     around: Retained<NSView>,
+    /// Who tells what happens to the page.
+    pub(crate) watching: crate::watch::Kept,
 }
 
 impl Room {
@@ -27,7 +29,7 @@ impl Room {
         let view = NSView::initWithFrame(NSView::alloc(main), NSRect::ZERO);
         view.setClipsToBounds(true);
         around.addSubview(&view);
-        Some(Self { view, around })
+        Some(Self { view, around, watching: Default::default() })
     }
 
     /// Moves it to here, from the window's upper left corner.

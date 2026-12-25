@@ -61,9 +61,13 @@ mod real {
 
     #[cfg(not(target_os = "macos"))]
     use everglass_core::Vec2;
-    use everglass_core::{Drive, Page, Profile, Rect, Serve, Through, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
+    use everglass_core::{Drive, Page, Profile, Rect, Serve, Through, Unreached, Web, WebAsk, WebAt, WebDo, WebEvent, WebView as Wanted};
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     use everglass_core::{Image, Key};
+    #[cfg(target_os = "macos")]
+    use everglass_macos::Trouble;
+    #[cfg(target_os = "windows")]
+    use everglass_windows::Trouble;
     use winit::window::Window;
     #[cfg(not(target_os = "macos"))]
     use wry::WebContext;
@@ -81,8 +85,15 @@ mod real {
         told: Vec<WebEvent>,
         /// HTML of the app's own is on its way. On Windows it comes as an address with all of it inside.
         own: bool,
-        /// It was not allowed to go somewhere. Windows says that such a page is there all the same.
+        /// The page didn't get where it was going. Some systems say that it is there all the same.
         stopped: bool,
+        /// Where the page was going last.
+        going: String,
+        /// What is asked about next is for a frame in the page. macOS says so beforehand.
+        frame: bool,
+        /// Where only the page may go, or only a frame, and Linux hasn't said yet which of them it is. True for the page.
+        #[cfg(target_os = "linux")]
+        unsure: Vec<(String, bool)>,
         loading: bool,
         /// Nothing may be loaded yet, as its proxy isn't ready, or ever, as it can't be had.
         #[cfg(target_os = "macos")]
@@ -195,6 +206,36 @@ mod real {
         }
     }
 
+    /// The page couldn't get where it was going.
+    fn unreachable(n: u64, url: Option<String>, why: Unreached) {
+        at_desk(n, |d| {
+            d.stopped = true;
+            let url = named(url.unwrap_or_else(|| d.going.clone()));
+            d.told.push(WebEvent::Unreachable { url, why });
+        });
+    }
+
+    /// Why, as an app is told.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn why_of(why: Trouble) -> Unreached {
+        match why {
+            Trouble::NoSuchName => Unreached::NoSuchName,
+            Trouble::Refused => Unreached::Refused,
+            Trouble::TimedOut => Unreached::TimedOut,
+            Trouble::Certificate => Unreached::Certificate,
+            Trouble::Offline => Unreached::Offline,
+            #[cfg(target_os = "windows")]
+            Trouble::Proxy => Unreached::Other("The proxy wants a name and a password.".into()),
+            Trouble::Other(words) => Unreached::Other(words),
+        }
+    }
+
+    /// Whether this address is the app's own, or one that it gave.
+    fn known(n: u64, url: &str) -> bool {
+        matches!(url, "about:blank" | "about:srcdoc")
+            || at_desk(n, |d| d.given.as_deref() == Some(url) || url.starts_with(OWN) && d.web.served.is_some()) == Some(true)
+    }
+
     /// Whether a page may go to an address. The app's own pages are at `about:blank`.
     fn goes(n: u64, url: String) -> bool {
         at_desk(n, |d| {
@@ -202,17 +243,24 @@ mod real {
                 d.given = Some(url.clone());
             }
         });
-        let own = || url.starts_with(OWN) && at_desk(n, |d| d.web.served.is_some()) == Some(true);
-        if matches!(url.as_str(), "about:blank" | "about:srcdoc") || own() || at_desk(n, |d| d.given.as_ref() == Some(&url)) == Some(true) {
+        let frame = at_desk(n, |d| {
+            if !d.frame {
+                (d.stopped, d.going) = (false, url.clone());
+            }
+            d.frame
+        });
+        if known(n, &url) {
             return true;
         }
+        let what = if frame == Some(true) { WebAsk::Frame } else { WebAsk::Go };
         if past_proxy(&url) && at_desk(n, |d| d.web.through.is_some()) == Some(true) {
-            tell(n, WebEvent::Refused(WebAsk::Go(url)));
+            tell(n, WebEvent::Refused(what(url)));
             return false;
         }
-        let yes = ask(n, WebAsk::Go(url));
-        at_desk(n, |d| d.stopped = cfg!(windows) && !yes);
-        yes
+        #[cfg(target_os = "linux")]
+        return linux::goes(n, url);
+        #[cfg(not(target_os = "linux"))]
+        ask(n, what(url))
     }
 
     /// Where a download goes: into the folder for them, whatever name the page gave it, and never over another file.
@@ -394,6 +442,10 @@ mod real {
                 told: Vec::new(),
                 own: false,
                 stopped: false,
+                going: String::new(),
+                frame: false,
+                #[cfg(target_os = "linux")]
+                unsure: Vec::new(),
                 loading: false,
                 #[cfg(target_os = "macos")]
                 held: web.through.is_some(),
@@ -489,7 +541,8 @@ mod real {
                 .with_on_page_load_handler(move |event, _| {
                     at_desk(n, |d| {
                         d.loading = matches!(event, PageLoadEvent::Started);
-                        if !d.loading && !std::mem::take(&mut d.stopped) {
+                        // Windows says it apart, with how it ended.
+                        if !d.loading && !std::mem::take(&mut d.stopped) && !cfg!(windows) {
                             d.told.push(WebEvent::Loaded);
                         }
                     });
@@ -520,6 +573,9 @@ mod real {
             };
             let builder = keep(builder.with_id(&name), &w.web.profile);
             #[cfg(target_os = "macos")]
+            let builder =
+                wry::WebViewBuilderExtDarwin::with_on_web_content_process_terminate_handler(builder, move || tell(n, WebEvent::Gone));
+            #[cfg(target_os = "macos")]
             let room = objc2::MainThreadMarker::new()
                 .and_then(|main| everglass_macos::Room::new(main, window))
                 .ok_or("There is no window to show a web page in.")?;
@@ -529,11 +585,39 @@ mod real {
             let view = builder.build_as_child(window);
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
             #[cfg(target_os = "macos")]
+            if let Some(main) = objc2::MainThreadMarker::new() {
+                let before = move |frame| _ = at_desk(n, |d| d.frame = frame);
+                room.watch(main, before, move |url, why| unreachable(n, url, why_of(why)))?;
+            }
+            #[cfg(target_os = "macos")]
             if let Some(t) = &w.web.through {
                 go_through(&room, &w.web.profile, t, n)?;
             }
             #[cfg(target_os = "windows")]
             let steer = everglass_windows::Page::new(wry::WebViewExtWindows::webview(&view));
+            #[cfg(target_os = "windows")]
+            {
+                let frame = move |url| {
+                    at_desk(n, |d| d.frame = true);
+                    let yes = goes(n, url);
+                    at_desk(n, |d| d.frame = false);
+                    yes
+                };
+                let signs = w.web.through.as_ref().is_some_and(|t| t.sign_in.is_some());
+                let ended = move || -> Box<dyn FnOnce(Option<Trouble>)> {
+                    let going = at_desk(n, |d| d.going.clone()).unwrap_or_default();
+                    // A download ends the way of the page as well.
+                    let load = at_desk(n, |d| d.downloads.iter().any(|(from, _)| *from == going)) == Some(true);
+                    Box::new(move |why| match why {
+                        Some(_) if load => {}
+                        // It is being answered, and the page comes by itself then.
+                        Some(Trouble::Proxy) if signs => {}
+                        Some(why) => unreachable(n, Some(going), why_of(why)),
+                        None => tell(n, WebEvent::Loaded),
+                    })
+                };
+                steer.watch(frame, ended, move || tell(n, WebEvent::Gone))?;
+            }
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
                 steer.sign_in(&t.host, t.port, name, password, move || {
@@ -1044,13 +1128,17 @@ mod real {
     mod linux {
         use std::cell::Cell;
 
-        use everglass_core::{Does, Image, Key, Rect, WebDo, WebEvent};
+        use everglass_core::{Does, Image, Key, Rect, Unreached, WebAsk, WebDo, WebEvent};
         use gtk::cairo::ImageSurface;
         use gtk::gdk::{EventButton, EventKey, EventType};
         use gtk::glib::translate::ToGlibPtr;
         use gtk::prelude::{Cast, SeatExt, WidgetExt};
         use javascriptcore::ValueExt;
-        use webkit2gtk::{FindControllerExt, FindOptions, SettingsExt, SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
+        use webkit2gtk::{
+            AuthenticationRequestExt, AuthenticationScheme, FindControllerExt, FindOptions, NetworkError, PolicyDecisionExt,
+            PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, SnapshotOptions,
+            SnapshotRegion, URIRequestExt, WebResourceExt, WebView, WebViewExt,
+        };
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
         use x11rb::connection::Connection;
@@ -1141,8 +1229,85 @@ mod real {
             }
         }
 
-        /// Tells the app what a search found.
+        /// Whether something may go to an address. WebKitGTK doesn't say whether it is the page or a frame in it. It is let
+        /// through when one of them may, and [`watch`] stops the wrong one before anything of it is shown.
+        pub fn goes(n: u64, url: String) -> bool {
+            let Some(web) = super::at_desk(n, |d| d.web.clone()) else { return false };
+            let (page, frame) = (web.allows(&WebAsk::Go(url.clone())), web.allows(&WebAsk::Frame(url.clone())));
+            if !page && !frame {
+                super::tell(n, WebEvent::Refused(WebAsk::Go(url)));
+            } else if page != frame {
+                super::at_desk(n, |d| d.unsure.push((whole(&url), page)));
+            }
+            page || frame
+        }
+
+        /// An address without its part.
+        fn whole(url: &str) -> String {
+            url.split('#').next().unwrap_or_default().to_owned()
+        }
+
+        /// Tells why a page can't be reached, and stops what [`goes`] couldn't decide.
+        fn watch(page: &WebView, n: u64) {
+            page.connect_decide_policy(move |page, what, kind| {
+                let answer = what.dynamic_cast_ref::<ResponsePolicyDecision>().filter(|_| kind == PolicyDecisionType::Response);
+                let Some(url) = answer.and_then(|a| a.request()?.uri()) else { return false };
+                // The address of the view is still the old one, but its main resource is what the page itself is going to be.
+                let whole = whole(&url);
+                let itself = page.main_resource().and_then(|r| r.uri()).is_some_and(|u| self::whole(&u) == whole);
+                let may = super::at_desk(n, |d| {
+                    let at = d.unsure.iter().position(|u| u.0 == whole)?;
+                    Some(d.unsure.remove(at).1)
+                });
+                if may.flatten().is_none_or(|page| page == itself) {
+                    return false;
+                }
+                super::tell(n, WebEvent::Refused(if itself { WebAsk::Go } else { WebAsk::Frame }(url.into())));
+                what.ignore();
+                true
+            });
+            page.connect_load_failed(move |_, _, url, why| {
+                match unreached(why) {
+                    Some(why) => super::unreachable(n, Some(url.to_owned()), why),
+                    None => _ = super::at_desk(n, |d| d.stopped = true),
+                }
+                // Nothing is shown in its place.
+                true
+            });
+            page.connect_load_failed_with_tls_errors(move |_, url, _, _| {
+                super::unreachable(n, Some(url.to_owned()), Unreached::Certificate);
+                true
+            });
+            page.connect_web_process_terminated(move |_, _| super::tell(n, WebEvent::Gone));
+            // The user's own certificates are never offered.
+            page.connect_authenticate(|_, ask| {
+                let own = ask.scheme() == AuthenticationScheme::ClientCertificateRequested;
+                if own {
+                    ask.cancel();
+                }
+                own
+            });
+        }
+
+        /// Why, by the error of the library it comes from. Nothing when it was only stopped.
+        fn unreached(why: &gtk::glib::Error) -> Option<Unreached> {
+            use gtk::gio::{IOErrorEnum, ResolverError, TlsError};
+            if why.matches(NetworkError::Cancelled) || why.matches(PolicyError::FrameLoadInterruptedByPolicyChange) {
+                return None;
+            }
+            Some(match (why.kind::<IOErrorEnum>(), why.kind::<ResolverError>(), why.kind::<TlsError>()) {
+                (Some(IOErrorEnum::ConnectionRefused), ..) => Unreached::Refused,
+                (Some(IOErrorEnum::TimedOut), ..) => Unreached::TimedOut,
+                (Some(IOErrorEnum::NetworkUnreachable), ..) => Unreached::Offline,
+                (_, Some(ResolverError::NotFound | ResolverError::TemporaryFailure), _) => Unreached::NoSuchName,
+                (_, _, Some(TlsError::BadCertificate)) => Unreached::Certificate,
+                _ => Unreached::Other(why.message().to_owned()),
+            })
+        }
+
+        /// Tells the app what happens to the page, and what a search found.
         pub fn listen(page: &WebView, n: u64, through: bool) {
+            watch(page, n);
             if through {
                 go_through(page);
             }
