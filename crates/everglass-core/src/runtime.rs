@@ -3736,14 +3736,26 @@ impl<A: App> Runtime<A> {
                     self.scroll_to(i, y + by.y);
                 }
             }
-            Input::Key { key, mods } => self.key(key, mods),
+            Input::Key { key, mods } => {
+                self.key(key, mods);
+                self.lives_place_used();
+            }
+            Input::KeyPlace(place) => self.live_place(place),
+            Input::Side { at, forward, down } => {
+                let button = if forward { Button::Forward } else { Button::Back };
+                if down {
+                    self.live_down(at, button, 1, self.live_mods());
+                } else {
+                    self.live_up(at, button);
+                }
+            }
             Input::KeyUp { key, mods } => self.live_key_up(&key, mods),
             Input::Held(mods) => self.live_held(mods),
             Input::Front(yes) => self.live_front(yes),
             Input::Text(t) => self.type_text(&t, true),
             Input::Paste(t) => self.type_text(&t.replace("\r\n", "\n"), false),
-            Input::Preedit(t) => {
-                self.live_composing(t.clone());
+            Input::Preedit { text: t, selected } => {
+                self.live_composing(t.clone(), selected);
                 if let Some(s) = self.editor().and_then(|i| self.states.get_mut(&self.nodes[i].id)) {
                     (s.code.composing, s.code.follow) = (t.clone(), true);
                     self.dirty = true;

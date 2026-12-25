@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use everglass::agent::Session;
 use everglass::prelude::*;
-use everglass::{Button, Feed, Frame, Input, Order, Point, Rect, Vec2, WheelUnit};
+use everglass::{Button, Feed, Frame, Input, KeyPlace, Order, Point, Rect, Vec2, WheelUnit};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Msg {
@@ -147,6 +147,17 @@ fn a_press_a_wheel_and_a_drag_reach_it_in_its_own_places() {
         .collect();
     assert_eq!(buttons, [(Button::Other, true), (Button::Other, false), (Button::Middle, true), (Button::Middle, false)]);
 
+    for (forward, button) in [(false, Button::Back), (true, Button::Forward)] {
+        let at = Point::new(30.0, 30.0);
+        s.app().handle(Input::Side { at, forward, down: true });
+        s.app().handle(Input::Side { at, forward, down: false });
+        let at = Point::new(10.0, 10.0);
+        assert_eq!(
+            take(&heard),
+            [LiveEvent::Pressed { at, button, clicks: 1, mods: NONE }, LiveEvent::Released { at, button, clicks: 1, mods: NONE },]
+        );
+    }
+
     s.scroll("#page", 30.0).unwrap();
     let by = Vec2::new(0.0, 30.0);
     assert!(take(&heard).iter().any(|e| matches!(e, LiveEvent::Wheel { by: b, unit: WheelUnit::Pixels, .. } if *b == by)));
@@ -169,7 +180,13 @@ fn a_press_a_wheel_and_a_drag_reach_it_in_its_own_places() {
 #[test]
 fn keys_go_down_and_up_and_letters_write() {
     let (mut s, _feed, _, heard, _) = open(false);
-    let key = |key: Key, down, again, mods| LiveEvent::Key { key, down, again, mods };
+    let key = |key: Key, down, again, mods| {
+        let code = match &key {
+            Key::Char(c) => format!("Key{}", c.to_ascii_uppercase()),
+            _ => "ArrowLeft".into(),
+        };
+        LiveEvent::Key { key, place: KeyPlace { code, keypad: false }, down, again, mods }
+    };
     s.click("#page").unwrap();
     take(&heard);
     // This letter by itself is one of the app's shortcuts, but not where it may be written.
@@ -210,6 +227,20 @@ fn keys_go_down_and_up_and_letters_write() {
     s.app().handle(Input::Held(NONE));
     assert!(take(&heard).contains(&key(Key::Char('x'), false, false, NONE)));
 
+    // The same number is there twice, and both can be held.
+    let one = |code: &str, keypad| KeyPlace { code: code.into(), keypad };
+    let (top, side) = (one("Digit1", false), one("Numpad1", true));
+    for place in [&top, &side] {
+        s.app().handle(Input::KeyPlace(place.clone()));
+        s.app().handle(Input::Key { key: Key::Char('1'), mods: NONE });
+    }
+    s.app().handle(Input::KeyPlace(side.clone()));
+    s.app().handle(Input::KeyUp { key: Key::Char('1'), mods: NONE });
+    s.app().handle(Input::KeyPlace(top.clone()));
+    s.app().handle(Input::KeyUp { key: Key::Char('1'), mods: NONE });
+    let told = |place: &KeyPlace, down| LiveEvent::Key { key: Key::Char('1'), place: place.clone(), down, again: false, mods: NONE };
+    assert_eq!(take(&heard), [told(&top, true), told(&side, true), told(&side, false), told(&top, false)]);
+
     // Another window comes to the front, and this one again.
     s.app().handle(Input::Front(false));
     s.app().handle(Input::Front(true));
@@ -234,12 +265,20 @@ fn an_input_method_works_at_its_caret() {
     // A caret can't be anywhere else than in the picture.
     feed.caret(Some(Rect::new(-1e300, 1e300, 5.0, 1e301)));
     assert_eq!(s.app().caret(), Some(Rect::new(20.0, 120.0, 25.0, 120.0)));
-    s.app().handle(Input::Preedit(String::new()));
-    s.app().handle(Input::Preedit("ni".into()));
-    s.app().handle(Input::Preedit(String::new()));
+    s.app().handle(Input::Preedit { text: String::new(), selected: None });
+    s.app().handle(Input::Preedit { text: "ni".into(), selected: None });
+    s.app().handle(Input::Preedit { text: String::new(), selected: None });
     s.app().handle(Input::Text("你".into()));
-    let c = |t: &str| LiveEvent::Composing(t.into());
+    let c = |t: &str| LiveEvent::Composing { text: t.into(), selected: (t.len(), t.len()) };
     assert_eq!(take(&heard), [c("ni"), c(""), LiveEvent::Text("你".into())]);
+
+    // What is selected never cuts a letter, whatever the system says.
+    for (says, is) in [((0, 3), (0, 3)), ((4, 1), (0, 3)), ((3, 99), (3, 6))] {
+        s.app().handle(Input::Preedit { text: "日本".into(), selected: Some(says) });
+        assert_eq!(take(&heard), [LiveEvent::Composing { text: "日本".into(), selected: is }]);
+    }
+    s.app().handle(Input::Preedit { text: String::new(), selected: None });
+    assert_eq!(take(&heard), [c("")], "it was called off");
 
     feed.point(Pointer::Text);
     s.step("point #page 5 5").unwrap();

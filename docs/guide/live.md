@@ -73,7 +73,9 @@ s.click("#page").unwrap();
 `on_live` gets a `LiveEvent` for each thing. Pass it on right there and return `None`; a message is for what the app itself wants to know. Don't wait there for the other program: it may hang. Hand the event to a thread, as [`examples/screen`](../../examples/screen/src/lib.rs) does.
 
 - Places are in points from the upper left corner of the element. A button that went down on it keeps the pointer until it is let go, also outside.
-- A key comes when it goes down, when it repeats and when it is let go. One that writes is followed by its `Text`. After `Focus(false)` every key counts as let go.
+- A key comes when it goes down, when it repeats and when it is let go. `place` says which one it is on the keyboard, as browsers do: `KeyA`, and whether it is on the block of numbers.
+- What an input method is still composing comes as `Composing`, with what is selected in it, counted in bytes. It is empty when the text is done or called off.
+- A key that writes is followed by its `Text`. After `Focus(false)` every key counts as let go.
 - The app's own keys and menus come first, but a letter by itself always goes to the picture. So do Tab and Escape, so give people another key to leave with. The example takes Control and Tab.
 - `feed.caret` says where text is written. Without it there is no input method. `feed.point` says what the mouse pointer looks like.
 

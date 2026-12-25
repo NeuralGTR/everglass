@@ -31,14 +31,14 @@ use std::time::{Duration, Instant};
 
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use everglass_core::{
-    App, Does, Drawing, Drive, Env, Fonts, Input, Key, Mods, PaintMode, Place, Point, Pointer, Rect, Runtime, Size, SpellAsk, Vec2,
-    WheelUnit, Window as WindowLike, choose_language, reads_right_to_left,
+    App, Does, Drawing, Drive, Env, Fonts, Input, Key, KeyPlace, Mods, PaintMode, Place, Point, Pointer, Rect, Runtime, Size, SpellAsk,
+    Vec2, WheelUnit, Window as WindowLike, choose_language, reads_right_to_left,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey, PhysicalKey};
+use winit::keyboard::{Key as WinitKey, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
 
 use desktop::Desktop;
@@ -1078,6 +1078,9 @@ impl ApplicationHandler<Event> for Shell {
                     ElementState::Pressed if other => Input::Context(at),
                     ElementState::Pressed if button == MouseButton::Left => Input::Down { at, clicks: o.clicks(), mods },
                     ElementState::Released if button == MouseButton::Left => Input::Up(at),
+                    _ if matches!(button, MouseButton::Back | MouseButton::Forward) => {
+                        Input::Side { at, forward: button == MouseButton::Forward, down: state == ElementState::Pressed }
+                    }
                     _ if button == MouseButton::Middle => Input::Middle { at, down: state == ElementState::Pressed },
                     _ => return,
                 };
@@ -1120,9 +1123,9 @@ impl ApplicationHandler<Event> for Shell {
                 let p = t.location.to_logical::<f64>(scale);
                 o.touches.touch(t.id, t.phase, Point::new(p.x, p.y), now, &mut *o.app);
             }
-            WindowEvent::Ime(Ime::Preedit(t, _)) => self.handle(i, Input::Preedit(t)),
+            WindowEvent::Ime(Ime::Preedit(text, selected)) => self.handle(i, Input::Preedit { text, selected }),
             WindowEvent::Ime(Ime::Commit(t)) => {
-                self.handle(i, Input::Preedit(String::new()));
+                self.handle(i, Input::Preedit { text: String::new(), selected: None });
                 self.handle(i, Input::Text(t));
             }
             // Alt by itself shows a menu bar that waits. With anything else in between it is for that.
@@ -1152,6 +1155,7 @@ impl ApplicationHandler<Event> for Shell {
                 } else if o.app.takes_keys() {
                     // The program behind the picture hears of the key, and then of what it writes.
                     if let Some(key) = named {
+                        self.handle(i, Input::KeyPlace(key_place(event.physical_key, event.location)));
                         // AltGr, which comes as Control and Alt, only chose the letter.
                         let mods = if writes && !command && mods.ctrl { Mods { ctrl: false, alt: false, ..mods } } else { mods };
                         self.handle(i, Input::Key { key, mods });
@@ -1169,6 +1173,7 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 if let Some(k) = self.keys.iter().position(|k| k.0 == event.physical_key) {
                     let key = self.keys.remove(k).1;
+                    self.handle(i, Input::KeyPlace(key_place(event.physical_key, event.location)));
                     self.handle(i, Input::KeyUp { key, mods });
                 }
             }
@@ -1176,6 +1181,17 @@ impl ApplicationHandler<Event> for Shell {
         }
         self.follow(events);
     }
+}
+
+fn key_place(key: PhysicalKey, at: KeyLocation) -> KeyPlace {
+    let code = match key {
+        // Their names are those of browsers, but for these two.
+        PhysicalKey::Code(KeyCode::SuperLeft) => "MetaLeft".into(),
+        PhysicalKey::Code(KeyCode::SuperRight) => "MetaRight".into(),
+        PhysicalKey::Code(c) => format!("{c:?}"),
+        PhysicalKey::Unidentified(_) => String::new(),
+    };
+    KeyPlace { code, keypad: at == KeyLocation::Numpad }
 }
 
 fn key(k: &WinitKey) -> Option<Key> {

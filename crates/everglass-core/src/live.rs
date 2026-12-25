@@ -6,7 +6,7 @@ use kurbo::{Point, Rect, Vec2};
 use crate::app::{App, Waker};
 use crate::el::{Kind, Pointer};
 use crate::image::{Image, LARGEST};
-use crate::input::{Key, Mods, WheelUnit};
+use crate::input::{Key, KeyPlace, Mods, WheelUnit};
 use crate::runtime::{Runtime, inner};
 
 /// The picture of another program, or of another part of this one, to show with [`live_view`](crate::live_view). Cheap to
@@ -288,6 +288,10 @@ pub enum Button {
     Other,
     /// The middle one, usually the wheel.
     Middle,
+    /// The one that goes back, usually at the side.
+    Back,
+    /// The one that goes forward, usually at the side.
+    Forward,
 }
 
 /// What a [`live_view`](crate::live_view) has to pass on to whatever draws its picture. Places are in points from its upper
@@ -353,6 +357,8 @@ pub enum LiveEvent {
     Key {
         /// The key.
         key: Key,
+        /// Which one it is on the keyboard, whatever it writes.
+        place: KeyPlace,
         /// Whether it went down.
         down: bool,
         /// It is held, and the keyboard repeats it.
@@ -362,8 +368,13 @@ pub enum LiveEvent {
     },
     /// Finished text: typed, pasted, dictated, or from an input method.
     Text(String),
-    /// Text an input method is still composing, to show at the caret. Empty when it stops.
-    Composing(String),
+    /// Text an input method is still composing, to show at the caret. Empty when it stops, also when it was called off.
+    Composing {
+        /// The text, in place of the one before.
+        text: String,
+        /// What is selected in it, from where to where, in bytes of `text`. Both are the same for a caret. They never cut a letter.
+        selected: (usize, usize),
+    },
     /// No more pictures come, and why.
     Ended(String),
 }
@@ -374,7 +385,9 @@ pub(crate) struct Lives {
     told: Vec<Told>,
     mods: Mods,
     /// The keys that went down on the one with the keyboard.
-    keys: Vec<Key>,
+    keys: Vec<(Key, KeyPlace)>,
+    /// Where the key is that comes next.
+    place: Option<KeyPlace>,
     /// The buttons that went down on one of them: which, how often in a row, and on which element.
     held: Vec<(Button, u8, u64)>,
     /// Which one the pointer is over.
@@ -477,7 +490,7 @@ impl<A: App> Runtime<A> {
                 if !focused {
                     self.lives.keys.clear();
                     if std::mem::take(&mut t.composing) {
-                        events.push((i, LiveEvent::Composing(String::new())));
+                        events.push((i, LiveEvent::Composing { text: String::new(), selected: (0, 0) }));
                     }
                 }
                 events.push((i, LiveEvent::Focus(focused)));
@@ -575,8 +588,8 @@ impl<A: App> Runtime<A> {
         let Some(i) = self.live_typist().filter(|_| was != mods) else { return };
         // A Mac doesn't say that a key was let go while Command was held.
         if was.meta && !mods.meta {
-            for key in std::mem::take(&mut self.lives.keys) {
-                self.tell_live(i, LiveEvent::Key { key, down: false, again: false, mods });
+            for (key, place) in std::mem::take(&mut self.lives.keys) {
+                self.tell_live(i, LiveEvent::Key { key, place, down: false, again: false, mods });
             }
         }
         self.tell_live(i, LiveEvent::Mods(mods));
@@ -592,18 +605,30 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn live_key(&mut self, i: usize, key: Key, mods: Mods) {
-        let again = self.lives.keys.contains(&key);
+        let place = self.lives.place.take().unwrap_or_else(|| key.usual_place());
+        let one = (key.clone(), place.clone());
+        let again = self.lives.keys.contains(&one);
         if !again {
-            self.lives.keys.push(key.clone());
+            self.lives.keys.push(one);
         }
-        self.tell_live(i, LiveEvent::Key { key, down: true, again, mods });
+        self.tell_live(i, LiveEvent::Key { key, place, down: true, again, mods });
+    }
+
+    /// The key went elsewhere, so the next one isn't there.
+    pub(crate) fn lives_place_used(&mut self) {
+        self.lives.place = None;
+    }
+
+    pub(crate) fn live_place(&mut self, place: KeyPlace) {
+        self.lives.place = Some(place);
     }
 
     pub(crate) fn live_key_up(&mut self, key: &Key, mods: Mods) {
-        let Some(k) = self.lives.keys.iter().position(|k| k == key) else { return };
-        let key = self.lives.keys.remove(k);
+        let at = self.lives.place.take();
+        let Some(k) = self.lives.keys.iter().position(|k| k.0 == *key && at.as_ref().is_none_or(|p| *p == k.1)) else { return };
+        let (key, place) = self.lives.keys.remove(k);
         if let Some(i) = self.live_typist() {
-            self.tell_live(i, LiveEvent::Key { key, down: false, again: false, mods });
+            self.tell_live(i, LiveEvent::Key { key, place, down: false, again: false, mods });
         }
     }
 
@@ -613,13 +638,15 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    pub(crate) fn live_composing(&mut self, text: String) {
+    pub(crate) fn live_composing(&mut self, text: String, selected: Option<(usize, usize)>) {
         let Some(i) = self.live_typist() else { return };
         let id = self.nodes[i].id;
         let Some(t) = self.lives.told.iter_mut().find(|t| t.id == id) else { return };
         // Empty ones come before every text too.
         if std::mem::replace(&mut t.composing, !text.is_empty()) || !text.is_empty() {
-            self.tell_live(i, LiveEvent::Composing(text));
+            let at = |n: usize| text.floor_char_boundary(n);
+            let (a, b) = selected.map_or((text.len(), text.len()), |(a, b)| (at(a.min(b)), at(a.max(b))));
+            self.tell_live(i, LiveEvent::Composing { text, selected: (a, b) });
         }
     }
 

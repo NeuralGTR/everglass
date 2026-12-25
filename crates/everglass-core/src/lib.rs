@@ -59,7 +59,7 @@ pub use el::{
 };
 pub use film::Film;
 pub use image::Image;
-pub use input::{Input, Key, Mods, Pasted, WheelUnit};
+pub use input::{Input, Key, KeyPlace, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use language::{choose_language, reads_right_to_left};

@@ -49,8 +49,8 @@ fn another_program_is_seen_pressed_and_typed_in() {
     until(&mut s, |s| s.picture().rgba != before);
     s.key("backspace").unwrap();
     until(&mut s, |s| said(s).contains("Hello, Ad."));
-    s.app().handle(Input::Preedit("a".into()));
-    s.app().handle(Input::Preedit(String::new()));
+    s.app().handle(Input::Preedit { text: "a".into(), selected: None });
+    s.app().handle(Input::Preedit { text: String::new(), selected: None });
     s.app().handle(Input::Text("à".into()));
     until(&mut s, |s| said(s).contains("Hello, Adà."));
     s.step("point #page 60 90").unwrap();

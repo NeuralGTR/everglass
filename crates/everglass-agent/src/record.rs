@@ -139,8 +139,8 @@ impl Recorder {
             }
             // Its pixels aren't in a file that a step could name.
             Input::PasteThing(Pasted::Picture(_)) => self.note("a picture was pasted here")?,
-            Input::ContextUp(_) | Input::KeyUp { .. } | Input::Held(_) | Input::Front(_) => {}
-            Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit(_) | Input::Middle { .. } => {}
+            Input::ContextUp(_) | Input::KeyPlace(_) | Input::Side { .. } | Input::KeyUp { .. } | Input::Held(_) | Input::Front(_) => {}
+            Input::Over(_) | Input::OverEnd | Input::Move(_) | Input::Leave | Input::Preedit { .. } | Input::Middle { .. } => {}
         }
         Ok(())
     }

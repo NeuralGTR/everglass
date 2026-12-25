@@ -22,6 +22,8 @@ pub fn write(e: &LiveEvent) -> Option<String> {
         Button::Main => "main",
         Button::Other => "other",
         Button::Middle => "middle",
+        Button::Back => "back",
+        Button::Forward => "forward",
     };
     Some(match e {
         LiveEvent::Size { width, height, scale } => format!("size {width} {height} {scale}"),
@@ -36,7 +38,7 @@ pub fn write(e: &LiveEvent) -> Option<String> {
         }
         LiveEvent::Key { key, down, mods, .. } => format!("key {} {} {}", u8::from(*down), held(*mods), named(key)),
         LiveEvent::Text(t) => format!("text {}", t.replace('\n', "\\n")),
-        LiveEvent::Composing(t) => format!("composing {}", t.replace('\n', " ")),
+        LiveEvent::Composing { text: t, .. } => format!("composing {}", t.replace('\n', " ")),
         LiveEvent::Mods(_) | LiveEvent::Ended(_) => return None,
     })
 }
@@ -78,7 +80,7 @@ pub fn read(line: &str) -> Option<Told> {
             }
         }
         ("text", _) => Input::Text(rest.replace("\\n", "\n")),
-        ("composing", _) => Input::Preedit(rest.into()),
+        ("composing", _) => Input::Preedit { text: rest.into(), selected: None },
         _ => return None,
     }))
 }

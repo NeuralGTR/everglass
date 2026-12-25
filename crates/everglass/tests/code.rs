@@ -244,10 +244,10 @@ fn an_input_method_writes_at_the_caret() {
     let mut s = page("ab");
     keys(&mut s, "right");
     let before = s.app().caret().unwrap();
-    s.app().handle(Input::Preedit("日本".into()));
+    s.app().handle(Input::Preedit { text: "日本".into(), selected: None });
     assert!(s.app().caret().unwrap().x0 > before.x0 + 20.0);
     assert_eq!(value(&mut s), "ab", "nothing is written yet");
-    s.app().handle(Input::Preedit(String::new()));
+    s.app().handle(Input::Preedit { text: String::new(), selected: None });
     s.app().handle(Input::Text("日本".into()));
     assert_eq!(value(&mut s), "a日本b");
 }

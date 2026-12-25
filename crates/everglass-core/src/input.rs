@@ -40,6 +40,15 @@ pub enum Input {
         /// Whether it went down.
         down: bool,
     },
+    /// The mouse button that goes back or forward, usually at the side, went down here, or was let go.
+    Side {
+        /// Where it is.
+        at: Point,
+        /// The one that goes forward.
+        forward: bool,
+        /// Whether it went down.
+        down: bool,
+    },
     /// Files are held over the window. Without a place the system didn't say where.
     Over(Option<Point>),
     /// They were taken away again.
@@ -67,6 +76,8 @@ pub enum Input {
         /// What was held with it.
         mods: Mods,
     },
+    /// Where the key is that goes down next. Comes before [`Key`](Self::Key), when the system says it.
+    KeyPlace(KeyPlace),
     /// A key was let go.
     KeyUp {
         /// The key.
@@ -85,11 +96,25 @@ pub enum Input {
     /// Finished text: typed, dictated, or committed by an input method.
     Text(String),
     /// Text an input method is still composing, shown at the caret; empty when it stops.
-    Preedit(String),
+    Preedit {
+        /// The text.
+        text: String,
+        /// What is selected in it, or where its caret is, in bytes. None when the system doesn't say.
+        selected: Option<(usize, usize)>,
+    },
     /// The clipboard's text, handed over after the app asked to paste.
     Paste(String),
     /// The clipboard's files or picture, for an element with [`El::on_paste`](crate::El::on_paste).
     PasteThing(Pasted),
+}
+
+/// Which key of the keyboard it is, whatever it writes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyPlace {
+    /// As browsers name it in `KeyboardEvent.code`: `KeyA` is where A is on an American keyboard. Empty when no one knows.
+    pub code: String,
+    /// Whether it is on the block of numbers at the side.
+    pub keypad: bool,
 }
 
 /// What was pasted, when it isn't text.
@@ -172,6 +197,34 @@ impl Mods {
 }
 
 impl Key {
+    /// Where this key is on an American keyboard, for one that no real keyboard pressed.
+    pub(crate) fn usual_place(&self) -> KeyPlace {
+        let code = match self {
+            Key::Char(c) if c.is_ascii_alphabetic() => format!("Key{}", c.to_ascii_uppercase()),
+            Key::Char(c) if c.is_ascii_digit() => format!("Digit{c}"),
+            Key::Char(c) => match c {
+                ' ' => "Space",
+                '-' => "Minus",
+                '=' => "Equal",
+                '[' => "BracketLeft",
+                ']' => "BracketRight",
+                '\\' => "Backslash",
+                ';' => "Semicolon",
+                '\'' => "Quote",
+                '`' => "Backquote",
+                ',' => "Comma",
+                '.' => "Period",
+                '/' => "Slash",
+                _ => "",
+            }
+            .into(),
+            Key::Left | Key::Right | Key::Up | Key::Down => format!("Arrow{self:?}"),
+            Key::F(n) => format!("F{n}"),
+            k => format!("{k:?}"),
+        };
+        KeyPlace { code, keypad: false }
+    }
+
     /// Reads `primary+shift+k`, `enter`, `ctrl+left`; `primary` is Command or Control, as the system has it.
     pub fn parse(s: &str) -> Option<(Key, Mods)> {
         let mut mods = Mods::default();
