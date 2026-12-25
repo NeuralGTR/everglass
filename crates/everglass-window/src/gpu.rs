@@ -55,6 +55,60 @@ const FORGET: Duration = Duration::from_secs(2);
 struct Painter {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    by: By,
+}
+
+/// What a window is drawn by.
+enum By {
+    Card(Box<Card>),
+    Processor(Box<Processor>),
+}
+
+/// The computer has no graphics card, and a program only acts as one. That is many times slower than drawing with the processor
+/// right away, so this does that, and the program only puts the finished picture on the window.
+struct Processor {
+    /// All of the window, as it was drawn last.
+    pixels: Vec<u8>,
+    size: (u32, u32),
+    /// Blue comes first on this window.
+    blue_first: bool,
+    /// The pixels are those of the last drawing.
+    good: bool,
+    /// The same where the window can copy them from. Giving it all of them each time takes far longer than what changed.
+    texture: Option<wgpu::Texture>,
+    resources: everglass_paint::vello_cpu::Resources,
+}
+
+impl Processor {
+    /// Gives the part that is new.
+    fn draw(&mut self, drawing: &Drawing, scale: f64, part: Option<Part>) -> Part {
+        use everglass_paint::vello_cpu::{Pixmap, RenderContext};
+        let all = Part { at: (0, 0), size: self.size };
+        let part = part.filter(|_| self.good);
+        let Part { at: (x, y), size: (wide, high) } = part.unwrap_or(all);
+        let mut scene = RenderContext::new(side(wide), side(high));
+        everglass_paint::paint_cpu_part(&mut scene, &mut self.resources, scale, drawing, part.map(|p| p.rect()));
+        let mut drawn = Pixmap::new(side(wide), side(high));
+        scene.flush();
+        scene.render(&mut drawn, &mut self.resources);
+        // A part may reach past the window's end.
+        let new = Part { at: (x, y), size: (wide.min(self.size.0 - x), high.min(self.size.1 - y)) };
+        let long = new.size.0 as usize * 4;
+        let rows = self.pixels.chunks_exact_mut(self.size.0 as usize * 4).skip(y as usize);
+        for (row, new) in rows.zip(drawn.data_as_u8_slice().chunks_exact(wide as usize * 4)) {
+            let row = &mut row[x as usize * 4..][..long];
+            row.copy_from_slice(&new[..long]);
+            if self.blue_first {
+                row.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+            }
+        }
+        self.good = true;
+        new
+    }
+}
+
+/// Draws with the graphics card.
+struct Card {
     renderer: Renderer,
     resources: Resources,
     scene: Scene,
@@ -81,10 +135,15 @@ fn side(v: u32) -> u16 {
     v.clamp(1, 16384) as u16
 }
 
+/// Whether this is a program that acts as a graphics card.
+fn acts(adapter: &wgpu::Adapter) -> bool {
+    adapter.get_info().device_type == wgpu::DeviceType::Cpu
+}
+
 impl Painter {
-    fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, width: u32, height: u32) -> Result<Self, Error> {
+    fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, width: u32, height: u32, by_card: bool) -> Result<Self, Error> {
         let (device, queue) = Self::device(adapter)?;
-        Ok(Self::with(device, queue, format, width, height))
+        Ok(Self::with(device, queue, format, width, height, by_card))
     }
 
     fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), Error> {
@@ -95,15 +154,72 @@ impl Painter {
         .map_err(|e| Error::new("The graphics card could not be opened", e))
     }
 
-    fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
+    fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32, by_card: bool) -> Self {
+        let by = if by_card {
+            By::Card(Box::new(Card::new(&device, &queue, format, width, height)))
+        } else {
+            let blue_first = format == wgpu::TextureFormat::Bgra8Unorm;
+            let resources = everglass_paint::vello_cpu::Resources::new();
+            By::Processor(Box::new(Processor { pixels: Vec::new(), size: (0, 0), blue_first, good: false, texture: None, resources }))
+        };
+        let mut new = Self { device, queue, by };
+        new.resize(width, height);
+        new
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        match &mut self.by {
+            By::Card(c) => c.resize(width, height),
+            By::Processor(p) => {
+                (p.size, p.good, p.texture) = ((width, height), false, None);
+                p.pixels = vec![0; width as usize * height as usize * 4];
+            }
+        }
+    }
+
+    /// Draws all of it, or this part alone and leaves the rest as it is there. The processor knows what is there by itself.
+    fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture, part: Option<Part>) -> Result<(), Error> {
+        match &mut self.by {
+            By::Card(c) => c.draw(&self.device, &self.queue, drawing, scale, onto, part),
+            By::Processor(p) => {
+                let new = p.draw(drawing, scale, part);
+                let extent = |(width, height)| wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+                let kept = p.texture.get_or_insert_with(|| {
+                    self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: None,
+                        size: extent(p.size),
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: onto.format(),
+                        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    })
+                });
+                let mut to = kept.as_image_copy();
+                to.origin = wgpu::Origin3d { x: new.at.0, y: new.at.1, z: 0 };
+                let first = (u64::from(new.at.1) * u64::from(p.size.0) + u64::from(new.at.0)) * 4;
+                let rows = wgpu::TexelCopyBufferLayout { offset: first, bytes_per_row: Some(p.size.0 * 4), rows_per_image: None };
+                self.queue.write_texture(to, &p.pixels, rows, extent(new.size));
+                let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                commands.copy_texture_to_texture(kept.as_image_copy(), onto.as_image_copy(), onto.size());
+                self.queue.submit([commands.finish()]);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Card {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
         let (width, height) = (side(width), side(height));
         // Letters are drawn once and kept on one page of 8 MB. What finds no room there is drawn each time.
         let mut memory = MemorySettings::default();
         (memory.glyph_atlas_config.max_atlases, memory.glyph_atlas_config.atlas_size) = (1, (1024, 2048));
         let settings = RenderSettings::default().with_memory_settings(memory);
         let target = RenderTargetConfig { format, width, height };
-        let (renderer, resources) = Renderer::new_with(&device, &queue, &target, settings);
-        Self { device, queue, renderer, resources, scene: Scene::new(width, height), small: None, pictures: HashMap::new() }
+        let (renderer, resources) = Renderer::new_with(device, queue, &target, settings);
+        Self { renderer, resources, scene: Scene::new(width, height), small: None, pictures: HashMap::new() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -112,14 +228,14 @@ impl Painter {
         self.small = None;
     }
 
-    fn upload(&mut self, image: &Image) -> OnCard {
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> OnCard {
         let size = wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 };
         // One of a video goes where one before it was.
         let free = |p: &OnCard| p.brief && p.age > 0 && p.texture.size() == size;
         let place = image.is_brief().then(|| self.pictures.iter().find(|(_, p)| free(p)).map(|(id, _)| *id)).flatten();
         let old = place.and_then(|id| self.pictures.remove(&id)).map(|p| p.texture);
         let new = || {
-            self.device.create_texture(&wgpu::TextureDescriptor {
+            device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size,
                 mip_level_count: 1,
@@ -132,13 +248,20 @@ impl Painter {
         };
         let texture = old.unwrap_or_else(new);
         let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(image.width() * 4), rows_per_image: None };
-        self.queue.write_texture(texture.as_image_copy(), image.pixels(), rows, size);
+        queue.write_texture(texture.as_image_copy(), image.pixels(), rows, size);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         OnCard { texture, view, age: 0, brief: image.is_brief() }
     }
 
-    /// Draws all of it, or this part alone and leaves the rest as it is there.
-    fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture, part: Option<Part>) -> Result<(), Error> {
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        drawing: &Drawing,
+        scale: f64,
+        onto: &wgpu::Texture,
+        part: Option<Part>,
+    ) -> Result<(), Error> {
         self.pictures.retain(|_, p| {
             p.age += 1;
             p.age < if p.brief { 3 } else { KEEP }
@@ -151,7 +274,7 @@ impl Painter {
                     p.view.clone()
                 }
                 None => {
-                    let p = self.upload(&image);
+                    let p = self.upload(device, queue, &image);
                     let view = p.view.clone();
                     self.pictures.insert(image.id(), p);
                     view
@@ -188,13 +311,13 @@ impl Painter {
             }
         };
         let view = onto.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // Without a depth buffer: it takes as much memory as the window itself, and little of a screen is painted over.
         let target = RenderTarget { view: &view, depth_view: None };
         self.renderer
             .render(scene, &mut self.resources, &mut commands, target, &bound, options)
             .map_err(|e| Error::new("The window could not be drawn", e))?;
-        self.queue.submit([commands.finish()]);
+        queue.submit([commands.finish()]);
         Ok(())
     }
 }
@@ -225,7 +348,7 @@ pub(crate) fn warm_up() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
         let (device, queue) = Painter::device(&adapter).ok()?;
-        let painter = Painter::with(device, queue, wgpu::TextureFormat::Bgra8Unorm, 1, 1);
+        let painter = Painter::with(device, queue, wgpu::TextureFormat::Bgra8Unorm, 1, 1, !acts(&adapter));
         Some(Warm { instance, adapter, painter })
     });
     if let Ok(mut warm) = WARM.lock() {
@@ -268,15 +391,18 @@ impl Gpu {
         }
         // Each frame waits for the screen. The first way that a card offers may be another, and draws far more than is seen.
         config.present_mode = wgpu::PresentMode::Fifo;
-        let painter = match warm.filter(|_| config.format == wgpu::TextureFormat::Bgra8Unorm) {
+        // Not every card can copy onto a window. Then all of it is drawn each time.
+        let copies = surface.get_capabilities(&adapter).usages & wgpu::TextureUsages::COPY_DST;
+        config.usage |= copies;
+        let by_card = !acts(&adapter) || copies.is_empty() || !plain.contains(&config.format);
+        let fits = |w: &Warm| config.format == wgpu::TextureFormat::Bgra8Unorm && matches!(w.painter.by, By::Card(_)) == by_card;
+        let painter = match warm.filter(fits) {
             Some(mut w) => {
                 w.painter.resize(config.width, config.height);
                 w.painter
             }
-            None => Painter::new(&adapter, config.format, config.width, config.height)?,
+            None => Painter::new(&adapter, config.format, config.width, config.height, by_card)?,
         };
-        // Not every card can copy onto a window. Then all of it is drawn each time.
-        config.usage |= surface.get_capabilities(&adapter).usages & wgpu::TextureUsages::COPY_DST;
         surface.configure(&painter.device, &config);
         Ok(Self { surface, config, painter, kept: None, last: None })
     }
@@ -333,7 +459,9 @@ impl Gpu {
         let copies = self.config.usage.contains(wgpu::TextureUsages::COPY_DST);
         let around = if shown.is_empty() || !copies { None } else { everglass_paint::changed(shown, drawing, scale) };
         let part = around.and_then(|r| Part::of(r, self.config.width, self.config.height));
-        if part.is_some() && moves && self.kept.is_none() {
+        // The processor keeps the window's picture by itself.
+        let by_card = matches!(self.painter.by, By::Card(_));
+        if by_card && part.is_some() && moves && self.kept.is_none() {
             self.kept = Some(self.keep(now));
         }
         match (&mut self.kept, part) {
@@ -347,6 +475,7 @@ impl Gpu {
                 commands.copy_texture_to_texture(kept.texture.as_image_copy(), frame.texture.as_image_copy(), kept.texture.size());
                 self.painter.queue.submit([commands.finish()]);
             }
+            (None, _) if !by_card => self.painter.draw(drawing, scale, &frame.texture, part)?,
             (kept, _) => {
                 if let Some(kept) = kept {
                     kept.good = false;
@@ -410,7 +539,7 @@ mod tests {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         })
     }
@@ -460,7 +589,7 @@ mod tests {
         let env = Env { size: everglass_core::Size::new(640.0, 480.0), scale: 2.0, ..Env::default() };
         let mut app = Runtime::new(Sizes(8.0), env, Fonts::Bundled);
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut painter = Painter::new(&adapter, format, 1280, 960).unwrap();
+        let mut painter = Painter::new(&adapter, format, 1280, 960, true).unwrap();
         for k in 0..150 {
             app.send(());
             app.tick(f64::from(k) / 60.0);
@@ -468,7 +597,7 @@ mod tests {
             let kept = drawn(&mut painter, &drawing, 1280, 960);
             // One that has kept nothing.
             if k % 30 == 29 {
-                let new = drawn(&mut Painter::new(&adapter, format, 1280, 960).unwrap(), &drawing, 1280, 960);
+                let new = drawn(&mut Painter::new(&adapter, format, 1280, 960, true).unwrap(), &drawing, 1280, 960);
                 let most = kept.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
                 assert!(most < Some(16), "frame {k}: {most:?}");
             }
@@ -500,29 +629,31 @@ mod tests {
             eprintln!("skipped: no graphics card");
             return;
         };
-        let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, ..Env::default() };
-        let mut app = Runtime::new(Slides(0.0), env, Fonts::Bundled);
-        let (width, height) = (768, 512);
-        let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height).unwrap();
-        let shows = canvas(&painter, width, height);
-        let mut old = app.paint(PaintMode::Screen);
-        painter.draw(&old, 2.0, &shows, None).unwrap();
-        let mut parts = 0;
-        for k in 0..40 {
-            app.send(if k < 30 { 11.3 } else { -25.7 });
-            app.tick(f64::from(k) / 60.0);
-            let new = app.paint(PaintMode::Screen);
-            let part = everglass_paint::changed(&old, &new, 2.0).and_then(|r| Part::of(r, width, height));
-            parts += usize::from(part.is_some());
-            painter.draw(&new, 2.0, &shows, part).unwrap();
-            old = new;
-            if k % 8 == 7 {
-                let whole = drawn(&mut painter, &old, width, height);
-                let most = pixels(&painter, &shows).iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max();
-                assert!(most <= Some(3), "frame {k}: {most:?}");
+        for by_card in [true, false] {
+            let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, ..Env::default() };
+            let mut app = Runtime::new(Slides(0.0), env, Fonts::Bundled);
+            let (width, height) = (768, 512);
+            let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, by_card).unwrap();
+            let shows = canvas(&painter, width, height);
+            let mut old = app.paint(PaintMode::Screen);
+            painter.draw(&old, 2.0, &shows, None).unwrap();
+            let mut parts = 0;
+            for k in 0..40 {
+                app.send(if k < 30 { 11.3 } else { -25.7 });
+                app.tick(f64::from(k) / 60.0);
+                let new = app.paint(PaintMode::Screen);
+                let part = everglass_paint::changed(&old, &new, 2.0).and_then(|r| Part::of(r, width, height));
+                parts += usize::from(part.is_some());
+                painter.draw(&new, 2.0, &shows, part).unwrap();
+                old = new;
+                if k % 8 == 7 {
+                    let whole = drawn(&mut painter, &old, width, height);
+                    let most = pixels(&painter, &shows).iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max();
+                    assert!(most <= Some(3), "frame {k}: {most:?}");
+                }
             }
+            assert!(parts > 30, "{parts}");
         }
-        assert!(parts > 30, "{parts}");
     }
 
     #[test]
@@ -550,7 +681,14 @@ mod tests {
         let cpu = everglass_paint::picture(&mut app, PaintMode::Screen);
         let (width, height) = (u32::from(cpu.width), u32::from(cpu.height));
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut painter = Painter::new(&adapter, format, width, height).unwrap();
+        // Without a card the window shows the very same pixels, but as the system wants them: with their colours covered already.
+        let mut plain = Painter::new(&adapter, format, width, height, false).unwrap();
+        let same = drawn(&mut plain, &app.paint(PaintMode::Screen), width, height);
+        let covered = |c: u8, a: u8| (u32::from(c) * u32::from(a) + 127) / 255;
+        for (a, b) in cpu.rgba.chunks(4).zip(same.chunks(4)) {
+            assert!((0..3).all(|i| covered(a[i], a[3]).abs_diff(u32::from(b[i])) <= 1) && a[3] == b[3], "{a:?} and {b:?}");
+        }
+        let mut painter = Painter::new(&adapter, format, width, height, true).unwrap();
         let gpu = drawn(&mut painter, &app.paint(PaintMode::Screen), width, height);
         let apart = |(a, b): (&[u8], &[u8])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 24);
         let off = cpu.rgba.chunks(4).zip(gpu.chunks(4)).filter(|p| apart(*p)).count();

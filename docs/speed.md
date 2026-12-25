@@ -72,3 +72,15 @@ MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 cargo run --release -p bench -- motion s
 The last one also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
 
 [`examples/bench`](../examples/bench/src/main.rs) holds the scenes. The same ones were written for the others with their public API; their code is not in this repository.
+
+## Without a graphics card
+
+Some computers have none: virtual machines, some remote desktops, or a broken driver. A program of the system then acts as one, and drawing with it is slow. Everglass notices that and draws with the processor instead, so only the finished picture goes through that program. A window of 1024 by 704 pixels with text, a moving box and glass, on GitHub's machines on 2026-12-25, release build:
+
+| | A whole frame before | now |
+| --- | --- | --- |
+| Windows, x64 | 1293 ms | 137 ms |
+| Windows, arm64 | 2502 ms | 55 ms |
+| Linux, x64 | 24 ms | 26 ms |
+
+The first frame on Linux took 763 ms and takes 31 ms now. Since these were measured, only the part that changed is copied, which is faster still. It was measured once, on machines that others use too.
