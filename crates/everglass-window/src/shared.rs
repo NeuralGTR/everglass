@@ -6,6 +6,7 @@
 //! connection to the card.
 
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -22,6 +23,14 @@ struct Open {
     about: wgpu::AdapterInfo,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Set by this device alone, so that one that was lost says nothing about a newer one.
+    lost: Arc<AtomicBool>,
+}
+
+impl Open {
+    fn works(&self) -> bool {
+        !self.lost.load(Ordering::Acquire)
+    }
 }
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
@@ -42,26 +51,28 @@ pub(crate) fn instance() -> wgpu::Instance {
 
 /// The one that is open already, when it is on the same card.
 pub(crate) fn device(adapter: &wgpu::Adapter, open: impl FnOnce(wgpu::Features) -> Opened) -> Opened {
-    let mut one = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    device_of(&OPEN, adapter, open)
+}
+
+fn device_of(one: &Mutex<Option<Open>>, adapter: &wgpu::Adapter, open: impl FnOnce(wgpu::Features) -> Opened) -> Opened {
+    let mut one = one.lock().unwrap_or_else(|e| e.into_inner());
     let about = adapter.get_info();
-    if let Some(o) = one.as_ref().filter(|o| o.about == about) {
+    if let Some(o) = one.as_ref().filter(|o| o.about == about && o.works()) {
         return Ok((o.device.clone(), o.queue.clone()));
     }
     let wanted = if cfg!(target_os = "linux") { wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF } else { wgpu::Features::empty() };
     let (device, queue) = open(adapter.features() & wanted)?;
     // Whoever asks after it was lost gets a new one.
-    device.set_device_lost_callback(|_, _| {
-        if let Ok(mut one) = OPEN.try_lock() {
-            *one = None;
-        }
-    });
-    *one = Some(Open { about, device: device.clone(), queue: queue.clone() });
+    let lost = Arc::new(AtomicBool::new(false));
+    let tell = lost.clone();
+    device.set_device_lost_callback(move |_, _| tell.store(true, Ordering::Release));
+    *one = Some(Open { about, device: device.clone(), queue: queue.clone(), lost });
     Ok((device, queue))
 }
 
 /// The one that the windows have, or one that the first window will have.
 fn any_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
-    if let Some(o) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(o) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|o| o.works()) {
         return Ok((o.device.clone(), o.queue.clone()));
     }
     let adapter = pollster::block_on(instance().request_adapter(&wgpu::RequestAdapterOptions::default())).map_err(|e| e.to_string())?;
@@ -315,5 +326,52 @@ mod linux {
     /// tell the other program afterwards that it can use its memory again. It has to have finished drawing before it sends.
     pub fn take(memory: OwnedFd, layout: Layout) -> Result<Frame, String> {
         frame(|device| everglass_linux::texture(device, memory, layout))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A graphics card that draws nothing, so that this runs everywhere. `kind` makes it another one.
+    fn card(kind: u32) -> wgpu::Adapter {
+        let mut about = wgpu::InstanceDescriptor::new_without_display_handle();
+        about.backends = wgpu::Backends::NOOP;
+        about.backend_options.noop = wgpu::NoopBackendOptions { enable: true, subgroup_min_size: Some(kind), ..Default::default() };
+        pollster::block_on(wgpu::Instance::new(about).request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap()
+    }
+
+    /// It is only told when nothing waits in its queue, which has to be there still, as a window has it.
+    fn lose((device, _queue): &(wgpu::Device, wgpu::Queue)) {
+        device.destroy();
+        assert!(device.poll(wgpu::PollType::Poll).unwrap().is_queue_empty());
+    }
+
+    #[test]
+    fn a_device_that_is_lost_takes_no_newer_one_with_it() {
+        static ONE: Mutex<Option<Open>> = Mutex::new(None);
+        // Counted, as devices of two instances can't be told apart by comparing them.
+        let opened = std::cell::Cell::new(0);
+        let get = |card: &wgpu::Adapter| {
+            let new = |_| {
+                opened.set(opened.get() + 1);
+                Ok(pollster::block_on(card.request_device(&wgpu::DeviceDescriptor::default())).unwrap())
+            };
+            device_of(&ONE, card, new).unwrap()
+        };
+        let (first, second) = (card(4), card(8));
+        let old = get(&first);
+        get(&first);
+        assert_eq!(opened.get(), 1, "all windows on a card share one");
+        let new = get(&second);
+        assert_eq!(opened.get(), 2, "another card needs its own");
+        lose(&old);
+        get(&second);
+        assert_eq!(opened.get(), 2, "the newer one still works");
+        lose(&new);
+        get(&second);
+        assert_eq!(opened.get(), 3, "one that was lost isn't given again");
+        get(&second);
+        assert_eq!(opened.get(), 3);
     }
 }

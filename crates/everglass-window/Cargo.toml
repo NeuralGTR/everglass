@@ -79,6 +79,10 @@ spellkit = "0.5"
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
 
+# A graphics card that draws nothing, for tests of what happens when one is lost.
+[dev-dependencies]
+wgpu = { version = "30", features = ["noop"] }
+
 [[test]]
 name = "shared"
 harness = false
