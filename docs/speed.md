@@ -63,6 +63,16 @@ To the eye they are the same: a few frames in a thousand are missed at most, and
 
 On 2026-12-25 one reason was found: Apple's cards take all of what is drawn on into their own memory and put it back, so a small part of a window cost nearly as much as a large one. Now the part is drawn on its own and put in its place. Without a window, the springing box at 2048 by 1408 pixels, old and new in turns, three rounds, the middle of 390 frames: from handing over a frame until the card is done went from 0.58 to 0.40 ms, of which about 0.3 are the way there and back, and the processor's part from 0.21 to 0.18 ms. The table above is from before that. It was not measured again, as it needs a machine that no one uses: the card changes its speed with what else is going on, and the same frame shows as 0.7 or as 2.6 ms.
 
+The same day a second reason was found. When two small things changed far apart, all that is between them was drawn as well, mostly the whole window. Now up to four parts are drawn, each on its own. And a whole frame between small ones, such as a chat that gets another line, no longer makes the next one whole too. Measured without a window at 2048 by 1408 pixels: a dot pulses in a list at the side while an answer is written at the bottom of a chat. From handing over a frame until the card is done, old and new in turns, four rounds, the middle of 399 frames:
+
+| | Before | now |
+| --- | --- | --- |
+| Only the dot and the answer change | 2.6 to 3.3 ms | **1.4 to 1.6 ms** |
+| Every tenth frame, all of the window changes too | 2.5 to 3.2 ms | **1.1 to 1.7 ms** |
+| All of the window changes each time | 2.7 to 3.1 ms | 2.7 to 3.2 ms |
+
+The machine was very busy with other work, so compare the columns and don't trust a single number. How it is in a window in front, and beside the others, was not measured again.
+
 ## Without a graphics card
 
 Some computers have none: virtual machines, some remote desktops, or a broken driver. A program of the system then acts as one, and drawing with it is slow. Everglass notices that and draws with the processor instead, so only the finished picture goes through that program. A window of 1024 by 704 pixels with text, a moving box and glass, on GitHub's machines on 2026-12-25, release build:
@@ -81,8 +91,9 @@ The first frame on Linux took 763 ms and takes 31 ms now. Since these were measu
 cargo run --release -p bench
 cargo run --release -p bench -- window
 MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 cargo run --release -p bench -- motion spring
+cargo test --release -p everglass-window --lib -- --ignored --nocapture the_cost_of_a_frame
 ```
 
-The last one also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
+The last one needs no window. The one before it also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
 
 [`examples/bench`](../examples/bench/src/main.rs) holds the scenes. The same ones were written for the others with their public API; their code is not in this repository.

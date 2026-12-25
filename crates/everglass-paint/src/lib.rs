@@ -430,25 +430,133 @@ mod tests {
             app.send(());
             app.tick(f64::from(k) / 60.0);
             let new = app.paint(everglass_core::PaintMode::Screen);
-            let Some(around) = changed(&old, &new, scale) else {
+            let around = changed(&old, &new, scale);
+            if around.is_empty() {
                 assert_eq!(old, new);
                 continue;
-            };
-            let part = around.intersect(Rect::new(0.0, 0.0, f64::from(wide), f64::from(high))).expand();
-            parts += usize::from(part.area() < f64::from(wide) * f64::from(high) / 2.0);
-            let (x, y, w) = (part.x0 as usize, part.y0 as usize, part.width() as usize);
-            for (i, row) in paint(&new, Some(part)).chunks(w).enumerate() {
-                let from = (y + i) * usize::from(wide) + x;
-                shown[from..from + w].copy_from_slice(row);
+            }
+            for part in &around {
+                let part = part.intersect(Rect::new(0.0, 0.0, f64::from(wide), f64::from(high))).expand();
+                parts += usize::from(part.area() < f64::from(wide) * f64::from(high) / 2.0);
+                let (x, y, w) = (part.x0 as usize, part.y0 as usize, part.width() as usize);
+                if part.area() > 0.0 {
+                    for (i, row) in paint(&new, Some(part)).chunks(w).enumerate() {
+                        let from = (y + i) * usize::from(wide) + x;
+                        shown[from..from + w].copy_from_slice(row);
+                    }
+                }
             }
             let whole = paint(&new, None);
             for (i, (a, b)) in shown.iter().zip(&whole).enumerate() {
                 let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
-                assert!(most <= Some(2), "frame {k}: {a:?} and {b:?} at {},{} with {part:?}", i % 400, i / 400);
+                assert!(most <= Some(2), "frame {k}: {a:?} and {b:?} at {},{} with {around:?}", i % 400, i / 400);
             }
             (old, shown) = (new, whole);
         }
         assert!(parts > 5, "{parts}");
+    }
+
+    /// Numbers that look like chance, the same ones each time.
+    struct Chance(u64);
+    impl Chance {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % n
+        }
+
+        fn thing(&mut self) -> Op {
+            let (x, y) = (self.below(90) as f64, self.below(60) as f64);
+            let rect = Rect::new(x, y, x + 4.0 + self.below(16) as f64, y + 4.0 + self.below(12) as f64);
+            let color = Color::from_rgba8(self.below(256) as u8, self.below(256) as u8, self.below(256) as u8, 255 - self.below(120) as u8);
+            match self.below(8) {
+                0 => Op::Shadow { rect, radius: 3.0.into(), blur: 4.0, color },
+                1 => Op::Stroke { rect, radius: 2.0.into(), width: 1.0, color, dash: None },
+                2 => Op::Glass { rect, radius: 3.0.into(), blur: 4.0 },
+                _ => Op::Fill { rect, radius: 0.0.into(), paint: Paint::Solid(color) },
+            }
+        }
+
+        /// Puts a thing somewhere, sometimes within something of its own.
+        fn add(&mut self, ops: &mut Drawing) {
+            let at = 1 + self.below(ops.len());
+            let begin = match self.below(6) {
+                0 => Op::PushClip { rect: Rect::new(10.0, 10.0, 60.0 + self.below(30) as f64, 50.0), radius: 0.0.into() },
+                1 => Op::PushOpacity(0.5),
+                2 => Op::PushMove(Affine::translate((self.below(20) as f64, 5.0))),
+                _ => return ops.insert(at, self.thing()),
+            };
+            let new = [begin, self.thing(), self.thing(), Op::Pop];
+            ops.splice(at..at, new);
+        }
+
+        /// Takes a thing away. What begins goes with its end, so that what was inside is outside then.
+        fn take(&mut self, ops: &mut Drawing) {
+            let at = self.below(ops.len());
+            if at == 0 || ops[at] == Op::Pop {
+                return;
+            }
+            if ops[at].bounds().is_none() {
+                let mut depth = 0;
+                let end = ops[at..].iter().position(|op| {
+                    depth += if *op == Op::Pop { -1 } else { i32::from(op.bounds().is_none()) };
+                    depth == 0
+                });
+                ops.remove(at + end.unwrap());
+            }
+            ops.remove(at);
+        }
+    }
+
+    /// Whatever comes, goes, or is put into something else: outside of the boxes that are given, nothing looks different.
+    #[test]
+    fn nothing_changes_outside_of_what_changed() {
+        let (wide, high) = (112_u16, 80_u16);
+        let paint = |drawing: &Drawing| {
+            let (mut scene, mut resources) = (vello_cpu::RenderContext::new(wide, high), vello_cpu::Resources::new());
+            paint_cpu(&mut scene, &mut resources, 1.0, drawing);
+            let mut out = vello_cpu::Pixmap::new(wide, high);
+            scene.flush();
+            scene.render(&mut out, &mut resources);
+            out.data_as_u8_slice().as_chunks::<4>().0.to_vec()
+        };
+        let mut chance = Chance(7);
+        let rect = Rect::new(0.0, 0.0, f64::from(wide), f64::from(high));
+        let mut old = vec![Op::Fill { rect, radius: 0.0.into(), paint: Paint::Solid(Color::WHITE) }];
+        (0..14).for_each(|_| chance.add(&mut old));
+        let (mut shown, mut outside) = (paint(&old), 0);
+        for k in 0..600 {
+            let mut new = old.clone();
+            for _ in 0..=chance.below(3) {
+                if new.len() > 40 || chance.below(2) == 0 { chance.take(&mut new) } else { chance.add(&mut new) }
+            }
+            let boxes = changed(&old, &new, 1.0);
+            let now = paint(&new);
+            for (i, (a, b)) in shown.iter().zip(&now).enumerate() {
+                let at = kurbo::Point::new((i % usize::from(wide)) as f64 + 0.5, (i / usize::from(wide)) as f64 + 0.5);
+                if !boxes.iter().any(|r| r.contains(at)) {
+                    outside += 1;
+                    let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+                    assert!(most <= Some(1), "change {k}: {a:?} became {b:?} at {at:?}, outside of {boxes:?}\n{old:?}\n{new:?}");
+                }
+            }
+            (old, shown) = (new, now);
+        }
+        assert!(outside > 600 * 1000, "{outside}");
+    }
+
+    /// Two small things far apart are two boxes, also when one of them came or went, and not all that is between them.
+    #[test]
+    fn what_changed_far_apart_stays_apart() {
+        let fill = |x: f64, y: f64, c| Op::Fill { rect: Rect::new(x, y, x + 10.0, y + 10.0), radius: 0.0.into(), paint: Paint::Solid(c) };
+        let old: Drawing = (0..40).map(|i| fill(f64::from(i) * 20.0, f64::from(i) * 20.0, Color::BLACK)).collect();
+        let mut new = old.clone();
+        new[1] = fill(20.0, 20.0, Color::WHITE);
+        new[38] = fill(760.0, 760.0, Color::WHITE);
+        let two = changed(&old, &new, 1.0);
+        assert!(two.len() == 2 && two.iter().all(|r| r.area() < 2000.0), "{two:?}");
+        new.insert(2, fill(40.0, 0.0, Color::WHITE));
+        assert_eq!(changed(&old, &new, 1.0).len(), 2);
+        assert!(changed(&old, &old, 1.0).is_empty());
     }
 
     #[test]
