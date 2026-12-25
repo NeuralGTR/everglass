@@ -14,6 +14,9 @@ use everglass::prelude::*;
 /// `app` and `p:ss word`, as a proxy gets them.
 const SIGNED: &str = "Basic YXBwOnA6c3Mgd29yZA==";
 
+/// Where the page with the wrong password is, so that nothing else is taken for it.
+const AGAIN: &str = "/again";
+
 /// What is at the top of the page, which is at a name that nobody but the proxy knows.
 const TOP: &str = r#"<!doctype html><title>Begun</title><body><script>
 addEventListener("DOMContentLoaded", () => {
@@ -266,6 +269,8 @@ struct Page {
     failed: bool,
     /// How many seconds it has waited for that.
     waited: u32,
+    /// How much had come by the first look with the wrong password. The page before may still have asked while it was closed.
+    before: usize,
 }
 
 #[derive(Clone)]
@@ -354,18 +359,33 @@ impl App for Page {
                 let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
                 // macOS says nothing of it.
                 let told = self.failed || cfg!(target_os = "macos");
-                let none = s.asked.is_empty() && s.past.is_empty();
-                // A browser that starts anew takes its time on a slow computer.
-                if none && (!told || s.refused == 0) && self.waited < 20 {
+                if self.waited == 0 {
+                    self.before = s.asked.len();
+                }
+                let enough = s.asked.iter().any(|a| a.ends_with(AGAIN));
+                let more = s.asked.len() > self.before;
+                let none = !enough && !more && s.past.is_empty();
+                // A closed page that went on would try again within a few seconds. A browser that starts anew takes its time on a
+                // slow computer.
+                if none && (self.waited < 5 || !told || s.refused == 0) && self.waited < 20 {
                     self.waited += 1;
                     return cx.after(1.0, Msg::Look);
                 }
                 println!("With a wrong password: {:?}, past it: {:?}, refused {} times", s.asked, s.past, s.refused);
+                if more && !enough {
+                    return self.end(Err("The page that was closed goes on asking".into()), cx);
+                }
                 if s.refused == 0 {
                     return self.end(Err("The wrong password was never tried".into()), cx);
                 }
                 self.end(
-                    if !none { Err("A wrong password was enough".into()) } else { told.then_some(()).ok_or("The app wasn't told".into()) },
+                    if enough {
+                        Err("A wrong password was enough".into())
+                    } else if !none {
+                        Err("It came past the proxy".into())
+                    } else {
+                        told.then_some(()).ok_or("The app wasn't told".into())
+                    },
                     cx,
                 );
             }
@@ -394,7 +414,12 @@ impl App for Page {
         let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.round == 2 { "another" } else { "p:ss word" });
         // macOS never sends what is for this computer through a proxy.
         let here = self.round == 1 && !cfg!(target_os = "macos");
-        let page = Web::url(if here { "http://localhost/" } else { "http://site.test/" })
+        let url = match self.round {
+            2 => format!("http://site.test{AGAIN}"),
+            _ if here => "http://localhost/".into(),
+            _ => "http://site.test/".into(),
+        };
+        let page = Web::url(url)
             .through(through)
             .unseen(400.0, 300.0)
             .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_) | WebAsk::Window(_)));
@@ -448,7 +473,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(Duration::from_secs(3));
         *notes.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
     }
-    let done = everglass::run("Through", Page { port, notes, folder: folder.clone(), round: 0, failed: false, waited: 0 });
+    let done = everglass::run("Through", Page { port, notes, folder: folder.clone(), round: 0, failed: false, waited: 0, before: 0 });
     _ = std::fs::remove_dir_all(&folder);
     done
 }

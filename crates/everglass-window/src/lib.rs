@@ -960,8 +960,9 @@ impl ApplicationHandler<Event> for Shell {
         }
         // Pages live beside the window's events: whatever they did, this comes next.
         let mut told = false;
+        let now = self.now();
         for o in &mut self.open {
-            told |= o.webs.follow(&mut *o.app, &o.window);
+            told |= o.webs.follow(&mut *o.app, &o.window, now);
             if o.webs.bared() {
                 o.owed = true;
                 o.shown.clear();

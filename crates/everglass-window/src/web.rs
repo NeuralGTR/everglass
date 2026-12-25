@@ -25,7 +25,7 @@ mod none {
 
     impl Webs {
         /// True when the app was told something.
-        pub fn follow(&mut self, app: &mut dyn Drive, _: &Window) -> bool {
+        pub fn follow(&mut self, app: &mut dyn Drive, _: &Window, _: f64) -> bool {
             let wanted = app.web_views();
             self.0.retain(|id| wanted.iter().any(|w| w.id == *id));
             app.take_web();
@@ -218,8 +218,8 @@ mod real {
     }
 
     /// The beginning of an address, which says who is there.
-    pub(super) fn origin(url: &str) -> String {
-        let url = named(url.to_owned());
+    pub(super) fn origin(url: &str, own: bool) -> String {
+        let url = named(url.to_owned(), own);
         let Ok(at) = url::Url::parse(&url) else { return url };
         match (at.host_str(), at.port()) {
             (Some(host), Some(port)) => format!("{}://{host}:{port}", at.scheme()),
@@ -242,7 +242,7 @@ mod real {
         if what.is_empty() {
             return due.answer(true);
         }
-        let (id, from) = (next(), origin(from));
+        let (id, from) = (next(), origin(from, web.served.is_some()));
         // A desk that is gone gives it back here, where that may be a no.
         let mut due = Some(due);
         at_desk(n, |d| {
@@ -379,10 +379,16 @@ mod real {
     /// Where the app's own files are. Windows can't give them a kind of address of their own.
     const OWN: &str = if cfg!(windows) { "http://app.page/" } else { "app://page/" };
 
-    /// An address as apps know it: that of the app's own files is the same everywhere.
-    fn named(url: String) -> String {
+    /// Whether a view shows the app's own files.
+    fn own(n: u64) -> bool {
+        at_desk(n, |d| d.web.served.is_some()) == Some(true)
+    }
+
+    /// An address as apps know it: that of the app's own files is the same everywhere. In a view without them it is a website, which
+    /// anyone may have.
+    pub(super) fn named(url: String, own: bool) -> String {
         match url.strip_prefix(OWN) {
-            Some(path) if cfg!(windows) => format!("app://page/{path}"),
+            Some(path) if own && cfg!(windows) => format!("app://page/{path}"),
             _ => url,
         }
     }
@@ -450,7 +456,7 @@ mod real {
     fn unreachable(n: u64, url: Option<String>, why: Unreached) {
         at_desk(n, |d| {
             d.stopped = true;
-            let url = named(url.unwrap_or_else(|| d.going.clone()));
+            let url = named(url.unwrap_or_else(|| d.going.clone()), d.web.served.is_some());
             d.told.push(WebEvent::Unreachable { url, why });
         });
     }
@@ -681,7 +687,7 @@ mod real {
         if at_desk(n, |d| d.pressed.pop_front()).flatten() != Some(true) {
             return NewWindowResponse::Deny;
         }
-        let url = named(url);
+        let url = named(url, own(n));
         if !ask(n, WebAsk::Window(url.clone())) {
             return NewWindowResponse::Deny;
         }
@@ -731,7 +737,7 @@ mod real {
 
     impl Webs {
         /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
-        pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>) -> bool {
+        pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>, now: f64) -> bool {
             #[cfg(target_os = "linux")]
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
@@ -769,7 +775,7 @@ mod real {
             let late: Vec<_> = OPENED.with_borrow_mut(|o| o.extract_if(.., gone).collect());
             at_once(|| drop(late));
             for s in &mut self.shown {
-                told |= s.tell(app);
+                told |= s.tell(app, now);
             }
             told
         }
@@ -957,7 +963,7 @@ mod real {
             let builder = builder.with_download_started_handler(|_, to| linux::decides(to));
             let builder = if w.web.messages {
                 builder.with_ipc_handler(move |r| {
-                    tell(n, WebEvent::Message { from: named(r.uri().to_string()), text: r.body().clone() });
+                    tell(n, WebEvent::Message { from: named(r.uri().to_string(), own(n)), text: r.body().clone() });
                 })
             } else {
                 builder
@@ -1629,9 +1635,9 @@ mod real {
         }
 
         /// Tells the app what happened. True when there was something.
-        fn tell(&mut self, app: &mut dyn Drive) -> bool {
+        fn tell(&mut self, app: &mut dyn Drive, now: f64) -> bool {
             how_far(self.n);
-            let url = named(self.view.url().unwrap_or_default());
+            let url = named(self.view.url().unwrap_or_default(), own(self.n));
             let (back, forward) = (self.view.can_go_back().unwrap_or(false), self.view.can_go_forward().unwrap_or(false));
             let at = WebAt { url, loading: self.loading(), back, forward };
             let mut told = at_desk(self.n, |d| std::mem::take(&mut d.told)).unwrap_or_default();
@@ -1645,6 +1651,10 @@ mod real {
                 told.insert(0, WebEvent::At(at));
             }
             let any = !told.is_empty();
+            if any {
+                // After a while without a frame its clock is behind, and what the app is told now may start a timer.
+                app.tick(now);
+            }
             told.into_iter().for_each(|e| app.web_told(self.id, e));
             self.follow_keyboard(app) || any
         }
@@ -2367,6 +2377,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_apps_own_page_has_its_address() {
+        let website = "http://app.page/a";
+        assert_eq!(named(website.into(), false), website);
+        assert_eq!(named(website.into(), true), if cfg!(windows) { "app://page/a" } else { website });
+        assert_eq!(origin(website, false), "http://app.page");
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     fn a_page_behind_a_proxy_stays_away_from_this_computer() {
         for bad in
@@ -2401,9 +2419,9 @@ mod tests {
 
     #[test]
     fn who_asks_is_said_without_the_rest_of_the_address() {
-        assert_eq!(origin("https://someone:secret@example.com/deep?token=1#part"), "https://example.com");
-        assert_eq!(origin("http://localhost:8080/"), "http://localhost:8080");
-        assert_eq!(origin("about:blank"), "about:blank");
+        assert_eq!(origin("https://someone:secret@example.com/deep?token=1#part", false), "https://example.com");
+        assert_eq!(origin("http://localhost:8080/", false), "http://localhost:8080");
+        assert_eq!(origin("about:blank", false), "about:blank");
     }
 
     #[test]

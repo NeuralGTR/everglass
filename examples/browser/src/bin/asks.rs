@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use everglass::prelude::*;
 
@@ -101,6 +101,10 @@ struct Asks {
     waits: Option<u64>,
     /// The page that asks is there.
     there: bool,
+    /// It is loaded.
+    loaded: bool,
+    /// When something was put off, and for how many seconds.
+    put_off: Option<(Instant, f64)>,
     /// The view is taken away.
     over: bool,
     /// What looked like a file of this trial before it began.
@@ -123,7 +127,7 @@ fn wrong(what: impl std::fmt::Display) -> ! {
 impl Asks {
     fn go(&mut self, now: Now, cx: &mut Cx<Msg>) {
         println!("{now:?}");
-        (self.now, self.steps, self.waits, self.there) = (now, 0, None, false);
+        (self.now, self.steps, self.waits, self.there, self.loaded) = (now, 0, None, false, false);
         let path = match now {
             Now::Notes => "notes",
             Now::Place => "place",
@@ -131,6 +135,12 @@ impl Asks {
             _ => "file",
         };
         cx.web("page", WebDo::Go(format!("http://localhost:{}/{path}", self.port)));
+    }
+
+    /// Goes on after a while. A page's event starts that, maybe after a time in which nothing else happened.
+    fn later(&mut self, seconds: f64, now: Now, cx: &mut Cx<Msg>) {
+        self.put_off = Some((Instant::now(), seconds));
+        cx.after(seconds, Msg::Next(now));
     }
 
     fn file(&self) -> PathBuf {
@@ -152,7 +162,7 @@ impl Asks {
                     }
                     Now::Refused => {
                         cx.web("page", WebDo::Drop(id));
-                        cx.after(1.0, Msg::Next(Now::Stopped));
+                        self.later(1.0, Now::Stopped, cx);
                     }
                     Now::Stopped => cx.web("page", WebDo::Save { id, to: self.file() }),
                     Now::Gone => cx.after(1.0, Msg::End),
@@ -176,9 +186,9 @@ impl Asks {
                 }
                 self.go(Now::Refused, cx);
             }
-            (Now::Stopped, WebEvent::Downloaded { worked: false, .. }) => cx.after(1.0, Msg::Next(Now::Never)),
+            (Now::Stopped, WebEvent::Downloaded { worked: false, .. }) => self.later(1.0, Now::Never, cx),
             // Longer than the file would take.
-            (Now::Never, WebEvent::Refused(WebAsk::Download(_))) => cx.after(3.0, Msg::Next(Now::AtOnce)),
+            (Now::Never, WebEvent::Refused(WebAsk::Download(_))) => self.later(3.0, Now::AtOnce, cx),
             (Now::AtOnce, WebEvent::Downloading { .. }) => {}
             (Now::AtOnce, WebEvent::Downloaded { to, worked: true, .. }) => {
                 let whole = std::fs::read(&to).is_ok_and(|b| b.len() == SIZE);
@@ -188,9 +198,17 @@ impl Asks {
                 }
                 self.update(Msg::Next(Now::Notes), cx);
             }
-            (_, WebEvent::Title(title)) => self.there = title == "Asks",
-            (Now::Notes | Now::Place | Now::Left, WebEvent::Loaded) if self.there => {
-                cx.web("page", WebDo::Press { x: 50.0, y: 50.0, clicks: 1 });
+            // Which of the two comes first is not the same everywhere, and an empty page is loaded before.
+            (now @ (Now::Notes | Now::Place | Now::Left), e @ (WebEvent::Title(_) | WebEvent::Loaded)) => {
+                match e {
+                    WebEvent::Title(title) => self.there = title == "Asks",
+                    _ => self.loaded = true,
+                }
+                if self.there && self.loaded {
+                    self.loaded = false;
+                    println!("Pressed at {now:?}");
+                    cx.web("page", WebDo::Press { x: 50.0, y: 50.0, clicks: 1 });
+                }
             }
             (now, WebEvent::Asks { id, what, from }) => {
                 let wanted = if now == Now::Notes { WebAsk::Notifications } else { WebAsk::Location };
@@ -227,6 +245,12 @@ impl App for Asks {
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        if let (Msg::Next(_), Some((since, seconds))) = (&m, self.put_off.take()) {
+            let real = since.elapsed().as_secs_f64();
+            if real < seconds - 0.05 {
+                wrong(format!("What should come after {seconds} seconds came after {real:.2}"));
+            }
+        }
         match m {
             Msg::Late => wrong(format!("Nothing more in 50 seconds, at {:?}", self.now)),
             Msg::Page(e) => self.event(e, cx),
@@ -294,6 +318,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         taken: false,
         waits: None,
         there: false,
+        loaded: false,
+        put_off: None,
         over: false,
         before: strays(),
     };
