@@ -107,6 +107,9 @@ mod real {
         busy: bool,
         /// Cookies or extensions are being put into its profile, or that is being cleared. Until then it is told nothing at all.
         keeping: bool,
+        /// For each window the page asked for, whether the user pressed for it. The other systems ask only after a press.
+        #[cfg(target_os = "windows")]
+        pressed: VecDeque<bool>,
         /// Where each download goes, by where it comes from.
         downloads: Vec<(String, PathBuf)>,
     }
@@ -467,6 +470,8 @@ mod real {
                 held: web.through.is_some(),
                 busy: false,
                 keeping: false,
+                #[cfg(target_os = "windows")]
+                pressed: VecDeque::new(),
                 downloads: Vec::new(),
             };
             DESKS.with_borrow_mut(|d| d.insert(n, desk));
@@ -527,6 +532,10 @@ mod real {
                 .with_autoplay(false)
                 .with_navigation_handler(move |url| goes(n, url))
                 .with_new_window_req_handler(move |url, _| {
+                    #[cfg(target_os = "windows")]
+                    if at_desk(n, |d| d.pressed.pop_front()).flatten() != Some(true) {
+                        return NewWindowResponse::Deny;
+                    }
                     // The page says that it is this address. The app decides what becomes of it.
                     tell(n, WebEvent::Window(url));
                     NewWindowResponse::Deny
@@ -642,7 +651,7 @@ mod real {
                         None => tell(n, WebEvent::Loaded),
                     })
                 };
-                steer.watch(frame, ended, move || tell(n, WebEvent::Gone))?;
+                steer.watch(move |yes| _ = at_desk(n, |d| d.pressed.push_back(yes)), frame, ended, move || tell(n, WebEvent::Gone))?;
             }
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
@@ -1531,6 +1540,9 @@ mod real {
         /// Tells the app what happens to the page, and what a search found.
         pub fn listen(page: &WebView, n: u64, through: bool) {
             watch(page, n);
+            if let Some(s) = WebViewExt::settings(page) {
+                s.set_javascript_can_open_windows_automatically(false);
+            }
             if through {
                 go_through(page);
             }
@@ -1539,7 +1551,6 @@ mod real {
             find.connect_failed_to_find_text(move |_| super::tell(n, WebEvent::Found { any: false, matches: Some(0) }));
         }
 
-        /// Does what WebKitGTK has calls for.
         /// Puts a cookie into the profile of this page.
         pub fn cookie(page: &WebView, c: &Cookie, site: &str, then: impl Fn(bool) + 'static) {
             let Some(jar) = page.website_data_manager().and_then(|m| m.cookie_manager()) else { return then(false) };

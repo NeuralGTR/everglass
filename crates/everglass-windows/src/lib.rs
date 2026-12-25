@@ -14,9 +14,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BasicAuthenticationRequestedEventHandler, BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ClientCertificateRequestedEventHandler,
-    FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
-    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler, ServerCertificateErrorDetectedEventHandler,
-    take_pwstr,
+    FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    ServerCertificateErrorDetectedEventHandler, take_pwstr,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
@@ -131,8 +131,11 @@ impl Page {
     ///
     /// A server with a wrong certificate is never opened: the browser would offer the user a way past it. The user's own
     /// certificates are never offered to a server.
+    ///
+    /// `window` is told for each window the page asks for whether the user pressed for it, before anyone is asked about it.
     pub fn watch(
         &self,
+        window: impl Fn(bool) + 'static,
         frame: impl Fn(String) -> bool + 'static,
         ended: impl Fn() -> Box<dyn FnOnce(Option<Trouble>)> + 'static,
         gone: impl Fn() + 'static,
@@ -216,6 +219,17 @@ impl Page {
                 what.SetHandled(true)
             }
         }));
+        let opens = NewWindowRequestedEventHandler::create(Box::new(move |_, what| {
+            let Some(what) = what else { return Ok(()) };
+            let mut pressed = BOOL::default();
+            // SAFETY: What is asked about is alive while its event is handled, and it is written before the call returns.
+            #[allow(unsafe_code)]
+            unsafe {
+                what.IsUserInitiated(&mut pressed)?;
+            }
+            window(pressed.as_bool());
+            Ok(())
+        }));
         let (five, fourteen): (ICoreWebView2_5, ICoreWebView2_14) = (newer(&self.view)?, newer(&self.view)?);
         let mut token = 0;
         // SAFETY: The view is alive, as we hold references to it. Each handler counts its own references, and WebView2 keeps one
@@ -226,6 +240,7 @@ impl Page {
                 .add_FrameNavigationStarting(&frames, &mut token)
                 .and_then(|()| self.view.add_NavigationCompleted(&ends, &mut token))
                 .and_then(|()| self.view.add_ProcessFailed(&dies, &mut token))
+                .and_then(|()| self.view.add_NewWindowRequested(&opens, &mut token))
                 .and_then(|()| fourteen.add_ServerCertificateErrorDetected(&wrong, &mut token))
                 .and_then(|()| five.add_ClientCertificateRequested(&own, &mut token))
         })

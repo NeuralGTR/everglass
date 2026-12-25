@@ -74,7 +74,7 @@ A page is a stranger. All of this is refused, and told as `WebEvent::Refused`, u
 
 `allow` is asked while the page waits, so it only looks at what the view already knows.
 
-A page never opens a window. `WebEvent::Window` says which address wanted one, and the app shows it where it likes.
+A page never opens a window, and may ask for one only right after the user pressed in it. `WebEvent::Window` says which address wanted one, and the app shows it where it likes.
 
 Pictures, scripts and requests of a page are not asked about. HTML of the app's own that must not reach the web needs to say so itself:
 
@@ -166,9 +166,10 @@ That is for an app that wants to decide where pages may go, by a proxy of its ow
 
 | | macOS 14 and later | Linux and Windows | Older macOS |
 | --- | --- | --- | --- |
-| Pages, frames, files, films in pieces, redirects, sockets, events, beacons, workers | through the proxy | through the proxy | `WebEvent::Failed` |
+| Pages, frames, files, films in pieces, redirects, sockets, events, beacons, downloads, workers | through the proxy | through the proxy | `WebEvent::Failed` |
 | Names | the proxy looks them up | the proxy looks them up | |
 | Addresses of this computer | blocked, as the system would never send them through a proxy: `localhost` and every address made of numbers | through the proxy | |
+| Service workers | not tried | through the proxy | |
 | Calls between pages, WebRTC | off | off | |
 
 On macOS and Linux every connection is asked for with `CONNECT`, also one to `http://`, so the proxy has to allow that for port 80. On Linux the page gets there through a door that Everglass opens on this computer, because the system's network library mixes up addresses when a proxy asks for a password. The door wants a long secret that is made anew each time and that only the web view is given, so other programs don't get to the proxy through it.

@@ -4,6 +4,7 @@
 
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees. See [the guide](docs/guide/web.md).
 - **Why a page can't be reached**, `WebEvent::Unreachable`, and `WebEvent::Gone` when its process ends. Frames in a page are asked about apart, with `WebAsk::Frame`: an app that allowed them with `WebAsk::Go` has to allow that too.
+- **A page may ask for a new window only right after a press.** Before, a script could at any time.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. See [the guide](docs/guide/web.md#through-a-proxy).
 - **Cookies for a web page**: `WebDo::Cookies` puts them into the profile of a view, and `WebDo::Clear` clears that. Their values are left out of `Debug`. See [the guide](docs/guide/web.md#cookies).
 - **Browser extensions** for web pages, `Web::extensions`, on Windows and on macOS 15.4 and later. Linux says that it has none. See [the guide](docs/guide/web.md#extensions).

@@ -160,7 +160,7 @@ pub enum WebEvent {
         /// The text. It may be anything.
         text: String,
     },
-    /// The page wants a new window for this address. None is opened: show it where it fits, or not at all.
+    /// The page wants a new window for this address, right after a press. None is opened: show it where it fits, or not at all.
     Window(String),
     /// The page wanted this, and it was refused.
     Refused(WebAsk),

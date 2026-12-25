@@ -146,6 +146,8 @@ impl Room {
         // SAFETY: This only reads a property, on the main thread, where web views are.
         let old = unsafe { page.navigationDelegate() }.ok_or("The page has nobody to ask.")?;
         let watch = class::Watch::new(main, Told { old, before: Box::new(before), failed: Box::new(failed) });
+        // SAFETY: On the main thread, with a plain value. A script may then ask for a window only right after a press.
+        unsafe { page.configuration().preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
         // SAFETY: This is the main thread. The page doesn't keep its delegate, but forgets it when it is gone, and the room
         // keeps it until then.
         unsafe { page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*watch))) };

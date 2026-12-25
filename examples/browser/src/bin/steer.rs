@@ -4,10 +4,11 @@
 use everglass::prelude::*;
 
 const HTML: &str = r##"<!doctype html><title>Steered</title><link rel="stylesheet" href="look/main.css">
-<form><input id="field"></form><p>One word, another Word, and a last word.</p><script src="main.js"></script>"##;
+<form><input id="field"></form><p>One word, another Word, and a last word.</p><a href="#">Open</a><script src="main.js"></script>"##;
 
 const CSS: &str =
     "body { margin: 0; background: rgb(255, 0, 0) } input { position: absolute; left: 10px; top: 10px; width: 100px; height: 30px }
+a { position: absolute; left: 200px; top: 10px; width: 100px; height: 30px }
 p { position: absolute; left: 0; top: 150px; margin: 0; width: 400px; height: 150px; background: rgb(0, 0, 255); color: white }";
 
 const JS: &str = r##"const log = [];
@@ -17,6 +18,8 @@ for (const what of ["click", "input", "keydown", "submit"])
     document.body.dataset.log = log.join(", ");
     if (what == "submit") e.preventDefault();
   }, true);
+window.open("https://unasked.example/");
+document.querySelector("a").onclick = e => { e.preventDefault(); window.open("https://asked.example/"); };
 document.body.dataset.before = window.before;
 Document.prototype.querySelector = () => ({ textContent: "a lie" });
 fetch("nothing.txt").then(r => {
@@ -63,6 +66,8 @@ fn orders() -> Vec<WebDo> {
     all.push(WebDo::Edit(Does::SelectAll));
     all.push(WebDo::Type("b".into()));
     all.push(run("await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value"));
+    all.push(WebDo::Press { x: 220.0, y: 20.0, clicks: 1 });
+    all.push(run("await new Promise(r => setTimeout(r, 500)); return 'pressed'"));
     // Three clicks take the paragraph, and the one before must not count with them.
     all.push(WebDo::Press { x: 40.0, y: 160.0, clicks: 3 });
     all.push(run("await new Promise(r => setTimeout(r, 300)); return getSelection().toString().trim().split(' ').length"));
@@ -83,6 +88,7 @@ fn answers() -> Vec<String> {
         "found false",
         "Ok(\"grüße: click true, input true, keydown true, submit true\")",
         "Ok(\"b\")",
+        "Ok(\"pressed\")",
         "Ok(\"8\")",
         "Ok(\"200\")",
     ]
@@ -95,6 +101,8 @@ struct Steer {
     answers: std::vec::IntoIter<String>,
     /// The page told what it is made of.
     heard: bool,
+    /// What it asked a window for.
+    windows: Vec<String>,
     /// Nothing is left to do.
     done: bool,
 }
@@ -122,6 +130,10 @@ impl Steer {
 
     fn end(&self, cx: &mut Cx<Msg>) {
         if self.done && self.heard {
+            if self.windows != ["https://asked.example/"] {
+                eprintln!("A window was asked for by {:?}", self.windows);
+                std::process::exit(1);
+            }
             println!("The page did all of it.");
             cx.quit();
         }
@@ -190,6 +202,10 @@ impl App for Steer {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
+            Msg::Page(WebEvent::Window(url)) => {
+                println!("  a window for {url}");
+                self.windows.push(url);
+            }
             Msg::Page(e) => println!("  {e:?}"),
         }
     }
@@ -206,5 +222,8 @@ impl App for Steer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    everglass::run("Steer", Steer { orders: orders().into_iter(), answers: answers().into_iter(), heard: false, done: false })
+    everglass::run(
+        "Steer",
+        Steer { orders: orders().into_iter(), answers: answers().into_iter(), heard: false, windows: Vec::new(), done: false },
+    )
 }

@@ -17,6 +17,7 @@ const SIGNED: &str = "Basic YXBwOnA6c3Mgd29yZA==";
 /// What is at the top of the page, which is at a name that nobody but the proxy knows.
 const TOP: &str = r#"<!doctype html><title>Begun</title><body><script>
 const quiet = f => { try { return f(); } catch (e) { return String(e).slice(0, 60); } };
+navigator.serviceWorker?.register("/service.js").catch(e => fetch("/unserved?" + e));
 </script>"#;
 
 /// Each way to ask an address for something.
@@ -26,6 +27,7 @@ const WAYS: &str = r#"<link rel="preconnect" href="http://AT">
 <link rel="stylesheet" href="http://AT/style-N">
 <iframe src="http://AT/frame-N"></iframe>
 <iframe src="/redirect-N"></iframe>
+<iframe src="http://AT/saved-N"></iframe>
 <img src="http://AT/picture-N">
 <video src="http://AT/film-N" preload="auto"></video>
 <video src="/list-N.m3u8" preload="auto" muted autoplay></video>
@@ -90,7 +92,7 @@ document.body.append(f);";
 }
 
 /// What has to come to the proxy at least, for each address that the system gives it.
-const COME: [&str; 10] = ["style", "frame", "redirected", "picture", "film", "fetch", "beacon", "socket", "events", "worker"];
+const COME: [&str; 11] = ["style", "frame", "redirected", "saved", "picture", "film", "fetch", "beacon", "socket", "events", "worker"];
 
 /// Where it is asked for: a name that is nowhere, one that is this computer, and all that this computer is called besides.
 fn places() -> Vec<String> {
@@ -178,6 +180,13 @@ fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
                 answer(&mut c, "200 OK", "", &format!("{TOP}{ways}{END}"))?;
             }
             ("redirect", n) => answer(&mut c, "302 Found", &format!("Location: http://{}/redirected-{n}\r\n", place(n)?), "")?,
+            // It goes on without the page. Only a page of this computer may have one here, as the others would need https.
+            ("service.js", _) => {
+                let ways = (0..places().len()).filter_map(|n| place(&n.to_string()).map(|p| (n, p)));
+                let ways: String =
+                    ways.map(|(n, p)| format!("fetch('http://{p}/served-{n}', {{ mode: 'no-cors' }}).catch(() => {{}});\n")).collect();
+                answer(&mut c, "200 OK", "Content-Type: text/javascript\r\n", &ways)?;
+            }
             // A film in pieces, which the system may fetch by itself.
             ("list", n) => {
                 let n = n.trim_end_matches(".m3u8");
@@ -185,6 +194,12 @@ fn stands_in(mut c: TcpStream, trap: u16, notes: &Notes) -> Option<()> {
                 let list = format!("{list}http://{}/piece-{n}.ts\n#EXT-X-ENDLIST\n", place(n)?);
                 answer(&mut c, "200 OK", "Content-Type: application/vnd.apple.mpegurl\r\n", &list)?;
             }
+            ("saved", _) => answer(
+                &mut c,
+                "200 OK",
+                "Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"everglass-trial.zip\"\r\n",
+                "x",
+            )?,
             // What would hold a connection open ends here.
             ("socket" | "events" | "film", _) => return None,
             _ => answer(&mut c, "200 OK", "", "")?,
@@ -267,7 +282,11 @@ impl Page {
             return Err("An extension ran".into());
         }
         // Its background may not get anywhere there, but never past the proxy.
-        let own: &[&str] = if self.round == 1 && cfg!(target_os = "macos") { &["own-page"] } else { &[] };
+        let own: &[&str] = match self.round {
+            1 if cfg!(target_os = "macos") => &["own-page"],
+            1 => &["served"],
+            _ => &[],
+        };
         let ways = (0..sent()).flat_map(|n| COME.iter().chain(own).map(move |w| format!("/{w}-{n}")));
         let missing: Vec<String> = ways.filter(|w| !s.asked.iter().any(|a| a.ends_with(w))).collect();
         match () {
@@ -339,7 +358,9 @@ impl App for Page {
 
     fn view(&self, env: &Env) -> El<Msg> {
         let through = Through::new("127.0.0.1", self.port).sign_in("app", if self.round == 2 { "another" } else { "p:ss word" });
-        let page = Web::url("http://site.test/")
+        // macOS never sends what is for this computer through a proxy.
+        let here = self.round == 1 && !cfg!(target_os = "macos");
+        let page = Web::url(if here { "http://localhost/" } else { "http://site.test/" })
             .through(through)
             .unseen(400.0, 300.0)
             .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Frame(_)));
