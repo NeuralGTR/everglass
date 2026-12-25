@@ -277,7 +277,9 @@ impl<A: App> Runtime<A> {
     pub(crate) fn toggle_popup(&mut self, owner: u64, at: Option<Point>) {
         let Some(s) = self.states.get_mut(&owner) else { return };
         s.open = if s.open.is_some() && at.is_none() { None } else { Some(Open { at }) };
-        self.any_open |= s.open.is_some();
+        if s.open.is_some() && !self.opened.contains(&owner) {
+            self.opened.push(owner);
+        }
         self.tip = None;
         self.dirty = true;
     }

@@ -269,3 +269,46 @@ fn a_bar_that_waits_comes_with_alt() {
     s.step("alt").unwrap();
     assert!(s.find(bar).is_ok(), "one that doesn't wait stays");
 }
+
+/// A long list, with a menu in each row that waits for the pointer.
+struct Long(usize);
+
+impl App for Long {
+    type Msg = ();
+
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+
+    fn view(&self, _: &Env) -> El<()> {
+        let row = |n: usize| {
+            let menu = text("More")
+                .on_press(())
+                .key(format!("more-{n}"))
+                .on_approach()
+                .popup(Side::Below, || col().child(text("Rename").on_press(())));
+            row().key(format!("row-{n}")).group().on_press(()).child(text(format!("Chat {n}"))).child(menu)
+        };
+        col().w_full().h_full().scroll().children((0..self.0).map(row))
+    }
+}
+
+#[test]
+fn a_long_list_is_read_in_a_time_that_grows_with_its_length() {
+    let time = |many: usize| {
+        let mut s = everglass::test(Long(many));
+        s.look();
+        // The fastest of a few, as other tests run at the same time.
+        (0..3)
+            .map(|_| {
+                let since = std::time::Instant::now();
+                s.click("#more-1").unwrap();
+                assert!(s.look().contains("Rename"));
+                s.key("Escape").unwrap();
+                since.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let (short, long) = (time(200), time(2000));
+    println!("{short:?}, {long:?}");
+    assert!(long < short * 40, "Ten times as much took {short:?} and then {long:?}");
+}

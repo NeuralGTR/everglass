@@ -11,6 +11,7 @@ mod record;
 mod sheet;
 mod step;
 
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use everglass_core::{
@@ -495,8 +496,9 @@ impl Session {
         };
         // The words in a button are found as the button.
         if found.len() > 1 && kind.is_empty() {
-            let all = found.clone();
-            found.retain(|n| !all.iter().any(|b| (b.pressable || b.carries) && within(&nodes, n, b.id)));
+            let among: HashSet<u64> = found.iter().filter(|b| b.pressable || b.carries).map(|b| b.id).collect();
+            let above = parents(&nodes);
+            found.retain(|n| !within(&above, n, &among));
         }
         match found.as_slice() {
             [one] => Ok((*one).clone()),
@@ -922,18 +924,20 @@ impl Session {
         if let Some(b) = self.app().badge() {
             out.push_str(&format!("badge {b:?}\n"));
         }
-        let mut depths: Vec<(u64, usize)> = Vec::new();
+        let mut depths: HashMap<u64, usize> = HashMap::new();
+        let used: HashSet<u64> = nodes.iter().filter(|b| b.pressable || b.carries).map(|b| b.id).collect();
+        let parents = parents(&nodes);
         for n in nodes.iter().skip(1) {
-            let above = n.parent.and_then(|p| depths.iter().rev().find(|d| d.0 == p)).map_or(0, |d| d.1);
+            let above = n.parent.and_then(|p| depths.get(&p)).copied().unwrap_or(0);
             // The words of something that is named by them, and boxes that only arrange, say nothing new.
-            let named = n.role == Role::Label && nodes.iter().any(|b| (b.pressable || b.carries) && within(&nodes, n, b.id));
+            let named = n.role == Role::Label && within(&parents, n, &used);
             let quiet = n.role == Role::GenericContainer && n.key.is_none() && n.name.is_empty();
             if named || quiet {
-                depths.push((n.id, above));
+                depths.insert(n.id, above);
                 continue;
             }
             out.push_str(&format!("{}{n}\n", "  ".repeat(above + 1)));
-            depths.push((n.id, above + 1));
+            depths.insert(n.id, above + 1);
         }
         self.seen = nodes;
         out
@@ -1104,15 +1108,14 @@ fn role(n: &NodeInfo) -> String {
     n.to_string().split([' ', '"']).next().unwrap_or_default().to_owned()
 }
 
-fn within(nodes: &[NodeInfo], n: &NodeInfo, id: u64) -> bool {
-    let mut at = n.parent;
-    while let Some(p) = at {
-        if p == id {
-            return true;
-        }
-        at = nodes.iter().find(|n| n.id == p).and_then(|n| n.parent);
-    }
-    false
+/// What each element is in.
+fn parents(nodes: &[NodeInfo]) -> HashMap<u64, u64> {
+    nodes.iter().filter_map(|n| Some((n.id, n.parent?))).collect()
+}
+
+/// Whether it is in one of these.
+fn within(parents: &HashMap<u64, u64>, n: &NodeInfo, these: &HashSet<u64>) -> bool {
+    std::iter::successors(n.parent, |p| parents.get(p).copied()).any(|p| these.contains(&p))
 }
 
 /// `env` changed by words such as `size 375x812, dark, no touch`.

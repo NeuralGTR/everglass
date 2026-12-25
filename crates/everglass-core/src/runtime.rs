@@ -522,8 +522,8 @@ pub struct Runtime<A: App> {
     gone: Vec<u64>,
     /// How many builds there were.
     turn: u64,
-    /// Whether a menu may be open.
-    pub(crate) any_open: bool,
+    /// What has its menu open. One that closed since the last build may still be here.
+    pub(crate) opened: Vec<u64>,
     /// Those made by [`El::keep`].
     keeps: Vec<usize>,
     /// The surroundings changed, so nothing is as it was.
@@ -633,7 +633,7 @@ impl<A: App> Runtime<A> {
             special: Vec::new(),
             gone: Vec::new(),
             turn: 0,
-            any_open: false,
+            opened: Vec::new(),
             keeps: Vec::new(),
             changed: false,
             bar_shown: false,
@@ -895,8 +895,9 @@ impl<A: App> Runtime<A> {
         let Some(g) = self.group_of(n) else { return false };
         let within = |k: usize| self.up(k, |n| n.id == self.nodes[g].id).is_some();
         let keyboard = self.focus_shown && self.focused.and_then(|f| self.index(f)).is_some_and(within);
-        let open = |k: usize| self.states.get(&self.nodes[k].id).is_some_and(|s| s.open.is_some()) && within(k);
-        !(self.hover_within(self.nodes[g].id) || keyboard || (0..self.nodes.len()).any(open))
+        // Asked for each such element, so it goes by the few that are open.
+        let open = |id: &u64| self.states.get(id).is_some_and(|s| s.open.is_some()) && self.index(*id).is_some_and(within);
+        !(self.hover_within(self.nodes[g].id) || keyboard || self.opened.iter().any(open))
     }
 
     /// What the parts that wait for the pointer go by.
@@ -981,8 +982,9 @@ impl<A: App> Runtime<A> {
         self.version = version;
         self.redraw = true;
         self.shared.borrow_mut().text.next_frame();
-        self.any_open = self.any_open && self.states.values().any(|s| s.open.is_some());
-        let quiet = self.tip.is_none() && !self.any_open;
+        let states = &self.states;
+        self.opened.retain(|id| states.get(id).is_some_and(|s| s.open.is_some()));
+        let quiet = self.tip.is_none() && self.opened.is_empty();
         self.know(quiet);
         let root = self.root();
         self.lay_out(root);
@@ -1160,7 +1162,7 @@ impl<A: App> Runtime<A> {
             el = self.unbuild(again.at.0);
         }
         let mut children = std::mem::take(&mut el.children);
-        if self.any_open || self.tip.is_some() || self.suggesting.is_some() {
+        if !self.opened.is_empty() || self.tip.is_some() || self.suggesting.is_some() {
             self.add_popup(id, &el, &mut children);
         }
         let entry = self.states.entry(id);
