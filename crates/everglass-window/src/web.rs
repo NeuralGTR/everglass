@@ -1079,6 +1079,7 @@ mod real {
                     began(n, Load { url: l.url, name: l.name, size: l.size, answer: l.answer, far: l.far, stop: l.stop })
                 };
                 steer.ask_first(asks, loads)?;
+                steer.no_dialogs()?;
             }
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
@@ -1823,9 +1824,9 @@ mod real {
         use webkit2gtk::{
             AuthenticationRequestExt, AuthenticationScheme, CookieManagerExt, Download, DownloadExt, FindControllerExt, FindOptions,
             GeolocationPermissionRequest, NetworkError, NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt,
-            PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, SnapshotOptions,
-            SnapshotRegion, URIRequestExt, URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext,
-            WebContextExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual,
+            PolicyDecisionType, PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, SettingsExt,
+            SnapshotOptions, SnapshotRegion, URIRequestExt, URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt,
+            WebContext, WebContextExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual,
         };
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
         use winit::window::Window;
@@ -2124,6 +2125,14 @@ mod real {
             watch(page, n);
             permissions(page, n);
             downloads(page, n);
+            // The boxes of `alert` and the like would stop the page until someone answers, also where no one sees it. It gets no answer,
+            // and may be left without asking.
+            page.connect_script_dialog(|_, box_| {
+                if box_.dialog_type() == ScriptDialogType::BeforeUnloadConfirm {
+                    box_.confirm_set_confirmed(true);
+                }
+                true
+            });
             if let Some(s) = WebViewExt::settings(page) {
                 s.set_javascript_can_open_windows_automatically(false);
             }

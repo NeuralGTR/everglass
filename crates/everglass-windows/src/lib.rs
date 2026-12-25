@@ -17,8 +17,8 @@ use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ClientCertificateRequestedEventHandler,
     DownloadStartingEventHandler, FindStartCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
-    ProfileGetBrowserExtensionsCompletedHandler, ServerCertificateErrorDetectedEventHandler, StateChangedEventHandler,
-    WindowCloseRequestedEventHandler, take_pwstr,
+    ProfileGetBrowserExtensionsCompletedHandler, ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
+    StateChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
@@ -307,6 +307,31 @@ impl Page {
         // for as long as it may call it. The token is written before each call returns.
         #[allow(unsafe_code)]
         said(unsafe { self.view.add_PermissionRequested(&asks, &mut token).and_then(|()| four.add_DownloadStarting(&loads, &mut token)) })
+    }
+
+    /// Shows nothing for `alert`, `confirm` and `prompt`, which the page gets no answer to, and lets it be left without asking.
+    /// The browser's own boxes would stop the page until someone answers, also where no one sees it.
+    pub fn no_dialogs(&self) -> Result<(), String> {
+        let leaves = ScriptDialogOpeningEventHandler::create(Box::new(|_, what| {
+            let Some(what) = what else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+            // SAFETY: What is asked about is alive while its event is handled, and the kind is written before the call returns.
+            #[allow(unsafe_code)]
+            unsafe {
+                what.Kind(&mut kind)?;
+                if kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD { what.Accept() } else { Ok(()) }
+            }
+        }));
+        let mut token = 0;
+        // SAFETY: The view is alive, as we hold references to it. The handler counts its own references, and WebView2 keeps one for
+        // as long as it may call it. The token is written before the call returns.
+        #[allow(unsafe_code)]
+        said(unsafe {
+            self.view
+                .Settings()
+                .and_then(|s| s.SetAreDefaultScriptDialogsEnabled(false))
+                .and_then(|()| self.view.add_ScriptDialogOpening(&leaves, &mut token))
+        })
     }
 
     /// One of the browser's debugging calls. `then` gets the answer, and is always called, once.
