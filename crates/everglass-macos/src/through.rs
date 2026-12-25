@@ -7,9 +7,9 @@ use std::ptr::null_mut;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, Sel};
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_foundation::{NSArray, NSError, NSString};
-use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKWebView, WKWebViewConfiguration};
+use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKPreferences, WKWebView, WKWebViewConfiguration};
 
 use crate::Room;
 
@@ -46,6 +46,35 @@ type Host = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut NSObject;
 type Connect = unsafe extern "C" fn(*mut NSObject, *mut c_void) -> *mut NSObject;
 type SignIn = unsafe extern "C" fn(*mut NSObject, *const c_char, *const c_char);
 type Around = unsafe extern "C" fn(*mut NSObject, bool);
+
+/// What WebKit does ahead of what a page asks for. It then connects by itself, and the rules for pages don't hold for that: a
+/// press on a link to this computer connected to it before anyone was asked whether the page may go there.
+const AHEAD: [&str; 3] = ["LinkPreconnect", "LinkPreconnectEarlyHintsEnabled", "SpeculationRulesPrefetchEnabled"];
+
+/// Turns off what WebKit does ahead. False when it has no such switch for links.
+#[allow(unsafe_code)]
+fn nothing_ahead(how: &WKPreferences) -> bool {
+    // SAFETY: On the main thread. The calls are Apple's own, but not in its manual, so each is looked for before it is used. The
+    // first gives a list of objects, each with a name, and the last takes a yes or a no and one of these.
+    unsafe {
+        let class = WKPreferences::class();
+        let knows: bool = msg_send![how, respondsToSelector: sel!(_setEnabled:forFeature:)];
+        let lists: bool = msg_send![class, respondsToSelector: sel!(_features)];
+        if !knows || !lists {
+            return false;
+        }
+        let all: Option<Retained<NSArray<NSObject>>> = msg_send![class, _features];
+        let mut links = false;
+        for one in all.iter().flat_map(|a| a.iter()) {
+            let named: bool = msg_send![&*one, respondsToSelector: sel!(key)];
+            let name: Option<Retained<NSString>> = if named { msg_send![&*one, key] } else { None };
+            let Some(name) = name.map(|n| n.to_string()).filter(|n| AHEAD.contains(&&**n)) else { continue };
+            links |= name == AHEAD[0];
+            let () = msg_send![how, _setEnabled: false, forFeature: &*one];
+        }
+        links
+    }
+}
 
 /// What the page is made with, and what the pages of its extensions are made with. Each is a copy that has the same
 /// preferences and rules as the first.
@@ -125,6 +154,9 @@ impl Room {
                 }
                 let () = msg_send![&*how, _setPeerConnectionEnabled: false];
                 let () = msg_send![&*how, _setDNSPrefetchingEnabled: false];
+                if !nothing_ahead(&how) {
+                    return Err("This macOS has no way to keep a page from connecting to a link past the proxy.".into());
+                }
             }
         }
         let then = Cell::new(Some(then));

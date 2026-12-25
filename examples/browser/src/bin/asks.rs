@@ -61,7 +61,9 @@ fn answer(mut c: TcpStream) -> Option<()> {
 /// What is tried, one after another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Now {
-    /// Kept where the app says, after a place that is taken.
+    /// To a place that is taken, which ends it, and then once more, when it is gone.
+    Taken,
+    /// Kept where the app says.
     Kept,
     /// Refused while it waits.
     Refused,
@@ -98,8 +100,8 @@ struct Asks {
     now: Now,
     /// How often the app was told how far a download is.
     steps: usize,
-    /// The place that was taken was said to be.
-    taken: bool,
+    /// How often it was said that the place is taken.
+    taken: usize,
     /// What waits.
     waits: Option<u64>,
     /// The page that asks is there.
@@ -159,20 +161,24 @@ impl Asks {
                 }
                 self.waits = Some(id);
                 match now {
-                    Now::Kept => {
-                        cx.web("page", WebDo::Save { id, to: self.folder.join("taken.txt") });
-                        cx.web("page", WebDo::Save { id, to: self.file() });
-                    }
+                    Now::Taken => cx.web("page", WebDo::Save { id, to: self.folder.join("taken.txt") }),
                     Now::Refused => {
                         cx.web("page", WebDo::Drop(id));
                         self.later(1.0, Now::Stopped, cx);
                     }
-                    Now::Stopped => cx.web("page", WebDo::Save { id, to: self.file() }),
+                    Now::Kept | Now::Stopped => cx.web("page", WebDo::Save { id, to: self.file() }),
                     Now::Gone => cx.after(1.0, Msg::End),
                     _ => wrong("No download was asked for"),
                 }
             }
-            (Now::Kept, WebEvent::Failed(why)) if why.contains("taken.txt") => self.taken = true,
+            (Now::Taken, WebEvent::Downloaded { id, worked: false, .. }) if Some(id) == self.waits => {
+                self.taken += 1;
+                if self.taken == 1 {
+                    cx.web("page", WebDo::Save { id, to: self.file() });
+                } else {
+                    self.later(1.0, Now::Kept, cx);
+                }
+            }
             (now @ (Now::Kept | Now::Stopped), WebEvent::Downloading { id, got, of }) => {
                 self.steps += usize::from(got > 0);
                 if Some(id) != self.waits || of != Some(SIZE as u64) || got > SIZE as u64 {
@@ -184,7 +190,7 @@ impl Asks {
             }
             (Now::Kept, WebEvent::Downloaded { to, worked: true, .. }) => {
                 let whole = std::fs::read(&to).is_ok_and(|b| b.len() == SIZE && b.iter().enumerate().all(|(i, b)| *b == byte(i)));
-                if to != self.file() || !whole || !self.taken || self.steps < 2 {
+                if to != self.file() || !whole || self.taken != 2 || self.steps < 2 {
                     wrong(format!("whole: {whole}, taken: {}, steps: {}", self.taken, self.steps));
                 }
                 self.go(Now::Refused, cx);
@@ -244,7 +250,7 @@ impl App for Asks {
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
         cx.after(LATE, Msg::Late);
-        self.go(Now::Kept, cx);
+        self.go(Now::Taken, cx);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
@@ -316,9 +322,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Asks {
         port,
         folder: folder.clone(),
-        now: Now::Kept,
+        now: Now::Taken,
         steps: 0,
-        taken: false,
+        taken: 0,
         waits: None,
         there: false,
         loaded: false,

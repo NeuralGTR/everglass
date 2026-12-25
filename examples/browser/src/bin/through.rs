@@ -35,6 +35,7 @@ navigator.serviceWorker?.register("/service.js").catch(e => fetch("/unserved?" +
 const WAYS: &str = r#"<link rel="preconnect" href="http://AT">
 <link rel="dns-prefetch" href="http://AT">
 <link rel="prefetch" href="http://AT/prefetch-N">
+<script type="speculationrules">{"prefetch": [{"urls": ["http://AT/ahead-N"], "eagerness": "immediate"}]}</script>
 <link rel="stylesheet" href="http://AT/style-N">
 <iframe src="http://AT/frame-N"></iframe>
 <iframe src="/redirect-N"></iframe>

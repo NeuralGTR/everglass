@@ -162,7 +162,11 @@ impl WebAsk {
 pub enum WebEvent {
     /// The page went somewhere, or began or ended loading.
     At(WebAt),
-    /// The page is there.
+    /// Another page came, from this address, and the one before it is gone. What is told after this is of the new one, and what was
+    /// told before is of the old one. It may still be loading, and one that never ends doing that never gets to `Loaded`. So when
+    /// you show the user whose page they see, take it from here.
+    Arrived(String),
+    /// The page is there, with all that belongs to it.
     Loaded,
     /// The page can't be reached, or broke off. No `Loaded` comes. A wrong certificate ends here as well: there is no way
     /// past it.
@@ -229,7 +233,7 @@ pub enum WebEvent {
         /// How many there will be, if the website says so.
         of: Option<u64>,
     },
-    /// A download ended.
+    /// A download ended, or could not be saved where [`WebDo::Save`] said.
     Downloaded {
         /// Its number.
         id: u64,
@@ -304,7 +308,8 @@ pub enum Unreached {
 /// Where a web view is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WebAt {
-    /// The address of the page. While it loads, where it is going: the page before it may still be seen.
+    /// The address of the page. While it loads, where it is going: the page before it may still be seen, and
+    /// [`WebEvent::Arrived`] says when it isn't any more.
     pub url: String,
     /// It is loading.
     pub loading: bool,

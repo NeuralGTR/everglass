@@ -327,22 +327,26 @@ mod real {
         drop(it);
     }
 
-    /// Lets a download that waits go to a file.
-    fn save(n: u64, id: u64, to: PathBuf) -> Result<(), String> {
-        if !to.is_absolute() || to.file_name().is_none() {
-            return Err(format!("A download needs the whole path of a file, not {}.", to.display()));
-        }
-        if to.symlink_metadata().is_ok() {
-            return Err(format!("There is something at {} already, and a download replaces nothing.", to.display()));
-        }
+    /// Lets a download that waits go to a file. When it can't, the download has ended, and the app is told so with its number.
+    fn save(n: u64, id: u64, to: PathBuf) {
+        // Only a whole path, and never over a file.
+        let fits = to.is_absolute() && to.file_name().is_some() && to.symlink_metadata().is_err();
         let due = at_desk(n, |d| {
-            let it = d.loads.iter_mut().find(|l| l.id == id)?;
-            let due = it.due.take()?;
+            let Some(it) = d.loads.iter_mut().find(|l| l.id == id) else {
+                // It went before the answer came, as with a view that was made anew.
+                d.told.push(WebEvent::Downloaded { id, from: String::new(), to: to.clone(), worked: false });
+                return None;
+            };
+            // One that is being saved already goes on as it is.
+            it.due.as_ref()?;
             it.to = Some(to.clone());
-            Some(due)
+            Some(if fits { it.due.take() } else { None })
         });
-        due.flatten().ok_or("No download with this number waits.")?.answer(Some(to));
-        Ok(())
+        match due.flatten() {
+            Some(Some(due)) => due.answer(Some(to)),
+            Some(None) => drop_load(n, id),
+            None => {}
+        }
     }
 
     /// Tells how far the downloads are, now and then.
@@ -939,9 +943,11 @@ mod real {
                 .with_navigation_handler(move |url| goes(n, url))
                 .with_new_window_req_handler(move |url, what| open(n, url, what, &around))
                 .with_document_title_changed_handler(move |title| tell(n, WebEvent::Title(title)))
-                .with_on_page_load_handler(move |event, _| {
+                .with_on_page_load_handler(move |event, url| {
+                    // On each system this is when the new page takes the place of the old one, not when it is asked for.
                     if matches!(event, PageLoadEvent::Started) {
                         forget_asks(n);
+                        tell(n, WebEvent::Arrived(named(url, own(n))));
                     }
                     at_desk(n, |d| {
                         d.loading = matches!(event, PageLoadEvent::Started);
@@ -1460,9 +1466,7 @@ mod real {
                         due.answer(yes)
                     };
                 }
-                WebDo::Save { id, to } => {
-                    return save(self.n, id, to).unwrap_or_else(|why| tell(self.n, WebEvent::Failed(why)));
-                }
+                WebDo::Save { id, to } => return save(self.n, id, to),
                 WebDo::Drop(id) => return drop_load(self.n, id),
                 WebDo::Clear(id) => {
                     let n = self.n;

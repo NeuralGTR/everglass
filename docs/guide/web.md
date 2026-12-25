@@ -57,7 +57,9 @@ Give it a key, so that it stays the same view while the screen around it changes
 
 `Web::url` shows an address that begins with `https://` or `http://`. `Web::html` shows HTML of the app's own. When the view gives another one, that is loaded. `cx.web(key, …)` goes to an address, back, forward, or loads again.
 
-`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. `WebEvent::Loaded` comes when the page is there.
+`WebEvent::At` says where the page is, whether it loads, and whether there is something to go back or forward to. While it loads, `url` is where it is going, and the old page may still be seen. `WebEvent::Arrived` comes when the new page has taken its place, and `WebEvent::Loaded` when all that belongs to it is there.
+
+A page can keep `Loaded` from ever coming, with one picture that gets no answer. So when you show the user whose page they see, or say who asks for something, take the address from `Arrived`, not from the last `Loaded` or from `At` while it loads.
 
 When it can't be reached, `WebEvent::Unreachable` comes instead, with the address and why: `NoSuchName`, `Refused`, `TimedOut`, `Certificate`, `Offline`, or `Other` with the system's words. A server with a wrong certificate is never opened, and the user isn't offered a way past it. The user's own certificates are never shown to a server. Windows shows the browser's page that says what went wrong; on macOS and Linux the page before it stays.
 
@@ -111,7 +113,7 @@ fn told(e: WebEvent, cx: &mut Cx<Msg>) {
 ```
 
 - `WebEvent::Asks` has all that the page wants at once, and who asks. Linux only knows the page, not a frame in it. For a page that keeps nothing, Linux refuses notifications without asking. An answer is for this one time: Everglass doesn't remember it, so an app that should keeps it itself. When the page goes elsewhere first, it was a no.
-- `WebEvent::Download` has the name that the website gives, made safe to be the name of a file, and the size if the website says so. `WebDo::Save` needs the whole path, and never replaces a file: it says so with `WebEvent::Failed`, and the download goes on waiting. `WebDo::Drop` refuses it.
+- `WebEvent::Download` has the name that the website gives, made safe to be the name of a file, and the size if the website says so. `WebDo::Save` needs the whole path, and never replaces a file. When it can't save there, or the download is gone by then, `WebEvent::Downloaded` comes with its number and `worked: false`. `WebDo::Drop` refuses it.
 - `WebEvent::Downloading` says how far it is, a few times a second, and `WebEvent::Downloaded` how it ended. `WebDo::Drop` also stops one that goes on, and nothing is left of it. Downloads that `allow` accepts are told and stopped in the same way.
 - On Linux, WebKitGTK writes a line with `webkit_download_set_destination` and `CRITICAL` to the console for each download that waits. It means nothing: that is how it is told to wait.
 - A download ends with its view. At most 20 of each kind wait in a view, and more are refused.
@@ -228,12 +230,13 @@ That is for an app that wants to decide where pages may go, by a proxy of its ow
 | Addresses of this computer | blocked, as the system would never send them through a proxy: `localhost` and every address made of numbers | through the proxy | |
 | Service workers | not tried | through the proxy | |
 | Calls between pages, WebRTC | off | off | |
+| What the browser asks for ahead, before a link is followed | off | through the proxy | |
 
 On macOS and Linux every connection is asked for with `CONNECT`, also one to `http://`, so the proxy has to allow that for port 80. On Linux the page gets there through a door that Everglass opens on this computer, because the system's network library mixes up addresses when a proxy asks for a password. The door wants a long secret that is made anew each time and that only the web view is given, so other programs don't get to the proxy through it.
 
-On macOS two of the calls that close the ways around are Apple's own and not in its manual. An app for the App Store may be refused for them. Without a proxy they are never made. Views with the same named profile go through one proxy.
+On macOS some of the calls that close the ways around are Apple's own and not in its manual. An app for the App Store may be refused for them. Without a proxy they are never made. Views with the same named profile go through one proxy.
 
-[`examples/browser/src/bin/through.rs`](../../examples/browser/src/bin/through.rs) opens a page that tries each of these ways, for a name that leads to this computer and for its numbers, and fails when anything arrives past the proxy. CI runs it. What it doesn't try: HTTP/3 to a real website, and names being looked up ahead without anything being asked of them. The system is told not to do the second.
+[`examples/browser/src/bin/through.rs`](../../examples/browser/src/bin/through.rs) opens a page that tries each of these ways, for a name that leads to this computer and for its numbers, and fails when anything arrives past the proxy. CI runs it. [`links.rs`](../../examples/browser/src/bin/links.rs) presses links, forms and scripts that lead to this computer, where the app refuses to go there, and fails when even a connection arrives. What they don't try: HTTP/3 to a real website, and names being looked up ahead without anything being asked of them. The system is told not to do the second.
 
 ## Files of the app's own
 

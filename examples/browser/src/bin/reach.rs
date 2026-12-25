@@ -1,5 +1,6 @@
 //! Opens a page with frames in it, and goes where nothing can be reached. The app has to be asked about the page and about
-//! its frames apart, and to be told why each address can't be reached. Ends with an error otherwise. CI runs it on each
+//! its frames apart, and to be told why each address can't be reached. At last it goes to a page that never ends loading, which has
+//! to be said to be there all the same. Ends with an error otherwise. CI runs it on each
 //! system. It needs `openssl`, for a server whose certificate is worth nothing.
 
 use std::io::{Read, Write};
@@ -29,10 +30,15 @@ fn answer(mut c: TcpStream, asked: &Asked) -> Option<()> {
         head.push(one[0]);
     }
     let path = String::from_utf8(head).ok()?.split_whitespace().nth(1)?.to_owned();
+    if path == "/never" {
+        std::thread::sleep(Duration::from_secs(30));
+        return None;
+    }
     // Whatever is shown says so.
     let shown = format!("<script>fetch('/shown{path}')</script>");
     let body = match path.as_str() {
         "/" => TOP.to_owned(),
+        "/hangs" => r#"<title>Hangs</title><img src="/never">"#.to_owned(),
         "/frame" => format!(r#"{shown}<iframe src="/inner"></iframe><iframe src="/inner-no"></iframe>"#),
         _ => shown,
     };
@@ -94,6 +100,8 @@ struct Reach {
     there: bool,
     /// The page went away from the first one.
     left: bool,
+    /// Whose page it is that is seen.
+    seen: String,
 }
 
 #[derive(Clone)]
@@ -101,6 +109,7 @@ enum Msg {
     Page(WebEvent),
     Frames,
     Leave,
+    Hung,
     Late,
 }
 
@@ -116,11 +125,12 @@ impl Reach {
                 println!("To {url}");
                 cx.web("page", WebDo::Go(url.clone()));
             }
-            None => {
-                println!("The page tells it all.");
-                cx.quit();
-            }
+            None => cx.web("page", WebDo::Go(self.hangs())),
         }
+    }
+
+    fn hangs(&self) -> String {
+        format!("{}hangs", self.home)
     }
 
     /// The frames that may be there are, at any depth, and no other.
@@ -173,10 +183,21 @@ impl App for Reach {
                 self.left = true;
                 return self.go(cx);
             }
+            Msg::Hung => {
+                println!("The page tells it all.");
+                return cx.quit();
+            }
             Msg::Page(e) => e,
         };
         println!("  {e:?}");
         match e {
+            WebEvent::Arrived(url) => {
+                self.seen = url;
+                if self.seen == self.hangs() {
+                    cx.after(2.0, Msg::Hung);
+                }
+            }
+            WebEvent::Loaded if self.seen != self.home => end(&format!("{} is there, but {} was said to be", self.home, self.seen)),
             WebEvent::Refused(what) => self.refused.push(what),
             WebEvent::Failed(why) => end(&why),
             WebEvent::Unreachable { .. } | WebEvent::Loaded if self.left => {
@@ -239,5 +260,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (format!("http://127.0.0.1:{}/", free()?), Some(Unreached::Refused)),
         (home.clone(), None),
     ];
-    everglass::run("Reach", Reach { home, asked, ways, at: 0, refused: Vec::new(), there: false, left: false })
+    everglass::run("Reach", Reach { home, asked, ways, at: 0, refused: Vec::new(), there: false, left: false, seen: String::new() })
 }
