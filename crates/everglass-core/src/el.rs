@@ -392,7 +392,7 @@ pub(crate) struct Lines {
 /// The look of one of its lines: its letters, and nothing of its box.
 pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
     let plain = make::<()>(Kind::Box, FlexDirection::Row).look.clone();
-    Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, ..plain }
+    Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, spacing: l.spacing, ..plain }
 }
 
 type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
@@ -508,6 +508,8 @@ pub(crate) struct Look {
     pub size: f32,
     pub weight: f32,
     pub line_height: f32,
+    /// Added between letters, in logical pixels.
+    pub spacing: f32,
     pub mono: bool,
     /// Every letter in a column of its own.
     pub cells: bool,
@@ -830,6 +832,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             size: 14.0,
             weight: 400.0,
             line_height: 1.45,
+            spacing: 0.0,
             mono: false,
             cells: false,
             no_wrap: false,
@@ -1412,6 +1415,12 @@ impl<M> El<M> {
         if let Some(l) = &mut self.lines {
             l.goes_on = Some(Rc::new(f));
         }
+        self
+    }
+    /// Sets letters this many logical pixels further apart, or closer together when it is less than nothing, as large headings
+    /// often are. It grows with the user's text size, and is left out where letters stand in columns.
+    pub fn letter_spacing(mut self, by: f32) -> Self {
+        self.look.spacing = by;
         self
     }
     /// How far apart its lines are, as a part of the size of its letters.

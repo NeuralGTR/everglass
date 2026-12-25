@@ -20,6 +20,8 @@
 - **Scrolling to the middle**, at once or gliding: `cx.reveal_as` and `cx.reveal_row_as` with `Reveal`. Several reveals in one update are all done; before, only the last was.
 - **Text that takes the whole width** once it has a second line, `wrap_wide`.
 - **A light that sweeps over text**, `shimmer`, for a line that says what is being waited for.
+- **Letters closer together or further apart**, `letter_spacing`, as large headings have it.
+- **A chip at the start of a line** has its room on the left too, and no longer reaches out of the text.
 - **Cells that light up with their row**, `group_hover_fill`.
 - **The middle mouse button**, `on_middle_press`, and the step `middle-click`.
 - **Parts that stay in sight** at the start of a box that scrolls sideways, `stays_at_start`.

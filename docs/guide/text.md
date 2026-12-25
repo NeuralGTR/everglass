@@ -1,6 +1,6 @@
 # Text
 
-`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `color` and `line_height` hold for the element and everything in it.
+`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `line_height` and `letter_spacing` hold for that text. `color` also holds for everything inside an element. Large headings often look better with `letter_spacing(-0.6)`, which moves letters that many pixels closer together.
 
 The user's own text size multiplies every size you give, so leave text room to grow: use `min_h` where you would write `h`.
 

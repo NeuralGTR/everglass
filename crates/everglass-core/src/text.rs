@@ -41,6 +41,41 @@ pub(crate) struct TextLayout {
     layout: Layout<Ink>,
     /// Something is drawn behind or under a part of it, besides its letters.
     pub marked: bool,
+    /// Where its chips begin, and the room each has on its sides.
+    chips: Vec<(usize, f32)>,
+}
+
+impl TextLayout {
+    /// Breaks its lines. A chip gets its room from the letter before it, and a line that begins with one starts that much
+    /// further in.
+    fn break_lines(&mut self, width: Option<f32>) {
+        self.layout.break_all_lines(width);
+        if self.chips.is_empty() || self.layout.is_rtl() {
+            return;
+        }
+        let width = width.unwrap_or(f32::MAX);
+        let mut rooms = Vec::new();
+        loop {
+            let room = |at| self.chips.iter().find(|c| c.0 == at).map_or(0.0, |c| c.1);
+            let wanted: Vec<f32> = self.layout.lines().map(|l| room(l.text_range().start)).collect();
+            // Where a line begins only depends on those before it, so each time at least one more is right.
+            if wanted == rooms || rooms.is_empty() && wanted.iter().all(|r| *r == 0.0) {
+                return;
+            }
+            rooms = wanted;
+            let mut lines = self.layout.break_lines();
+            lines.state_mut().set_layout_max_advance(width);
+            for nth in 0.. {
+                let room = rooms.get(nth).copied().unwrap_or(0.0);
+                lines.state_mut().set_line_x(room);
+                lines.state_mut().set_line_max_advance((width - room).max(0.0));
+                if lines.break_next().is_none() {
+                    break;
+                }
+            }
+            lines.finish();
+        }
+    }
 }
 
 impl std::ops::Deref for TextLayout {
@@ -120,7 +155,8 @@ impl Ask<'_> {
                 .hash(&mut h);
         }
         let l = self.look;
-        (self.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.mono, l.cells, l.center_text).hash(&mut h);
+        (self.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.spacing.to_bits(), l.mono, l.cells, l.center_text)
+            .hash(&mut h);
         (bytes_of(self.color), bytes_of(self.link), self.scale.to_bits()).hash(&mut h);
         h.finish()
     }
@@ -246,7 +282,7 @@ impl TextEngine {
                 whole
             } else {
                 let mut layout = (*whole).clone();
-                layout.layout.break_all_lines(width);
+                layout.break_lines(width);
                 Rc::new(layout)
             }
         } else {
@@ -333,6 +369,8 @@ impl TextEngine {
         b.push_default(StyleProperty::FontWeight(FontWeight::new(ask.look.weight)));
         b.push_default(LineHeight::FontSizeRelative(ask.look.line_height));
         b.push_default(StyleProperty::Brush(ink(ask.color)));
+        let spacing = if ask.look.cells { 0.0 } else { ask.look.spacing * ask.scale };
+        b.push_default(StyleProperty::LetterSpacing(spacing));
         // Code is read letter by letter: `--` and `=>` stay two.
         let apart = || StyleProperty::FontFeatures(parley::FontFeatures::Source("\"liga\" 0, \"calt\" 0".into()));
         if ask.look.mono {
@@ -340,6 +378,7 @@ impl TextEngine {
         }
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         let mut at = 0;
+        let mut chips = Vec::new();
         for (nth, s) in ask.spans.iter().enumerate() {
             let range = at..at + s.text.len();
             at = range.end;
@@ -380,10 +419,11 @@ impl TextEngine {
                 b.push(StyleProperty::Brush(Ink { chip: Some(like), wavy, ..ink(color.unwrap_or(ask.color)) }), range.clone());
                 b.push(StyleProperty::FontSize(ask.look.size * ask.scale * chip.size), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
+                chips.push((range.start, chip.pad.0));
                 let last = range.end - s.text.chars().next_back().map_or(0, char::len_utf8);
-                b.push(StyleProperty::LetterSpacing(chip.pad.0), last..range.end);
+                b.push(StyleProperty::LetterSpacing(chip.pad.0 + spacing), last..range.end);
                 if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
-                    b.push(StyleProperty::LetterSpacing(chip.pad.0), range.start - before.len_utf8()..range.start);
+                    b.push(StyleProperty::LetterSpacing(chip.pad.0 + spacing), range.start - before.len_utf8()..range.start);
                 }
             } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
                 let (behind, wavy) = (s.behind.map(bytes_of), s.wavy.map(bytes_of));
@@ -412,8 +452,10 @@ impl TextEngine {
         };
         // First: lines are placed as they are broken.
         layout.set_alignment(alignment, AlignmentOptions::default());
-        layout.break_all_lines(width);
-        TextLayout { layout, marked: ask.spans.iter().any(|s| s.chip.is_some() || s.behind.is_some() || s.wavy.is_some()) }
+        let marked = ask.spans.iter().any(|s| s.chip.is_some() || s.behind.is_some() || s.wavy.is_some());
+        let mut layout = TextLayout { layout, marked, chips };
+        layout.break_lines(width);
+        layout
     }
 
     /// How wide a letter and how tall a line is, for a font whose letters are all as wide.
@@ -530,6 +572,53 @@ mod tests {
             .layout(&Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false }, None);
         let at = |i| Cursor::from_byte_index(&l, i, Affinity::Downstream).geometry(&l, 1.0).x0 as f32;
         text.match_indices('|').map(|(i, _)| at(i)).collect()
+    }
+
+    #[test]
+    fn chips_have_room_on_both_sides_wherever_a_line_begins() {
+        let mut engine = TextEngine::new(Fonts::Bundled);
+        let look = crate::el::text::<()>("").look.clone();
+        let chip = |t: &str| Span::new(t).mono().chip(Color::WHITE, Color::BLACK);
+        let spans = vec![
+            chip("total()"),
+            Span::new(" is what the "),
+            chip("sum"),
+            Span::new(" of ("),
+            chip("all"),
+            Span::new(")\n"),
+            chip("last()"),
+        ];
+        let ask = Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false };
+        for width in (90..400).step_by(3) {
+            let layout = engine.layout(&ask, Some(width as f32));
+            let words = crate::draw::Words { layout: layout.clone(), light: None, at: kurbo::Point::ZERO };
+            let chips = words.chips();
+            assert_eq!(chips.len(), 4, "at {width}");
+            for (b, like) in &chips {
+                assert!(b.x0 > -0.01, "{b:?} is out of the text at {width}");
+                assert!(b.x1 < f64::from(width) + 0.6, "{b:?} is out of the text at {width}");
+                // Its first letter is inside, as far from the edge as asked.
+                let letter = layout.lines().flat_map(|l| l.items().collect::<Vec<_>>()).any(|i| {
+                    let parley::PositionedLayoutItem::GlyphRun(g) = i else { return false };
+                    g.style().brush.chip.is_some() && (f64::from(g.offset()) - b.x0 - f64::from(like.pad.0)).abs() < 0.01
+                });
+                assert!(letter, "{b:?} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn letters_can_be_closer_together() {
+        let mut engine = TextEngine::new(Fonts::Bundled);
+        let mut wide = |by: f32, scale: f32| {
+            let look = crate::el::text::<()>("").font_size(24.0).letter_spacing(by).look.clone();
+            let spans = vec![Span::new("What should we work on in notes?")];
+            let ask = Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale, link: Color::BLACK, right: false };
+            f64::from(engine.layout(&ask, None).full_width())
+        };
+        // 32 letters.
+        assert!((wide(0.0, 1.0) - wide(-0.6, 1.0) - 19.2).abs() < 0.1);
+        assert!((wide(0.0, 2.0) - wide(-0.6, 2.0) - 38.4).abs() < 0.2);
     }
 
     #[test]

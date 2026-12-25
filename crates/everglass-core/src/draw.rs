@@ -225,8 +225,8 @@ impl Words {
                         *r = Rect::new(r.x0, r.y0.min(top), end, r.y1.max(bottom));
                     }
                     _ => {
-                        // At the start of a line there is no letter before it that made room.
-                        let room = if g.offset() < 0.5 { wide * 0.5 } else { wide };
+                        // One that goes on from the line before has no room there.
+                        let room = if g.offset() < 0.5 { 0.0 } else { wide };
                         out.push((Rect::new(x - room, top, end, bottom), chip));
                     }
                 }
