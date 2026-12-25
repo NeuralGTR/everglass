@@ -52,7 +52,6 @@ The same 48 cards in a window in front, on the screen's 120 frames a second, mea
 | | slowest 1% of frames | 8.3 ms | 8.3 ms | 8.3 ms |
 | | graphics card, a frame | 2.7 ms | 1.6 ms | **0.5 ms** |
 | | processor, all in all | 5.0 s | **3.4 s** | **3.4 s** |
-
 | A list of 50,000 rows, turned by a wheel for eight seconds | frames missed | **0 of 822** | **0 of 822** | 3 of 531 |
 | | slowest 1% of frames | 8.3 ms | 8.3 ms | 8.3 ms |
 | | graphics card, a frame | 1.2 ms | **0.3 ms** | **0.3 ms** |

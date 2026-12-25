@@ -34,6 +34,7 @@
 - **Less motion**: windows follow what the user asked their system for, on macOS, Windows, Linux and iOS. Before, only an app that set `Env::reduced_motion` itself did.
 - **On Windows** a window that moves draws one frame for each of the screen, not as many as the graphics card can.
 - **Drawing takes much less of the processor**: letters stay on the graphics card instead of being drawn anew in each frame, on one page of 8 MB. They stand on whole pixels from top to bottom, and on quarters from left to right.
+- **Where something small moves, only that part of the window is drawn anew.** While it moves, the window's picture is kept on the graphics card, and let go two seconds later. Windows whose graphics card can't copy onto them are drawn whole, as before.
 - **`grow`** keeps a `min_w` or `min_h` that was set before it.
 - **Glass** blurs less while its element fades in or out, so a dialog that blurs the app doesn't do it all at once.
 - **A web page that scrolls out of its box** is cut off on Linux too, and no longer becomes smaller.

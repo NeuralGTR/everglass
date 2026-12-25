@@ -531,7 +531,7 @@ impl Open {
             let drawing = self.app.paint(PaintMode::Screen);
             // A frame that looks like the last one doesn't wake the graphics card.
             if drawing != self.shown {
-                self.missed = gpu.draw(&drawing, self.app.env().scale)? == Frame::Missed;
+                self.missed = gpu.draw(&drawing, &self.shown, self.app.env().scale)? == Frame::Missed;
                 self.shown = if self.missed { Vec::new() } else { drawing };
                 if !self.missed {
                     self.retry = RETRY;
@@ -583,7 +583,10 @@ impl Open {
                 self.next_pulse = Instant::now() + Duration::from_secs_f64(each);
                 self.window.request_redraw();
             }
-            return Some(self.next_pulse);
+            let rest = self.gpu.as_mut().and_then(gpu::Gpu::rest);
+            return Some(rest.map_or(self.next_pulse, |r| r.min(self.next_pulse)));
+        } else {
+            return self.gpu.as_mut().and_then(gpu::Gpu::rest);
         }
         None
     }

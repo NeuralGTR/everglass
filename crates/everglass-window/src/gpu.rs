@@ -1,14 +1,55 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use everglass_core::{Drawing, Image};
+use everglass_core::{Drawing, Image, Rect};
 use everglass_paint::vello_gpu::{
-    MemorySettings, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TextureBindings, TextureId,
+    ClearSettings, MemorySettings, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene, TargetInit,
+    TextureBindings, TextureId,
 };
 
 use winit::window::Window;
 
 use crate::Error;
+
+/// A part of a window, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Part {
+    at: (u32, u32),
+    size: (u32, u32),
+}
+
+impl Part {
+    /// The part around this box. Nothing when that is so much of the window that all of it may be drawn as well.
+    fn of(around: Rect, width: u32, height: u32) -> Option<Self> {
+        // In steps, so that something that moves isn't of another size each time. It may reach past the window's end.
+        let along = |from: f64, to: f64, long: u32| {
+            let (from, to) = (from.clamp(0.0, f64::from(long)) as u32, to.clamp(0.0, f64::from(long)) as u32);
+            (from, to.saturating_sub(from).max(1).next_multiple_of(64))
+        };
+        let ((x, wide), (y, high)) = (along(around.x0, around.x1, width), along(around.y0, around.y1, height));
+        let little = f64::from(wide) * f64::from(high) < 0.6 * f64::from(width) * f64::from(height);
+        (little && x < width && y < height).then_some(Self { at: (x, y), size: (wide, high) })
+    }
+
+    fn rect(&self) -> Rect {
+        Rect::from_origin_size((f64::from(self.at.0), f64::from(self.at.1)), (f64::from(self.size.0), f64::from(self.size.1)))
+    }
+}
+
+/// What the window shows, kept while things move in it, so that only what changed has to be drawn.
+struct Kept {
+    texture: wgpu::Texture,
+    /// It is what the window shows now.
+    good: bool,
+    /// When something moved last.
+    moved: Instant,
+}
+
+/// Frames that follow each other so soon are something that moves.
+const SOON: Duration = Duration::from_millis(100);
+/// What is kept takes as much memory as the window. It goes after this long without anything that moves.
+const FORGET: Duration = Duration::from_secs(2);
 
 /// Draws an app onto a texture.
 struct Painter {
@@ -17,6 +58,8 @@ struct Painter {
     renderer: Renderer,
     resources: Resources,
     scene: Scene,
+    /// The same for a part of the window, and how large that is.
+    small: Option<(Scene, (u32, u32))>,
     /// Pictures on the graphics card, and how many frames ago each was last shown.
     pictures: HashMap<u64, OnCard>,
 }
@@ -60,12 +103,13 @@ impl Painter {
         let settings = RenderSettings::default().with_memory_settings(memory);
         let target = RenderTargetConfig { format, width, height };
         let (renderer, resources) = Renderer::new_with(&device, &queue, &target, settings);
-        Self { device, queue, renderer, resources, scene: Scene::new(width, height), pictures: HashMap::new() }
+        Self { device, queue, renderer, resources, scene: Scene::new(width, height), small: None, pictures: HashMap::new() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
         let (width, height) = (side(width), side(height));
         self.scene = Scene::new(width, height);
+        self.small = None;
     }
 
     fn upload(&mut self, image: &Image) -> OnCard {
@@ -93,7 +137,8 @@ impl Painter {
         OnCard { texture, view, age: 0, brief: image.is_brief() }
     }
 
-    fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture) -> Result<(), Error> {
+    /// Draws all of it, or this part alone and leaves the rest as it is there.
+    fn draw(&mut self, drawing: &Drawing, scale: f64, onto: &wgpu::Texture, part: Option<Part>) -> Result<(), Error> {
         self.pictures.retain(|_, p| {
             p.age += 1;
             p.age < if p.brief { 3 } else { KEEP }
@@ -114,14 +159,40 @@ impl Painter {
             };
             bound.insert(TextureId(image.id()), view);
         }
-        self.scene.reset();
-        everglass_paint::paint_gpu(&mut self.scene, &mut self.resources, scale, drawing);
+        let mut options = RenderOptions::default();
+        let cleared;
+        let scene = match part {
+            None => {
+                self.scene.reset();
+                everglass_paint::paint_gpu(&mut self.scene, &mut self.resources, scale, drawing);
+                &self.scene
+            }
+            Some(p) => {
+                let (scene, _) = match &mut self.small {
+                    Some(s) if s.1 == p.size => s,
+                    s => s.insert((Scene::new(side(p.size.0), side(p.size.1)), p.size)),
+                };
+                scene.reset();
+                everglass_paint::paint_gpu_part(scene, &mut self.resources, scale, drawing, Some(p.rect()));
+                let end = |at: u32, long: u32, most: u32| (at + long).min(most) as u16;
+                cleared = [everglass_paint::vello_gpu::RectU16::new(
+                    p.at.0 as u16,
+                    p.at.1 as u16,
+                    end(p.at.0, p.size.0, onto.width()),
+                    end(p.at.1, p.size.1, onto.height()),
+                )];
+                options.offset = (p.at.0 as i32, p.at.1 as i32);
+                options.target_init =
+                    TargetInit::Clear(ClearSettings::Rects { color: everglass_core::Color::TRANSPARENT, rects: &cleared });
+                scene
+            }
+        };
         let view = onto.create_view(&wgpu::TextureViewDescriptor::default());
         let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // Without a depth buffer: it takes as much memory as the window itself, and little of a screen is painted over.
         let target = RenderTarget { view: &view, depth_view: None };
         self.renderer
-            .render(&self.scene, &mut self.resources, &mut commands, target, &bound, RenderOptions::default())
+            .render(scene, &mut self.resources, &mut commands, target, &bound, options)
             .map_err(|e| Error::new("The window could not be drawn", e))?;
         self.queue.submit([commands.finish()]);
         Ok(())
@@ -167,6 +238,9 @@ pub(crate) struct Gpu {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     painter: Painter,
+    kept: Option<Kept>,
+    /// When the last frame was drawn.
+    last: Option<Instant>,
 }
 
 impl Gpu {
@@ -201,8 +275,10 @@ impl Gpu {
             }
             None => Painter::new(&adapter, config.format, config.width, config.height)?,
         };
+        // Not every card can copy onto a window. Then all of it is drawn each time.
+        config.usage |= surface.get_capabilities(&adapter).usages & wgpu::TextureUsages::COPY_DST;
         surface.configure(&painter.device, &config);
-        Ok(Self { surface, config, painter })
+        Ok(Self { surface, config, painter, kept: None, last: None })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -210,9 +286,36 @@ impl Gpu {
         (self.config.width, self.config.height) = (width.clamp(1, most), height.clamp(1, most));
         self.surface.configure(&self.painter.device, &self.config);
         self.painter.resize(self.config.width, self.config.height);
+        self.kept = None;
     }
 
-    pub fn draw(&mut self, drawing: &Drawing, scale: f64) -> Result<Frame, Error> {
+    /// Lets go of what is kept once nothing moves any more. Gives when to look again.
+    pub fn rest(&mut self) -> Option<Instant> {
+        let until = self.kept.as_ref()?.moved + FORGET;
+        if Instant::now() < until {
+            return Some(until);
+        }
+        self.kept = None;
+        None
+    }
+
+    /// The window's picture is kept from now on.
+    fn keep(&self, moved: Instant) -> Kept {
+        let texture = self.painter.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: self.config.width, height: self.config.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Kept { texture, good: false, moved }
+    }
+
+    /// Draws a frame. `shown` is what the window shows now, or empty when that isn't known.
+    pub fn draw(&mut self, drawing: &Drawing, shown: &Drawing, scale: f64) -> Result<Frame, Error> {
         use wgpu::CurrentSurfaceTexture as Current;
         let frame = match self.surface.get_current_texture() {
             Current::Success(f) | Current::Suboptimal(f) => f,
@@ -225,7 +328,32 @@ impl Gpu {
             Current::Timeout | Current::Occluded => return Ok(Frame::Missed),
             Current::Validation => return Err(Error::new("The window could not be drawn", "the graphics card refused the frame")),
         };
-        self.painter.draw(drawing, scale, &frame.texture)?;
+        let now = Instant::now();
+        let moves = self.last.replace(now).is_some_and(|l| now - l < SOON);
+        let copies = self.config.usage.contains(wgpu::TextureUsages::COPY_DST);
+        let around = if shown.is_empty() || !copies { None } else { everglass_paint::changed(shown, drawing, scale) };
+        let part = around.and_then(|r| Part::of(r, self.config.width, self.config.height));
+        if part.is_some() && moves && self.kept.is_none() {
+            self.kept = Some(self.keep(now));
+        }
+        match (&mut self.kept, part) {
+            (Some(kept), Some(part)) => {
+                if moves {
+                    kept.moved = now;
+                }
+                self.painter.draw(drawing, scale, &kept.texture, kept.good.then_some(part))?;
+                kept.good = true;
+                let mut commands = self.painter.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                commands.copy_texture_to_texture(kept.texture.as_image_copy(), frame.texture.as_image_copy(), kept.texture.size());
+                self.painter.queue.submit([commands.finish()]);
+            }
+            (kept, _) => {
+                if let Some(kept) = kept {
+                    kept.good = false;
+                }
+                self.painter.draw(drawing, scale, &frame.texture, None)?;
+            }
+        }
         self.painter.queue.present(frame);
         Ok(Frame::Shown)
     }
@@ -268,8 +396,14 @@ mod tests {
 
     /// The pixels of a drawing. The width has to be a multiple of 64.
     fn drawn(painter: &mut Painter, drawing: &Drawing, width: u32, height: u32) -> Vec<u8> {
+        let texture = canvas(painter, width, height);
+        painter.draw(drawing, 2.0, &texture, None).unwrap();
+        pixels(painter, &texture)
+    }
+
+    fn canvas(painter: &Painter, width: u32, height: u32) -> wgpu::Texture {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-        let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
+        painter.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
             mip_level_count: 1,
@@ -278,8 +412,11 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
-        });
-        painter.draw(drawing, 2.0, &texture).unwrap();
+        })
+    }
+
+    fn pixels(painter: &Painter, texture: &wgpu::Texture) -> Vec<u8> {
+        let (size, width, height) = (texture.size(), texture.width(), texture.height());
         let buffer = painter.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(width * height * 4),
@@ -336,6 +473,66 @@ mod tests {
                 assert!(most < Some(16), "frame {k}: {most:?}");
             }
         }
+    }
+
+    /// A box that moves over words and under glass.
+    struct Slides(f32);
+    impl App for Slides {
+        type Msg = f32;
+        fn update(&mut self, by: f32, _: &mut Cx<f32>) {
+            self.0 += by;
+        }
+        fn view(&self, env: &Env) -> El<f32> {
+            let t = &env.theme;
+            let lines = (0..14).map(|i| text(format!("The quick brown fox jumps over the lazy dog, {i} times")).font_size(13.0));
+            let slides = row().absolute(Some(40.0), None, None, Some(self.0)).size(60.0, 40.0).radius(9.0).fill(t.accent);
+            let slides = slides.shadow(4.0, 16.0, Color::BLACK.with_alpha(0.4)).child(text("Me").bold());
+            let glass =
+                row().absolute(Some(60.0), None, None, Some(200.0)).size(60.0, 60.0).radius(12.0).glass(8.0).fill(t.raised.with_alpha(0.3));
+            stack().w_full().h_full().fill(t.background).child(col().children(lines)).child(slides).child(glass)
+        }
+    }
+
+    /// What is drawn over the frame before looks like all of it drawn anew, however often that was done.
+    #[test]
+    fn what_moves_leaves_nothing_behind() {
+        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("skipped: no graphics card");
+            return;
+        };
+        let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, ..Env::default() };
+        let mut app = Runtime::new(Slides(0.0), env, Fonts::Bundled);
+        let (width, height) = (768, 512);
+        let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height).unwrap();
+        let shows = canvas(&painter, width, height);
+        let mut old = app.paint(PaintMode::Screen);
+        painter.draw(&old, 2.0, &shows, None).unwrap();
+        let mut parts = 0;
+        for k in 0..40 {
+            app.send(if k < 30 { 11.3 } else { -25.7 });
+            app.tick(f64::from(k) / 60.0);
+            let new = app.paint(PaintMode::Screen);
+            let part = everglass_paint::changed(&old, &new, 2.0).and_then(|r| Part::of(r, width, height));
+            parts += usize::from(part.is_some());
+            painter.draw(&new, 2.0, &shows, part).unwrap();
+            old = new;
+            if k % 8 == 7 {
+                let whole = drawn(&mut painter, &old, width, height);
+                let most = pixels(&painter, &shows).iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(most <= Some(3), "frame {k}: {most:?}");
+            }
+        }
+        assert!(parts > 30, "{parts}");
+    }
+
+    #[test]
+    fn a_part_is_never_more_than_it_saves() {
+        let part = |x0, y0, x1, y1| Part::of(Rect::new(x0, y0, x1, y1), 1000, 800);
+        assert_eq!(part(16.0, 32.0, 90.0, 40.0), Some(Part { at: (16, 32), size: (128, 64) }));
+        // It may reach past the end, but has to begin inside.
+        assert_eq!(part(960.0, 784.0, 2000.0, 1000.0), Some(Part { at: (960, 784), size: (64, 64) }));
+        assert_eq!(part(1008.0, 0.0, 1100.0, 10.0), None);
+        assert_eq!(part(-16.0, -16.0, 1000.0, 700.0), None);
     }
 
     /// What a person sees in the window is what an agent sees without one.

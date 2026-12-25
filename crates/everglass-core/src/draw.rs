@@ -178,8 +178,9 @@ impl Op {
             Op::Shadow { rect, blur, .. } => rect.inflate(*blur * 1.5, *blur * 1.5),
             Op::Words(w) => {
                 let (wide, tall) = (f64::from(w.layout.width().max(w.layout.full_width())), f64::from(w.layout.height()));
-                // Letters may lean out of their box.
-                Rect::from_origin_size(w.at, (wide, tall)).inflate(tall.min(24.0), 4.0)
+                // Letters may lean out of their box, and stand out of it where lines are set close.
+                let high = w.layout.lines().flat_map(|l| l.runs()).map(|r| f64::from(r.font_size())).fold(0.0, f64::max);
+                Rect::from_origin_size(w.at, (wide, tall)).inflate(tall.min(24.0), 4.0 + high / 2.0)
             }
             Op::Path { path, to, width, .. } => {
                 let w = width.unwrap_or(0.0);

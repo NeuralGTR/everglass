@@ -9,6 +9,9 @@ use kurbo::{Affine, Diagonal2, RoundedRect, RoundedRectRadii, Shape, Stroke};
 use peniko::color::DynamicColor;
 use peniko::{ColorStop, Gradient, ImageBrush, ImageQuality, ImageSampler};
 
+mod change;
+pub use change::changed;
+
 fn round(r: &RoundedRectRadii) -> bool {
     [r.top_left, r.top_right, r.bottom_right, r.bottom_left].iter().any(|r| *r > 0.0)
 }
@@ -53,8 +56,10 @@ fn snapped(to: Affine, x: f32, y: f32) -> (f32, f32) {
     let [scale, _, _, _, left, top] = to.as_coeffs();
     // A hair to the right, so that no rounding later on falls below it.
     const HAIR: f64 = 0.01;
-    let x = ((f64::from(x) * scale + left) * 4.0).round() / 4.0 + HAIR;
-    let y = (f64::from(y) * scale + top).round() + HAIR;
+    // A half always goes the same way, also left of zero: a part of a window has to look like the whole.
+    let near = |v: f64| (v + 0.5).floor();
+    let x = near((f64::from(x) * scale + left) * 4.0) / 4.0 + HAIR;
+    let y = near(f64::from(y) * scale + top) + HAIR;
     (((x - left) / scale) as f32, ((y - top) / scale) as f32)
 }
 
@@ -67,16 +72,21 @@ enum Open {
 }
 
 macro_rules! painter {
-    ($(#[$doc:meta])* $name:ident, $vello:ident, $source:expr) => {
+    ($(#[$doc:meta])* $name:ident, $part:ident, $vello:ident, $source:expr) => {
         $(#[$doc])*
         pub fn $name(scene: &mut $vello::Scene2, resources: &mut $vello::Resources, scale: f64, drawing: &Drawing) {
+            $part(scene, resources, scale, drawing, None);
+        }
+
+        /// Paints only this part of a drawing, in whole pixels. Its upper left corner is that of the scene.
+        pub fn $part(scene: &mut $vello::Scene2, resources: &mut $vello::Resources, scale: f64, drawing: &Drawing, part: Option<Rect>) {
             use $vello::filter_effects::{EdgeMode, Filter, FilterPrimitive};
             type Scene = $vello::Scene2;
             type Resources = $vello::Resources;
             use $vello::KEEPS;
 
-            fn play(scene: &mut Scene, resources: &mut Resources, scale: f64, ops: &[Op], only: Option<Rect>, depth: u8) {
-                let base = Affine::scale(scale);
+            fn play(scene: &mut Scene, resources: &mut Resources, base: Affine, ops: &[Op], only: Option<Rect>, depth: u8) {
+                let scale = base.as_coeffs()[0];
                 let mut to = base;
                 let mut open: Vec<Open> = Vec::new();
                 scene.set_transform(to);
@@ -177,14 +187,15 @@ macro_rules! painter {
                                 deviation as f32,
                                 EdgeMode::None,
                             )));
-                            let near = to.transform_rect_bbox(*rect).inflate(deviation * 3.0, deviation * 3.0);
+                            let far = change::reach(*blur, scale);
+                            let near = to.transform_rect_bbox(*rect).inflate(far, far);
                             // It reaches past the window's edge too, or the blur would fade there.
                             if let Some(Op::Fill { paint: Paint::Solid(c), .. }) = ops.first() {
                                 scene.set_transform(Affine::IDENTITY);
                                 scene.set_paint(*c);
                                 scene.fill_rect(&near);
                             }
-                            play(scene, resources, scale, &ops[..k], Some(near), depth + 1);
+                            play(scene, resources, base, &ops[..k], Some(near), depth + 1);
                             scene.pop_layer();
                             scene.pop_layer();
                             scene.set_transform(to);
@@ -222,7 +233,8 @@ macro_rules! painter {
                     }
                 }
             }
-            play(scene, resources, scale, drawing, None, 0);
+            let base = part.map_or(Affine::IDENTITY, |p| Affine::translate(-p.origin().to_vec2())) * Affine::scale(scale);
+            play(scene, resources, base, drawing, part.map(|p| p.with_origin((0.0, 0.0))), 0);
         }
     };
 }
@@ -260,6 +272,7 @@ mod gpu {
 painter!(
     /// Paints with the processor: no window, screen or graphics card needed.
     paint_cpu,
+    paint_cpu_part,
     cpu,
     cpu::source
 );
@@ -268,6 +281,7 @@ painter!(
 painter!(
     /// Paints with the graphics card. Pictures have to be bound as textures under their [`id`](Image::id).
     paint_gpu,
+    paint_gpu_part,
     gpu,
     gpu::source
 );
@@ -351,6 +365,90 @@ mod tests {
                 assert_eq!(a, b, "at {x},{y}");
             }
         }
+    }
+
+    /// Words, glass, clips and see-through parts, of which something else moves each time.
+    struct Busy(u32);
+    impl everglass_core::App for Busy {
+        type Msg = ();
+        fn update(&mut self, (): (), _: &mut everglass_core::Cx<()>) {
+            self.0 += 1;
+        }
+        fn view(&self, _: &everglass_core::Env) -> everglass_core::El<()> {
+            use everglass_core::{col, row, stack, text};
+            let k = self.0;
+            let at = |step: u32| (k / step % 5) as f32 * 13.3;
+            let lines = (0..9).map(|i| {
+                text(format!("Line {} gjÅ", if k.is_multiple_of(2) && i == k % 9 { k } else { i })).font_size(13.0).line_height(0.8)
+            });
+            let boxed =
+                row().absolute(Some(20.0), None, None, Some(10.0 + at(3))).size(40.0, 26.0).radius(7.0).fill(Color::from_rgb8(200, 40, 40));
+            let boxed = boxed.shadow(3.0, 9.0, Color::BLACK).child(everglass_core::rich(vec![everglass_core::Span::new("ab").italic()]));
+            let faint = row()
+                .absolute(Some(70.0), None, None, Some(120.0))
+                .opacity(0.4 + 0.1 * (k / 7 % 3) as f32)
+                .child(text("Faint").font_size(22.0));
+            let glass = row()
+                .absolute(Some(35.0), None, None, Some(60.0))
+                .size(70.0, 40.0)
+                .radius(9.0)
+                .glass(8.0)
+                .fill(Color::WHITE.with_alpha(0.2));
+            let clipped = col()
+                .absolute(Some(90.0), None, None, Some(90.0))
+                .size(60.0, 24.0)
+                .radius(6.0)
+                .clip()
+                .fill(Color::from_rgb8(220, 230, 255));
+            let clipped = clipped.child(text("Cut off here").pt(at(5)));
+            let all = stack().w_full().h_full().fill(Color::WHITE).color(Color::BLACK).child(col().children(lines));
+            all.child(boxed).child(faint).child(clipped).maybe((k % 20 < 9).then_some(glass))
+        }
+    }
+
+    /// Drawing only what changed over the frame before gives the same picture as drawing all of it.
+    #[test]
+    fn a_part_drawn_anew_looks_like_the_whole() {
+        use everglass_core::Drive;
+        let (wide, high, scale) = (400_u16, 260_u16, 2.0);
+        let env = everglass_core::Env { size: Size::new(200.0, 130.0), scale, ..Default::default() };
+        let mut app = everglass_core::Runtime::new(Busy(0), env, everglass_core::Fonts::Bundled);
+        let paint = |drawing: &Drawing, part: Option<Rect>| {
+            let (w, h) = part.map_or((wide, high), |p| (p.width() as u16, p.height() as u16));
+            let mut scene = vello_cpu::RenderContext::new(w, h);
+            let mut resources = vello_cpu::Resources::new();
+            paint_cpu_part(&mut scene, &mut resources, scale, drawing, part);
+            let mut out = vello_cpu::Pixmap::new(w, h);
+            scene.flush();
+            scene.render(&mut out, &mut resources);
+            out.take_rgba8(peniko::ImageAlphaType::Alpha).as_chunks::<4>().0.to_vec()
+        };
+        let mut old = app.paint(everglass_core::PaintMode::Screen);
+        let mut shown = paint(&old, None);
+        let mut parts = 0;
+        for k in 0..60 {
+            app.send(());
+            app.tick(f64::from(k) / 60.0);
+            let new = app.paint(everglass_core::PaintMode::Screen);
+            let Some(around) = changed(&old, &new, scale) else {
+                assert_eq!(old, new);
+                continue;
+            };
+            let part = around.intersect(Rect::new(0.0, 0.0, f64::from(wide), f64::from(high))).expand();
+            parts += usize::from(part.area() < f64::from(wide) * f64::from(high) / 2.0);
+            let (x, y, w) = (part.x0 as usize, part.y0 as usize, part.width() as usize);
+            for (i, row) in paint(&new, Some(part)).chunks(w).enumerate() {
+                let from = (y + i) * usize::from(wide) + x;
+                shown[from..from + w].copy_from_slice(row);
+            }
+            let whole = paint(&new, None);
+            for (i, (a, b)) in shown.iter().zip(&whole).enumerate() {
+                let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(most <= Some(2), "frame {k}: {a:?} and {b:?} at {},{} with {part:?}", i % 400, i / 400);
+            }
+            (old, shown) = (new, whole);
+        }
+        assert!(parts > 5, "{parts}");
     }
 
     #[test]
