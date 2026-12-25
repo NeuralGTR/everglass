@@ -1,16 +1,26 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A picture an app shows. Cheap to clone: keep it in the app's state, not in the view.
 #[derive(Clone)]
 pub struct Image(Arc<Data>);
+
+/// A picture in memory that the graphics card has as well. It mustn't change any more.
+pub trait Shared: std::any::Any + Send + Sync {
+    /// Its width and height in pixels.
+    fn size(&self) -> (u32, u32);
+    /// Its pixels as rows of red, green, blue and alpha bytes. None when they can't be read.
+    fn pixels(&self) -> Option<Vec<u8>>;
+}
 
 struct Data {
     id: u64,
     width: u32,
     height: u32,
     /// Red, green, blue and alpha, already multiplied by alpha.
-    pixels: Arc<Vec<u8>>,
+    pixels: OnceLock<Arc<Vec<u8>>>,
+    /// Where they are, until someone needs them here.
+    shared: Option<Arc<dyn Shared>>,
     clear: bool,
     /// Shown for a moment only, like one of a video.
     brief: bool,
@@ -70,19 +80,36 @@ impl Image {
         (right && pixels.len() == width as usize * height as usize * 4).then(|| Self::ready(width, height, pixels, false, true))
     }
 
-    /// Whether it was made with [`brief`](Self::brief).
+    /// The same for one in shared memory. What is in its alpha bytes doesn't matter: nothing shines through.
+    pub fn shared(from: Arc<dyn Shared>) -> Option<Self> {
+        let (width, height) = from.size();
+        let right = width > 0 && height > 0 && width <= LARGEST && height <= LARGEST;
+        right.then(|| Self::with(width, height, OnceLock::new(), Some(from), false, true))
+    }
+
+    /// The shared memory it is in, for renderers that can draw from it.
+    pub fn is_shared(&self) -> Option<&Arc<dyn Shared>> {
+        self.0.shared.as_ref()
+    }
+
+    /// Whether it was made with [`brief`](Self::brief) or [`shared`](Self::shared).
     pub fn is_brief(&self) -> bool {
         self.0.brief
     }
 
     fn ready(width: u32, height: u32, pixels: Vec<u8>, clear: bool, brief: bool) -> Self {
+        Self::with(width, height, Arc::new(pixels).into(), None, clear, brief)
+    }
+
+    fn with(width: u32, height: u32, pixels: OnceLock<Arc<Vec<u8>>>, shared: Option<Arc<dyn Shared>>, clear: bool, brief: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         Self(Arc::new(Data {
             id,
             width,
             height,
-            pixels: Arc::new(pixels),
+            pixels,
+            shared,
             clear,
             brief,
             half: Mutex::new(None),
@@ -120,6 +147,7 @@ impl Image {
             width,
             height,
             pixels,
+            shared: None,
             clear,
             brief: false,
             half: Mutex::new(None),
@@ -155,7 +183,14 @@ impl Image {
     }
     /// Premultiplied pixels.
     pub fn pixels(&self) -> &Arc<Vec<u8>> {
-        &self.0.pixels
+        self.0.pixels.get_or_init(|| {
+            let long = self.0.width as usize * self.0.height as usize * 4;
+            // One that can't be read is black.
+            let read = self.0.shared.as_ref().and_then(|s| s.pixels()).filter(|p| p.len() == long);
+            let mut pixels = read.unwrap_or_else(|| vec![0; long]);
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+            Arc::new(pixels)
+        })
     }
     /// Its pixels as red, green, blue and alpha that hasn't been worked into them, as most file formats and systems take them.
     pub fn plain_pixels(&self) -> Vec<u8> {
@@ -196,11 +231,12 @@ impl Image {
     fn halved(&self) -> Image {
         let (w, h) = (self.0.width as usize, self.0.height as usize);
         let (hw, hh) = (w / 2, h / 2);
+        let from = self.pixels();
         let mut out = Vec::with_capacity(hw * hh * 4);
         for y in 0..hh {
             for x in 0..hw {
                 for c in 0..4 {
-                    let at = |dx: usize, dy: usize| u32::from(self.0.pixels[((y * 2 + dy) * w + x * 2 + dx) * 4 + c]);
+                    let at = |dx: usize, dy: usize| u32::from(from[((y * 2 + dy) * w + x * 2 + dx) * 4 + c]);
                     out.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
                 }
             }

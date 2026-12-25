@@ -29,6 +29,8 @@ web = ["window", "everglass-window/web"]
 sound = ["window", "everglass-window/sound"]
 # Where the user is, with `cx.locate`.
 location = ["window", "everglass-window/location"]
+# The picture of another program from memory that both and the graphics card share, with `shared`.
+shared = ["window", "everglass-window/shared"]
 # MP4 videos, with `open_video`. They are heard with the feature `sound`.
 video = ["dep:everglass-video"]
 

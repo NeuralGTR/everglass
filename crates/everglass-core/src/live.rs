@@ -5,7 +5,7 @@ use kurbo::{Point, Rect, Vec2};
 
 use crate::app::{App, Waker};
 use crate::el::{Kind, Pointer};
-use crate::image::{Image, LARGEST};
+use crate::image::{Image, LARGEST, Shared};
 use crate::input::{Key, KeyPlace, Mods, WheelUnit};
 use crate::runtime::{Runtime, inner};
 
@@ -252,6 +252,13 @@ impl Frame {
             }
         }
         Image::brief(width, height, out).map(Self).ok_or_else(|| "The picture is too large.".into())
+    }
+
+    /// From memory that the graphics card has as well, without a copy. It mustn't change any more.
+    pub fn shared(from: Arc<dyn Shared>) -> Result<Self, String> {
+        let (width, height) = from.size();
+        room(width, height, width as usize * 4)?;
+        Image::shared(from).map(Self).ok_or_else(|| "The picture is too large.".into())
     }
 
     /// Its width in pixels.
@@ -696,6 +703,20 @@ mod tests {
         ] {
             assert!(!ok(w, h, stride, n), "{w} {h} {stride} {n}");
         }
+        // One in shared memory is read when someone wants it, and nothing shines through it either.
+        struct There(Option<Vec<u8>>);
+        impl Shared for There {
+            fn size(&self) -> (u32, u32) {
+                (1, 2)
+            }
+            fn pixels(&self) -> Option<Vec<u8>> {
+                self.0.clone()
+            }
+        }
+        let shared = |p| Frame::shared(Arc::new(There(p))).unwrap().0.pixels().to_vec();
+        assert_eq!(shared(Some(vec![1, 2, 3, 0, 4, 5, 6, 9])), [1, 2, 3, 255, 4, 5, 6, 255]);
+        let black = [0, 0, 0, 255, 0, 0, 0, 255];
+        assert_eq!((shared(None), shared(Some(vec![1; 7]))), (black.to_vec(), black.to_vec()));
         let f = Frame::pixels(1, 2, 6, Order::Bgra, &[1, 2, 3, 0, 9, 9, 4, 5, 6, 0]).unwrap();
         assert_eq!(***f.0.pixels(), [3, 2, 1, 255, 6, 5, 4, 255]);
     }

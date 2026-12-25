@@ -38,6 +38,9 @@ pub use everglass_core::*;
 #[cfg(feature = "agent")]
 pub use everglass_agent as agent;
 
+#[cfg(all(feature = "shared", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub use everglass_window::shared;
+
 #[cfg(feature = "video")]
 pub use everglass_video::{open as open_video, read as read_video};
 

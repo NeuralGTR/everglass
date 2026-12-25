@@ -1,16 +1,24 @@
 [package]
 name = "everglass-windows"
-description = "The few calls to WebView2 that Everglass's web pages need on Windows and that can't be made in safe Rust"
+description = "The few calls to Windows that Everglass needs and that can't be made in safe Rust"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Steering web pages.
+web = ["dep:serde_json", "dep:webview2-com"]
+# Pictures in memory that programs and the graphics card share.
+shared = ["dep:wgpu", "windows/Win32_Graphics_Direct3D12", "windows/Win32_Graphics_Dxgi_Common", "windows/Win32_Security", "windows/Win32_System_Threading"]
+
 [target.'cfg(target_os = "windows")'.dependencies]
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 # The version wry has: the two share its types, so they move together.
-webview2-com = "0.39"
+webview2-com = { version = "0.39", optional = true }
+# The same as in everglass-window.
+wgpu = { version = "30", default-features = false, features = ["dx12"], optional = true }
 windows = { version = "0.62", default-features = false, features = ["std", "Win32_Foundation"] }
 
 # Not under the workspace's ban. Every use says why it is sound.

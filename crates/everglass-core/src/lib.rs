@@ -58,7 +58,7 @@ pub use el::{
     code, col, feed, film, grid, grid_of, icon, image, input, lines, list, live_view, rich, row, spacer, stack, text, video, web,
 };
 pub use film::Film;
-pub use image::Image;
+pub use image::{Image, Shared};
 pub use input::{Input, Key, KeyPlace, Mods, Pasted, WheelUnit};
 pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};

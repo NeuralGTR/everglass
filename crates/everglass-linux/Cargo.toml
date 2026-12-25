@@ -1,0 +1,22 @@
+[package]
+name = "everglass-linux"
+description = "The few calls to Vulkan that Everglass needs on Linux for shared pictures and that can't be made in safe Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The version wgpu has: the two share its types, so they move together.
+ash = { version = "0.38", default-features = false }
+# The same as in everglass-window.
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+
+# Not under the workspace's ban. Every use says why it is sound.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

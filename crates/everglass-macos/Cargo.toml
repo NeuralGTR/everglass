@@ -10,6 +10,8 @@ repository.workspace = true
 [features]
 # Asking where the user is.
 location = ["dep:objc2-core-location", "objc2-foundation/NSArray", "objc2-foundation/NSBundle", "objc2-foundation/NSDictionary", "objc2-foundation/NSError"]
+# Pictures in memory that programs and the graphics card share.
+shared = ["dep:mach2", "dep:objc2-core-foundation", "dep:objc2-io-surface", "dep:objc2-metal", "dep:wgpu"]
 # Asking for the microphone.
 sound = ["dep:block2", "dep:objc2-av-foundation", "objc2-foundation/NSBundle"]
 # A place in a window for a web page.
@@ -23,7 +25,18 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
 objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLError", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"], optional = true }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKContentWorld", "WKDownload", "WKDownloadDelegate", "WKFindConfiguration", "WKFindResult", "WKContentRuleList", "WKContentRuleListStore", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKWebExtension", "WKWebExtensionContext", "WKWebExtensionController", "WKWebExtensionControllerConfiguration", "WKWebExtensionControllerDelegate", "WKWebExtensionTab", "WKWebExtensionWindow", "bitflags", "WKWebExtensionMatchPattern", "WKWebExtensionPermission", "WKWebView", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2", "objc2-app-kit", "objc2-core-foundation"], optional = true }
+mach2 = { version = "0.6", optional = true }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"], optional = true }
+objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "bitflags", "libc", "objc2-core-foundation"], optional = true }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"], optional = true }
+# The same as in everglass-window.
+wgpu = { version = "30", default-features = false, features = ["metal"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+
+[[test]]
+name = "shared"
+harness = false
+required-features = ["shared"]
 
 # On the main thread, where the system wants its views.
 [[test]]
@@ -31,7 +44,7 @@ name = "page"
 harness = false
 required-features = ["web"]
 
-# The only crate that isn't under the workspace's ban. Every use says why it is sound.
+# Not under the workspace's ban. Every use says why it is sound.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

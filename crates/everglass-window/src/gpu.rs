@@ -64,7 +64,7 @@ const SOON: Duration = Duration::from_millis(100);
 const FORGET: Duration = Duration::from_secs(2);
 
 /// Draws an app onto a texture.
-struct Painter {
+pub(crate) struct Painter {
     device: wgpu::Device,
     queue: wgpu::Queue,
     by: By,
@@ -157,8 +157,10 @@ struct OnCard {
     view: wgpu::TextureView,
     /// How many frames ago it was last shown.
     age: u32,
-    /// Its place can be taken by the next one of its size.
+    /// It is shown for a moment only.
     brief: bool,
+    /// It was made here, so its place can be taken by the next one of its size.
+    ours: bool,
 }
 
 /// A picture leaves the graphics card after this many frames without it.
@@ -179,12 +181,15 @@ impl Painter {
         Ok(Self::with(device, queue, format, width, height, by_card))
     }
 
-    fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), Error> {
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .map_err(|e| Error::new("The graphics card could not be opened", e))
+    pub(crate) fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+        crate::shared::device(adapter, |required_features| {
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features,
+                required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                ..Default::default()
+            }))
+            .map_err(|e| Error::new("The graphics card could not be opened", e))
+        })
     }
 
     fn with(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32, by_card: bool) -> Self {
@@ -333,9 +338,14 @@ impl Card {
     }
 
     fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> OnCard {
+        // It is on this card already. No one writes there while the picture is still to be shown.
+        if let Some(texture) = image.is_shared().and_then(|s| crate::shared::texture(device, s)) {
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            return OnCard { texture, view, age: 0, brief: true, ours: false };
+        }
         let size = wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 };
         // One of a video goes where one before it was.
-        let free = |p: &OnCard| p.brief && p.age > 0 && p.texture.size() == size;
+        let free = |p: &OnCard| p.brief && p.ours && p.age > 0 && p.texture.size() == size;
         let place = image.is_brief().then(|| self.pictures.iter().find(|(_, p)| free(p)).map(|(id, _)| *id)).flatten();
         let old = place.and_then(|id| self.pictures.remove(&id)).map(|p| p.texture);
         let new = || {
@@ -351,10 +361,10 @@ impl Card {
             })
         };
         let texture = old.unwrap_or_else(new);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(image.width() * 4), rows_per_image: None };
         queue.write_texture(texture.as_image_copy(), image.pixels(), rows, size);
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        OnCard { texture, view, age: 0, brief: image.is_brief() }
+        OnCard { texture, view, age: 0, brief: image.is_brief(), ours: true }
     }
 
     fn draw(
@@ -447,7 +457,7 @@ pub(crate) fn warm_up() {
         return;
     }
     let work = std::thread::spawn(|| {
-        let instance = wgpu::Instance::default();
+        let instance = crate::shared::instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
         let (device, queue) = Painter::device(&adapter).ok()?;
         let painter = Painter::with(device, queue, wgpu::TextureFormat::Bgra8Unorm, 1, 1, !acts(&adapter));
@@ -469,7 +479,7 @@ impl Gpu {
     pub fn new(window: Arc<Window>) -> Result<Self, Error> {
         let size = window.inner_size();
         let warm = WARM.lock().ok().and_then(|mut w| w.take()).and_then(|w| w.join().ok().flatten());
-        let instance = warm.as_ref().map_or_else(wgpu::Instance::default, |w| w.instance.clone());
+        let instance = warm.as_ref().map_or_else(crate::shared::instance, |w| w.instance.clone());
         let surface = instance.create_surface(window).map_err(|e| Error::new("The window has no surface to draw on", e))?;
         let options = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
         // The one that was opened early may be another than the one the window's screen is on.
@@ -634,7 +644,7 @@ mod tests {
     /// Letters are kept on the graphics card. However many there have been, those that are shown are the right ones.
     #[test]
     fn letters_that_are_kept_are_the_right_ones() {
-        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
             eprintln!("skipped: no graphics card");
             return;
         };
@@ -677,7 +687,7 @@ mod tests {
     /// What is drawn over the frame before looks like all of it drawn anew, however often that was done.
     #[test]
     fn what_moves_leaves_nothing_behind() {
-        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
             eprintln!("skipped: no graphics card");
             return;
         };
@@ -737,7 +747,7 @@ mod tests {
     /// and there, two of them in a row, and after a rest.
     #[test]
     fn the_window_shows_every_frame_as_it_is() {
-        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
             eprintln!("skipped: no graphics card");
             return;
         };
@@ -775,7 +785,7 @@ mod tests {
     #[test]
     #[ignore = "it measures, and needs a graphics card and a release build"]
     fn the_cost_of_a_frame() {
-        let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let adapter = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         let (width, height) = (2048, 1408);
         let env = Env { size: everglass_core::Size::new(1024.0, 704.0), scale: 2.0, ..Env::default() };
         let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, true).unwrap();
@@ -838,7 +848,7 @@ mod tests {
         let asked = std::env::var("LIVE").unwrap_or_else(|_| "2000x1400x300".into());
         let n: Vec<u32> = asked.split('x').map(|n| n.parse().unwrap()).collect();
         let (width, height, many) = (n[0], n[1], u64::from(n[2]));
-        let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let adapter = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         let size = everglass_core::Size::new(f64::from(width) / 2.0, f64::from(height) / 2.0);
         let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, true).unwrap();
         let window = canvas(&painter, width, height);
@@ -891,6 +901,128 @@ mod tests {
         }
     }
 
+    /// One picture from this program to itself, through shared memory.
+    #[cfg(all(feature = "shared", target_os = "macos"))]
+    fn through(port: &crate::shared::Port, to: &everglass_macos::Sender, picture: &everglass_macos::Surface) -> everglass_core::Frame {
+        let wait = Duration::from_secs(10);
+        to.send(picture, 5, wait).unwrap();
+        let (frame, number) = port.receive(std::process::id(), wait).unwrap().unwrap();
+        assert_eq!(number, 5);
+        frame
+    }
+
+    #[cfg(all(feature = "shared", target_os = "macos"))]
+    #[test]
+    fn a_picture_from_shared_memory_looks_like_its_pixels() {
+        use everglass_core::{Frame, Live, Order};
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            return;
+        };
+        let (width, height) = (192_u32, 90_u32);
+        let port = crate::shared::Port::open().unwrap();
+        let to = everglass_macos::Sender::find(port.name()).unwrap();
+        // No row and no column is like another, and the alpha bytes are anything.
+        let bytes = |k: u32| -> Vec<u8> {
+            (0..height).flat_map(|y| (0..width).flat_map(move |x| [x as u8, y as u8, ((x + y) * 3 + k) as u8, (x * y) as u8])).collect()
+        };
+        let size = everglass_core::Size::new(f64::from(width) / 2.0, f64::from(height) / 2.0);
+        for by_card in [true, false] {
+            let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, by_card).unwrap();
+            // Several, as the later ones go where those before them were.
+            for k in 0..6 {
+                let bytes = bytes(k * 40);
+                let mut look = |frame: Frame| {
+                    let (live, feed) = Live::new();
+                    let mut app = Runtime::new(Shows(live), Env { size, scale: 2.0, ..Env::default() }, Fonts::Bundled);
+                    feed.show(frame);
+                    app.tick(0.0);
+                    drawn(&mut painter, &app.paint(PaintMode::Screen), width, height)
+                };
+                let shared = look(through(&port, &to, &everglass_macos::Surface::new(width, height, &bytes).unwrap()));
+                let plain = look(Frame::pixels(width, height, width as usize * 4, Order::Bgra, &bytes).unwrap());
+                assert!(shared == plain, "picture {k}, by the card: {by_card}");
+                assert_eq!(plain[..4], [(k * 40) as u8, 0, 0, 255]);
+            }
+        }
+    }
+
+    #[cfg(all(feature = "shared", target_os = "macos"))]
+    #[test]
+    fn a_picture_from_shared_memory_stays_as_it_came() {
+        use everglass_core::Live;
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            return;
+        };
+        let port = crate::shared::Port::open().unwrap();
+        let to = everglass_macos::Sender::find(port.name()).unwrap();
+        // More than are kept to be used again, and the card puts gaps between rows this short.
+        let all: Vec<Live> = (0..9_u8)
+            .map(|k| {
+                let (live, feed) = Live::new();
+                let picture = everglass_macos::Surface::new(3, 2, &[k, 20, 30, 7].repeat(6)).unwrap();
+                feed.show(through(&port, &to, &picture));
+                live
+            })
+            .collect();
+        let look = |live: &Live| live.picture().unwrap();
+        for (k, live) in all.iter().enumerate() {
+            assert_eq!(***look(live).pixels(), [30, 20, k as u8, 255].repeat(6));
+        }
+        // A window that has the graphics card for itself takes the pixels.
+        let shared = look(&all[0]);
+        let (own, _) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        assert!(crate::shared::texture(&own, shared.is_shared().unwrap()).is_none());
+        let (one, _) = Painter::device(&adapter).unwrap();
+        assert!(crate::shared::texture(&one, shared.is_shared().unwrap()).is_some());
+    }
+
+    /// As `the_cost_of_a_live_picture`, through shared memory.
+    #[cfg(all(feature = "shared", target_os = "macos"))]
+    #[test]
+    #[ignore = "it measures, and needs a graphics card and a release build"]
+    fn the_cost_of_a_shared_picture() {
+        use everglass_core::Live;
+        let asked = std::env::var("LIVE").unwrap_or_else(|_| "2000x1400x300".into());
+        let n: Vec<u32> = asked.split('x').map(|n| n.parse().unwrap()).collect();
+        let (width, height, many) = (n[0], n[1], u64::from(n[2]));
+        let adapter = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let size = everglass_core::Size::new(f64::from(width) / 2.0, f64::from(height) / 2.0);
+        let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, true).unwrap();
+        let window = canvas(&painter, width, height);
+        let (live, feed) = Live::new();
+        let mut app = Runtime::new(Shows(live), Env { size, scale: 2.0, ..Env::default() }, Fonts::Bundled);
+        let mut old = app.paint(PaintMode::Screen);
+        let long = width as usize * height as usize * 4;
+        let pictures = [0, 85_u8].map(|k| {
+            let bytes: Vec<u8> = (0..long).map(|i| (i % 251) as u8 ^ k).collect();
+            everglass_macos::Surface::new(width, height, &bytes).unwrap()
+        });
+        let port = crate::shared::Port::open().unwrap();
+        let to = everglass_macos::Sender::find(port.name()).unwrap();
+        let mut all = [const { Vec::new() }; 3];
+        let begin = Instant::now();
+        for k in 0..many {
+            std::thread::sleep((begin + Duration::from_micros(16_667 * k)).saturating_duration_since(Instant::now()));
+            let start = Instant::now();
+            feed.show(through(&port, &to, &pictures[k as usize % 2]));
+            all[0].push(start.elapsed());
+            app.tick(begin.elapsed().as_secs_f64());
+            let new = app.paint(PaintMode::Screen);
+            let start = Instant::now();
+            painter.show(&new, Some(&old), 2.0, &window, start).unwrap();
+            all[1].push(start.elapsed());
+            painter.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            all[2].push(start.elapsed());
+            old = new;
+        }
+        println!("{asked} took {:.2} s", begin.elapsed().as_secs_f64());
+        for (mut v, what) in all.into_iter().zip(["sent and copied on the card", "handed to the card", "until the card is done"]) {
+            v.sort();
+            let ms = |d: Duration| d.as_secs_f64() * 1e3;
+            println!("{asked} {what}: {:.2} ms, slowest of twenty {:.2}", ms(v[v.len() / 2]), ms(v[v.len() * 19 / 20]));
+        }
+    }
+
     #[test]
     fn a_part_is_never_more_than_it_saves() {
         let parts = |all: &[[f64; 4]]| {
@@ -910,7 +1042,7 @@ mod tests {
     /// What a person sees in the window is what an agent sees without one.
     #[test]
     fn the_graphics_card_draws_what_the_processor_draws() {
-        let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
             // Machines in CI may have none; the ones that do check it.
             eprintln!("skipped: no graphics card");
             return;

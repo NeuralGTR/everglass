@@ -12,8 +12,10 @@ repository.workspace = true
 location = ["everglass-macos/location", "windows/Devices_Geolocation", "windows/Security_Authorization_AppCapabilityAccess", "windows/Foundation"]
 # The microphone and the loudspeaker.
 sound = ["dep:cpal", "dep:sonora", "everglass-macos/sound"]
+# The picture of another program from memory that both and the graphics card share.
+shared = ["dep:everglass-linux", "dep:everglass-windows", "everglass-macos/shared", "everglass-windows/shared"]
 # Web pages inside windows.
-web = ["dep:gdkx11", "dep:gtk", "dep:javascriptcore-rs", "dep:soup3", "dep:webkit2gtk", "dep:url", "dep:wry", "dep:x11rb", "dep:everglass-windows", "everglass-macos/web"]
+web = ["dep:gdkx11", "dep:gtk", "dep:javascriptcore-rs", "dep:soup3", "dep:webkit2gtk", "dep:url", "dep:wry", "dep:x11rb", "dep:everglass-windows", "everglass-macos/web", "everglass-windows/web"]
 
 [dependencies]
 everglass-core.workspace = true
@@ -44,6 +46,7 @@ wry = { version = "0.58", default-features = false, optional = true }
 
 # There it only builds with WebKitGTK installed.
 [target.'cfg(target_os = "linux")'.dependencies]
+everglass-linux = { workspace = true, optional = true }
 gdkx11 = { version = "0.19", optional = true }
 gtk = { version = "0.19", optional = true }
 javascriptcore-rs = { version = "2", optional = true }
@@ -75,6 +78,11 @@ spellkit = "0.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
+
+[[test]]
+name = "shared"
+harness = false
+required-features = ["shared"]
 
 [lints]
 workspace = true

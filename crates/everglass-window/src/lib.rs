@@ -14,6 +14,11 @@ mod one;
 #[cfg(any(all(feature = "web", target_os = "linux"), all(test, unix)))]
 #[cfg_attr(not(all(feature = "web", target_os = "linux")), allow(dead_code))]
 mod relay;
+#[cfg(all(feature = "shared", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub mod shared;
+#[cfg(not(all(feature = "shared", any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
+#[path = "no_shared.rs"]
+mod shared;
 #[cfg(feature = "sound")]
 mod sound;
 #[cfg(not(feature = "sound"))]

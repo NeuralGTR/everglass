@@ -31,13 +31,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y aspell aspell-en
           echo EVERGLASS_HAS_DICTIONARY=1 >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
+      - name: Shared pictures
+        run: |
+          cargo clippy -p everglass-window --features shared --all-targets --locked -- -D warnings
+          cargo test -p everglass-window -p everglass-macos -p everglass-windows -p everglass-linux --features everglass-window/shared --locked
       # Here and not in a job of its own, as GitHub often has too few Macs for one more.
       - name: iOS
         if: runner.os == 'macOS'
         run: |
           rustup target add aarch64-apple-ios
           cargo check -p everglass --locked --target aarch64-apple-ios
-          cargo check -p everglass --features sound,video,location --locked --target aarch64-apple-ios
+          cargo check -p everglass --features sound,video,location,shared --locked --target aarch64-apple-ios
       # What `everglass new` writes has to build, pass its own tests and package.
       - name: A new app
         shell: bash
@@ -53,7 +57,7 @@ jobs:
           # The version it asks for may not be published yet, so it gets this one.
           here="$(cygpath -m "$root" 2>/dev/null || echo "$root")/crates"
           printf '\n[patch.crates-io]\n' >> Cargo.toml
-          for c in everglass everglass-core everglass-paint everglass-window everglass-macos everglass-windows everglass-agent everglass-video; do
+          for c in everglass everglass-core everglass-paint everglass-window everglass-macos everglass-windows everglass-linux everglass-agent everglass-video; do
             printf '%s = { path = "%s/%s" }\n' "$c" "$here" "$c" >> Cargo.toml
           done
           cp "$root/Cargo.lock" .
@@ -77,7 +81,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p everglass --locked --target aarch64-linux-android
-      - run: cargo check -p everglass --features sound,video,location --locked --target aarch64-linux-android
+      - run: cargo check -p everglass --features sound,video,location,shared --locked --target aarch64-linux-android
   # A page in a real window, several windows in their places, and sound on a real device, which no test without them can see.
   pages:
     strategy:

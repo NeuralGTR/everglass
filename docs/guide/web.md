@@ -366,7 +366,7 @@ Where there is none, or without the feature, the app gets `WebEvent::Failed`, an
 
 ## Why wry
 
-The web views come through [wry](https://github.com/tauri-apps/wry), under MIT or Apache-2.0. Bindings of our own would need hundreds of lines of `unsafe` for macOS and more for Windows, and this repository forbids it outside two tiny crates. A hostile page was tried against it: windows without an address, frames without one, odd messages, and downloads with a path in their name. None got through or stopped the app.
+The web views come through [wry](https://github.com/tauri-apps/wry), under MIT or Apache-2.0. Bindings of our own would need hundreds of lines of `unsafe` for macOS and more for Windows, and this repository forbids it outside three tiny crates. A hostile page was tried against it: windows without an address, frames without one, odd messages, and downloads with a path in their name. None got through or stopped the app.
 
 It makes a release of the example 0.7 MB larger, 22.4 MB instead of 21.7 on macOS, measured on 2026-12-23. Without the feature nothing of it is built. All it brings is under MIT, Apache-2.0 or licenses as free, but for one small package under MPL-2.0, `option-ext`, on macOS and Linux. That license covers only its own files.
 

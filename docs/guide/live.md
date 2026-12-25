@@ -68,6 +68,41 @@ s.click("#page").unwrap();
 - Between two programs, `Frame::write` puts a picture into a pipe or a socket and `feed.read` takes it out, on a thread of its own. At the first thing that isn't a picture it stops and says why.
 - A new picture doesn't make the app's view again.
 
+## Memory that both programs share
+
+A browser engine or a game has its picture on the graphics card already. With the feature `shared`, it needn't go through the processor: the other program sends where its picture is, and Everglass copies it on the card.
+
+```toml
+everglass = { version = "0.2", features = ["shared"] }
+```
+
+| | What the other program sends | What takes it |
+| --- | --- | --- |
+| macOS | an `IOSurface`, as a message to a mach port | `shared::Port::open`, then `receive` |
+| Windows | the number of an NT handle of a Direct3D texture, any way you like | `shared::Handles::of`, then `take` |
+| Linux | a dmabuf, through a Unix socket for example, with its `shared::Layout` | `shared::take` |
+
+Each gives a `Frame` for `feed.show`. This is a thread for macOS:
+
+```rust,ignore
+let port = everglass::shared::Port::open()?;
+// Tell the other program port.name() when you start it.
+while child_runs {
+    if let Some((frame, number)) = port.receive(child.id(), Duration::from_millis(100))? {
+        // Tell the other program that picture `number` is done.
+        feed.show(frame);
+    }
+}
+```
+
+- What you get is a copy. When it is there, the other program can use its memory again, so tell it. It has to have finished drawing before it sends.
+- The other program isn't trusted. The size, the format and the length of the memory are checked first, and anything else is an error. On macOS the system says who sent a message, and only those of the program you name count.
+- On macOS, a message begins with the four letters `EGS1` as its number (`msgh_id`), has one port from `IOSurfaceCreateMachPort`, moved, and then eight bytes with a number of yours. Two wait at most, and then sending waits.
+- Four bytes for each pixel, in sRGB: blue, green, red and alpha, on Windows and Linux also red, green, blue and alpha. Alpha isn't used. There are no wide or HDR colours yet.
+- Both programs have to use the same graphics card. When something isn't possible you get an error and not a wrong picture: go on with plain pixels then. On Linux the driver has to be able to do it.
+- With this feature all windows share one connection to the graphics card, and on Windows they are drawn with Direct3D 12.
+- An agent, or a window that is drawn by the processor, reads the picture back from the card.
+
 ## The mouse and the keyboard
 
 `on_live` gets a `LiveEvent` for each thing. Pass it on right there and return `None`; a message is for what the app itself wants to know. Don't wait there for the other program: it may hang. Hand the event to a thread, as [`examples/screen`](../../examples/screen/src/lib.rs) does.
@@ -91,4 +126,4 @@ Screen readers and agents can't look into a picture. Give it a label, and let th
 
 ## What it costs
 
-Each picture is copied from the other program and then to the graphics card. [How fast it is](../speed.md#the-picture-of-another-program) has numbers. Memory that both programs and the graphics card share isn't there yet.
+Plain pixels are copied from the other program and then to the graphics card. Shared memory is copied once, by the card. [How fast it is](../speed.md#the-picture-of-another-program) has numbers for both.

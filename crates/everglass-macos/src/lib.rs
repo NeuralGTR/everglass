@@ -1,5 +1,5 @@
-//! What macOS only offers through calls that Rust can't check. All of Everglass's `unsafe` is in this crate, and there is
-//! as little of it as possible. On other systems it is empty.
+//! What macOS only offers through calls that Rust can't check. Such calls are only here and in the crates for
+//! Windows and Linux, and there are as few as possible. On other systems it is empty.
 #![cfg(target_os = "macos")]
 #![warn(missing_docs)]
 
@@ -11,6 +11,10 @@ pub use microphone::ask_microphone;
 mod place;
 #[cfg(feature = "location")]
 pub use place::{Locating, Whereabouts, locate};
+#[cfg(feature = "shared")]
+mod shared;
+#[cfg(feature = "shared")]
+pub use shared::{Arrived, Port, Sender, Surface};
 #[cfg(feature = "web")]
 mod extend;
 #[cfg(feature = "web")]

@@ -87,6 +87,17 @@ The machine was very busy with other work, so compare the columns and don't trus
 
 So a window of a normal size keeps up, and takes about a third of one processor core for it. One that fills a large screen doesn't reach 60 pictures a second this way. What the other program needs to draw its picture and to get it out of the graphics card comes on top, and wasn't measured. Nor was a window in front.
 
+From [memory that both programs and the graphics card share](guide/live.md#memory-that-both-programs-share) it is cheaper. Both ways were measured one after the other on the same day and the same M4 with macOS, now less busy, 300 pictures of the smaller size and 200 of the larger, two rounds:
+
+| | 2000 by 1400, plain | shared | 5120 by 2880, plain | shared |
+| --- | --- | --- | --- | --- |
+| Until the picture is there | 4.0 to 4.1 ms | 2.1 to 2.2 ms | 10.2 ms | 5.6 to 6.8 ms |
+| From there until the card is done | 4.5 to 4.6 ms | 1.7 to 1.8 ms | 9.4 ms | 5.8 to 6.9 ms |
+| Processor for one picture | 6.5 ms | 1.7 ms | 17 ms | 4 to 5 ms |
+| Pictures a second, one step after the other | 60 | 60 | 50 | 60 |
+
+The processor's time is that of the whole measurement for each picture, with its start and with making the pictures it sends. Here too, no window was in front, and what the other program needs to draw wasn't measured. On Windows and Linux it wasn't measured at all.
+
 ## Without a graphics card
 
 Some computers have none: virtual machines, some remote desktops, or a broken driver. A program of the system then acts as one, and drawing with it is slow. Everglass notices that and draws with the processor instead, so only the finished picture goes through that program. A window of 1024 by 704 pixels with text, a moving box and glass, on GitHub's machines on 2026-12-25, release build:
@@ -107,8 +118,9 @@ cargo run --release -p bench -- window
 MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 cargo run --release -p bench -- motion spring
 cargo test --release -p everglass-window --lib -- --ignored --nocapture the_cost_of_a_frame
 LIVE=5120x2880x300 cargo test --release -p everglass-window --lib -- --ignored --nocapture the_cost_of_a_live_picture
+LIVE=5120x2880x200 cargo test --release -p everglass-window --lib --features shared -- --ignored --nocapture the_cost_of_a_shared_picture
 ```
 
-The last two need no window. The one before them also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
+The last three need no window. The one before them also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
 
 [`examples/bench`](../examples/bench/src/main.rs) holds the scenes. The same ones were written for the others with their public API; their code is not in this repository.
