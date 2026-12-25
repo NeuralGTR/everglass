@@ -2299,8 +2299,8 @@ mod real {
             Ok(())
         }
 
-        /// Lets what comes after wait until the page has taken so many events. It gets one after the other, and answers a script
-        /// only after the one before it.
+        /// Lets what comes after wait until the page has taken so many events. It gets one after the other, and answers a question
+        /// only after the one before it. That isn't a script, as the page may no longer do what needs a press once one ran.
         fn taken(page: WebView, n: u64, many: u32) {
             const NEVER: Option<&gtk::gio::Cancellable> = None;
             super::at_desk(n, |d| d.busy = many > 0);
@@ -2308,7 +2308,7 @@ mod real {
                 return;
             }
             let next = page.clone();
-            page.call_async_javascript_function("return ''", None, Some("everglass"), None, NEVER, move |_| taken(next, n, many - 1));
+            page.can_execute_editing_command("Copy", NEVER, move |_| taken(next, n, many - 1));
         }
 
         /// The colours of a page's picture, which come as blue, green and red, already covered by how clear they are.

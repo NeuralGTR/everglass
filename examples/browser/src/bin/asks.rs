@@ -127,7 +127,7 @@ fn wrong(what: impl std::fmt::Display) -> ! {
 impl Asks {
     fn go(&mut self, now: Now, cx: &mut Cx<Msg>) {
         println!("{now:?}");
-        (self.now, self.steps, self.waits, self.there, self.loaded) = (now, 0, None, false, false);
+        (self.now, self.steps, self.waits, self.loaded) = (now, 0, None, false);
         let path = match now {
             Now::Notes => "notes",
             Now::Place => "place",
