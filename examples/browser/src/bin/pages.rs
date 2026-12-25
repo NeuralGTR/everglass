@@ -102,6 +102,10 @@ impl App for Pages {
         stack().fill(env.theme.background).child(col().p(40.0).child(cut)).maybe(cover)
     }
 
+    fn prefers_x11(&self) -> bool {
+        true
+    }
+
     fn first_window(&self) -> Window {
         Window::new("", "Pages", 600.0, 420.0)
     }

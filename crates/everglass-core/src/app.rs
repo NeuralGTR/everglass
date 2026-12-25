@@ -134,6 +134,12 @@ pub trait App: Sized + 'static {
     fn merged_title_bar(&self) -> bool {
         false
     }
+    /// On a Linux desktop with Wayland, run as an app for X11 instead, where XWayland is there for those: for what needs
+    /// X11, such as web pages in a window. It is asked once, when the app starts. It has a price: on a screen with a scale
+    /// such as 1.25 many desktops draw such windows smaller and make them larger, so they look blurred.
+    fn prefers_x11(&self) -> bool {
+        false
+    }
     /// Fonts the app brings, as the bytes of their files. They come before the system's.
     fn fonts(&self) -> Vec<(FontUse, Vec<u8>)> {
         Vec::new()

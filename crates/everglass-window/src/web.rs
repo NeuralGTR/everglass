@@ -949,7 +949,9 @@ mod real {
         pub fn start(window: &Window) -> Result<(), String> {
             let handle = window.display_handle().map_err(|e| e.to_string())?.as_raw();
             let RawDisplayHandle::Xlib(display) = handle else {
-                return Err("Web pages in a window need X11. Start the app without WAYLAND_DISPLAY to use it through XWayland.".into());
+                return Err(
+                    "Web pages in a window need X11. An app can ask for that with App::prefers_x11, where there is XWayland.".into()
+                );
             };
             if STARTED.replace(true) {
                 return Ok(());

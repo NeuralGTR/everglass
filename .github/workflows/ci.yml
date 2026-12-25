@@ -91,10 +91,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
+          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev weston xwayland libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
           cargo clippy -p browser --features web --all-targets --locked -- -D warnings
           cargo build -p browser --features web --bin pages --locked
           .github/scripts/cut.sh target/debug/pages
+          .github/scripts/xwayland.sh target/debug/pages
           cargo build -p browser --features web --bin steer --bin through --locked
           xvfb-run -a target/debug/steer
           xvfb-run -a target/debug/through

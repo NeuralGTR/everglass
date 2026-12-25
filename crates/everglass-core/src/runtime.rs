@@ -381,6 +381,8 @@ pub trait Drive {
     fn moves_window(&mut self, at: Point) -> bool;
     /// Whether the app draws behind the window's title bar.
     fn merged_title_bar(&self) -> bool;
+    /// Whether the app wants to run as one for X11 where there is Wayland.
+    fn prefers_x11(&self) -> bool;
     /// The windows that should be open besides the first.
     fn windows(&self) -> Vec<Window>;
     /// The languages the app has words in.
@@ -3418,6 +3420,9 @@ impl<A: App> Drive for Runtime<A> {
         let Some(i) = self.hit(at) else { return false };
         let first = self.up(i, |n| n.el.moves_window || pressable(n) || matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }));
         first.is_some_and(|i| self.nodes[i].el.moves_window)
+    }
+    fn prefers_x11(&self) -> bool {
+        self.shared.borrow().app.prefers_x11()
     }
     fn merged_title_bar(&self) -> bool {
         self.shared.borrow().app.merged_title_bar()

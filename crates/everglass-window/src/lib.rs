@@ -119,7 +119,7 @@ pub fn run_watched<A: App>(name: &str, app: A, watch: Option<Watch>) -> Result<(
     // What takes long and doesn't need this thread is done beside it.
     std::thread::spawn(everglass_core::find_fonts);
     gpu::warm_up();
-    let events = EventLoop::with_user_event().build();
+    let events = events(app.prefers_x11());
     if let (Some(first), Ok(events)) = (first, &events) {
         let to = events.create_proxy();
         // No one is left to tell when the app is closing.
@@ -130,7 +130,32 @@ pub fn run_watched<A: App>(name: &str, app: A, watch: Option<Watch>) -> Result<(
 
 /// Opens an app that has been running without a window, as it is.
 pub fn run_begun(name: &str, app: Box<dyn Drive>, watch: Option<Watch>) -> Result<(), Error> {
-    start(name, app, watch, EventLoop::with_user_event().build())
+    let events = events(app.prefers_x11());
+    start(name, app, watch, events)
+}
+
+/// The loop that everything happens in.
+#[cfg_attr(not(target_os = "linux"), expect(unused_variables, reason = "only Linux has two kinds of windows"))]
+fn events(prefers_x11: bool) -> Result<EventLoop<Event>, winit::error::EventLoopError> {
+    #[cfg(target_os = "linux")]
+    if prefers_x11 && std::env::var("DISPLAY").is_ok_and(|d| x11_answers(&d)) {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        return EventLoop::with_user_event().with_x11().build();
+    }
+    EventLoop::with_user_event().build()
+}
+
+/// Whether anything is at this screen of X11, such as `:0`. A loop can only be made once, so it is looked for before.
+#[cfg(target_os = "linux")]
+fn x11_answers(display: &str) -> bool {
+    match display.split_once(':') {
+        Some(("" | "unix", rest)) => {
+            let number = rest.split('.').next().unwrap_or(rest);
+            std::os::unix::net::UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).is_ok()
+        }
+        // One of another computer.
+        found => found.is_some(),
+    }
 }
 
 /// What an app is told about this system before its window is open.

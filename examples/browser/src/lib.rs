@@ -95,6 +95,10 @@ impl App for Browser {
             .child(web(page).key("page").label("Page").grow().on_web(Msg::Page))
     }
 
+    fn prefers_x11(&self) -> bool {
+        true
+    }
+
     fn first_window(&self) -> Window {
         Window::new("", &self.title, 1000.0, 720.0)
     }
