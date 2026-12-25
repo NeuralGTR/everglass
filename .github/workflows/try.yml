@@ -1,13 +1,13 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [try-cut]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  group: try-${{ github.ref }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
