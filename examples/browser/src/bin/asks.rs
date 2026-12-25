@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 /// The page asks when it is pressed.
 const PAGE: &str = r#"<!doctype html><title>Asks</title><body style="margin: 0"><div id="at" style="height: 300px">Press</div><script>
 document.getElementById("at").onclick = async () => {
@@ -240,7 +243,7 @@ impl App for Asks {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(50.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
         self.go(Now::Kept, cx);
     }
 
@@ -252,7 +255,7 @@ impl App for Asks {
             }
         }
         match m {
-            Msg::Late => wrong(format!("Nothing more in 50 seconds, at {:?}", self.now)),
+            Msg::Late => wrong(format!("Nothing more in time, at {:?}", self.now)),
             Msg::Page(e) => self.event(e, cx),
             Msg::Next(Now::AtOnce) if std::env::var_os("CI").is_none() => self.update(Msg::Next(Now::Notes), cx),
             // macOS has no notifications for pages, and asks nobody where the user is.

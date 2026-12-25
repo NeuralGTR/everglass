@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 /// `app` and `p:ss word`, as a proxy gets them.
 const SIGNED: &str = "Basic YXBwOnA6c3Mgd29yZA==";
 
@@ -340,12 +343,12 @@ impl App for Page {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(110.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         match m {
-            Msg::Late => self.end(Err("Nothing more in 110 seconds".into()), cx),
+            Msg::Late => self.end(Err("Nothing more in time".into()), cx),
             Msg::Page(WebEvent::Title(t)) if t.starts_with("Ended") => {
                 println!("{t}");
                 self.update(Msg::Check(20), cx);

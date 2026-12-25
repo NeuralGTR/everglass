@@ -3,6 +3,9 @@
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 const HTML: &str = r##"<!doctype html><title>Steered</title><link rel="stylesheet" href="look/main.css">
 <form><input id="field"></form><p>One word, another Word, and a last word.</p><a href="#">Open</a><script src="main.js"></script>"##;
 
@@ -71,19 +74,19 @@ fn orders() -> Vec<WebDo> {
     all.push(WebDo::Type("grüße".into()));
     all.push(WebDo::Key(Key::Enter));
     all.push(run(
-        "await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value + ': ' + document.body.dataset.log",
+        "for (let i = 0; i < 100 && !(document.body.dataset.log?.includes('submit')); i++) await new Promise(r => setTimeout(r, 100)); return document.querySelector('#field').value + ': ' + document.body.dataset.log",
     ));
     all.push(WebDo::Edit(Does::SelectAll));
     all.push(WebDo::Type("b".into()));
-    all.push(run("await new Promise(r => setTimeout(r, 300)); return document.querySelector('#field').value"));
+    all.push(run("for (let i = 0; i < 100 && !(document.querySelector('#field').value == 'b'); i++) await new Promise(r => setTimeout(r, 100)); return document.querySelector('#field').value"));
     all.push(WebDo::Press { x: 220.0, y: 20.0, clicks: 1 });
     // What opens is shown and pressed below.
     all.push(run("for (let i = 0; i < 100 && !document.body.dataset.child; i++) await new Promise(r => setTimeout(r, 100)); return document.body.dataset.child"));
     // Three clicks take the paragraph, and the one before must not count with them.
     all.push(WebDo::Press { x: 40.0, y: 160.0, clicks: 3 });
-    all.push(run("await new Promise(r => setTimeout(r, 300)); return getSelection().toString().trim().split(' ').length"));
+    all.push(run("for (let i = 0; i < 100 && !(getSelection().toString().trim().split(' ').length == 8); i++) await new Promise(r => setTimeout(r, 100)); return getSelection().toString().trim().split(' ').length"));
     all.push(WebDo::Zoom(2.0));
-    all.push(run("await new Promise(r => setTimeout(r, 300)); return innerWidth"));
+    all.push(run("for (let i = 0; i < 100 && !(innerWidth == 200); i++) await new Promise(r => setTimeout(r, 100)); return innerWidth"));
     all
 }
 
@@ -185,13 +188,13 @@ impl App for Steer {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(40.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         match m {
             Msg::Late => {
-                eprintln!("Nothing more in 40 seconds");
+                eprintln!("Nothing more in time");
                 std::process::exit(1);
             }
             Msg::Page(WebEvent::Loaded) => self.go_on(cx),

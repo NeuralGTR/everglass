@@ -3,6 +3,9 @@
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 const HTML: &str = r##"<title>A page</title><body style="background: linear-gradient(red 50%, blue 50%)"><script>
 addEventListener("everglass", e => {
   if (e.detail == "size?") return window.ipc.postMessage("now " + innerWidth + "x" + innerHeight);
@@ -38,14 +41,14 @@ impl App for Pages {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(30.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         let what = match m {
             Msg::Late => {
                 let missing: Vec<_> = WANTED.iter().filter(|w| !self.seen.contains(w)).collect();
-                eprintln!("Missing after 30 seconds: {missing:?}");
+                eprintln!("Missing after {LATE} seconds: {missing:?}");
                 std::process::exit(1);
             }
             Msg::Uncover => {

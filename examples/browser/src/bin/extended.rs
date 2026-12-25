@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 /// Each path that was asked for.
 type Asked = Arc<Mutex<Vec<String>>>;
 
@@ -93,12 +96,12 @@ impl App for Extended {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(50.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         let e = match m {
-            Msg::Late => wrong("It isn't done after 50 seconds."),
+            Msg::Late => wrong("It isn't done in time."),
             Msg::Page(e) => e,
         };
         match e {

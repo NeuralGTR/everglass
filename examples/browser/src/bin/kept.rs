@@ -8,6 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 /// Each path that was asked for, with its cookies.
 type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -102,7 +105,7 @@ impl App for Kept {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(40.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
         cx.web("page", WebDo::Clear(1));
         // All in one go: each has to wait for the one before.
         cx.web("page", WebDo::Cookies { id: 2, cookies: self.cookies() });
@@ -111,7 +114,7 @@ impl App for Kept {
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         let e = match m {
-            Msg::Late => wrong("It isn't done after 40 seconds."),
+            Msg::Late => wrong("It isn't done in time."),
             Msg::Page(WebEvent::Kept(how)) => {
                 println!("Kept: {how:?}");
                 // macOS doesn't say where.

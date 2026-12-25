@@ -4,6 +4,9 @@
 
 use everglass::prelude::*;
 
+/// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
+const LATE: f64 = 150.0;
+
 const FIRST: &str = r#"<!doctype html><title>First</title><body style="margin: 0"><div id="at" style="height: 300px">Press</div><script>
 const say = t => window.ipc.postMessage(t);
 addEventListener("beforeunload", e => { e.preventDefault(); e.returnValue = "Stay?"; });
@@ -31,13 +34,13 @@ impl App for Dialogs {
     type Msg = Msg;
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
-        cx.after(30.0, Msg::Late);
+        cx.after(LATE, Msg::Late);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         let what = match m {
             Msg::Late => {
-                eprintln!("Only this in 30 seconds: {:?}", self.0);
+                eprintln!("Only this in {LATE} seconds: {:?}", self.0);
                 std::process::exit(1);
             }
             Msg::Page(e) => {

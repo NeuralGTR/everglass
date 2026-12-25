@@ -11,7 +11,7 @@ done
 [ -n "$screen" ] || { cat "$XDG_RUNTIME_DIR/log"; exit 1; }
 ended=0
 for app in "$@"; do
-  WAYLAND_DISPLAY=here DISPLAY=$screen timeout 90 "$app" || { ended=$?; echo "$app ended with $ended"; tail -20 "$XDG_RUNTIME_DIR/log"; break; }
+  WAYLAND_DISPLAY=here DISPLAY=$screen timeout 180 "$app" || { ended=$?; echo "$app ended with $ended"; tail -20 "$XDG_RUNTIME_DIR/log"; break; }
 done
 kill $w
 exit $ended
