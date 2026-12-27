@@ -140,6 +140,12 @@ pub trait App: Sized + 'static {
     fn merged_title_bar(&self) -> bool {
         false
     }
+    /// Let the desktop show through where [`El::desktop_fill`](crate::El::desktop_fill) says, as the sidebars of macOS do. macOS
+    /// only so far. It is asked when a window opens. The system has more to do for such a window, so say it only when
+    /// something in the app uses it.
+    fn shows_desktop(&self) -> bool {
+        false
+    }
     /// On a Linux desktop with Wayland, run as an app for X11 instead, where XWayland is there for those: for what needs
     /// X11, such as web pages in a window. It is asked once, when the app starts. It has a price: on a screen with a scale
     /// such as 1.25 many desktops draw such windows smaller and make them larger, so they look blurred.
@@ -206,6 +212,9 @@ pub struct Env {
     /// What the window's own buttons cover at the start of the top edge: how wide and how tall. Nothing unless
     /// [`App::merged_title_bar`] is on and the system has it.
     pub title_room: Size,
+    /// The desktop is seen through what has a [`desktop_fill`](crate::El::desktop_fill). It isn't where the system has no such
+    /// windows, the user asked for less transparency, or [`App::shows_desktop`] is off.
+    pub desktop: bool,
 }
 
 impl Default for Env {
@@ -226,6 +235,7 @@ impl Default for Env {
             menu_bar: false,
             hides: true,
             title_room: Size::ZERO,
+            desktop: false,
         }
     }
 }

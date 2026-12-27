@@ -1,6 +1,6 @@
 # Text
 
-`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `line_height` and `letter_spacing` hold for that text. `color` also holds for everything inside an element. Large headings often look better with `letter_spacing(-0.6)`, which moves letters that many pixels closer together. In `rich` text it holds for all of it, while a `Span` can be `bold` or have a `weight` of its own.
+`text` breaks into lines where there is no more room. `font_size`, `weight`, `bold`, `mono`, `line_height` and `letter_spacing` hold for that text. `color` also holds for everything inside an element. Large headings often look better with `letter_spacing(-0.6)`, which moves letters that many pixels closer together. With `even_figures` all figures are as wide, so that numbers under each other stand in columns, if the font has such figures. In `rich` text it holds for all of it, while a `Span` can be `bold` or have a `weight` of its own.
 
 The user's own text size multiplies every size you give, so leave text room to grow: use `min_h` where you would write `h`.
 

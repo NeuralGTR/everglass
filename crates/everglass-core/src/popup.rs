@@ -612,6 +612,7 @@ fn mark_option<M>(el: &mut El<M>, nth: &mut usize, on: Option<usize>) {
         (el.focus, el.checked) = (Some(false), Some(here));
         if here {
             el.look.fill = el.look.hover_fill.or(el.look.fill);
+            el.look.color = el.look.hover_color.or(el.look.color);
         }
     }
     el.children.iter_mut().for_each(|c| mark_option(c, nth, on));

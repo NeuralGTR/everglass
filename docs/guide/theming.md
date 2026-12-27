@@ -43,9 +43,11 @@ The audit in the last lines measures the contrast of text in the light and in th
 
 ## Looks of your own
 
-`fill`, `gradient`, `glass`, `border`, `dashed`, `edge`, `radius`, `corners`, `shadow` and `opacity` are on every element, and `hover_fill` and `press_fill` answer the pointer. `group_hover_fill` is the colour of a part while the pointer is anywhere over the `group` it is in, or without one over what it is directly in: cells with colours of their own light up with their row. `focus_border` is the colour of the border while the keyboard is in a field, or in a box around one, and `placeholder_color` that of what an empty field says. A control of your own is a function that returns an `El`. For anything else, `canvas` gives you a pen.
+`fill`, `gradient`, `glass`, `border`, `dashed`, `edge`, `radius`, `corners`, `shadow` and `opacity` are on every element, and `hover_fill` and `press_fill` answer the pointer. `group_hover_fill` is the colour of a part while the pointer is anywhere over the `group` it is in, or without one over what it is directly in: cells with colours of their own light up with their row. `hover_color` and `group_hover_color` do the same for the colour of text and icons, also for all in the element that has no colour of its own: `row().color(t.muted).hover_color(t.text)`. The audit reads a text in that colour too. `focus_border` is the colour of the border while the keyboard is in a field, or in a box around one, and `placeholder_color` that of what an empty field says. A control of your own is a function that returns an `El`. For anything else, `canvas` gives you a pen.
 
 `glass` blurs what is behind an element. On `ui::dialog` that is the whole app: `ui::dialog(t, title, close, inside).glass(12.0)`. Twice the number of `blur()` in CSS looks the same. Glass in front of glass doesn't blur the one behind it.
+
+A fill that lets something through and glass together make a drawer over a dimmed page that is lighter than a solid one, and whose words stay readable: `.fill(t.surface.with_alpha(0.62)).glass(24.0)`.
 
 `App::fonts` brings your own fonts. `icon` draws an `Icon`, which you make from the path of an SVG with `Icon::filled` or `Icon::lines`.
 

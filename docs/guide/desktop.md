@@ -106,6 +106,37 @@ assert!((s.app().env().size.width - wide / 1.2).abs() < 0.01);
 
 It is the same in all windows. A window's own size, its place and the system's buttons stay as they are. The size of text alone is the user's choice, `env.text_scale`.
 
+## A sidebar that shows the desktop
+
+On macOS a sidebar can let the desktop through, in the system's own material:
+
+```rust
+use everglass::prelude::*;
+
+struct Mail;
+
+impl App for Mail {
+    type Msg = ();
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+    fn shows_desktop(&self) -> bool {
+        true
+    }
+    fn view(&self, env: &Env) -> El<()> {
+        let t = &env.theme;
+        let side = col().key("side").w(220.0).h_full().fill(t.surface).desktop_fill(t.surface.with_alpha(0.4));
+        row().w_full().h_full().fill(t.background).child(side.child(text("Inbox"))).child(col().grow())
+    }
+}
+
+let mut s = everglass::test(Mail);
+s.set("desktop").unwrap();
+assert!(s.audit().is_empty());
+```
+
+`desktop_fill` lies over the material, and `fill` is what is there instead everywhere else: on Windows and Linux, when the user asked macOS for less transparency, and in every picture. `env.desktop` says which it is. The material is light or dark as your theme is. The desktop can have any color, so the audit can't judge the words over it, and reads them on `fill`. Leave them enough contrast.
+
+While something with `glass` lies over the sidebar, or the sidebar itself fades in or out, that part of the window is solid.
+
 ## Notifications
 
 `cx.notify` shows one of the system's, with its usual sound. `cx.notify_then` also sends a message when it is pressed. `cx.notify_as` takes a `Notice`, which can be `quiet()`: it is shown without a sound. On Linux the system decides whether the others make one.

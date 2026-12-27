@@ -141,6 +141,13 @@ pub enum Op {
         /// Its colour.
         color: Color,
     },
+    /// Takes away everything drawn so far, inside this box: the desktop behind the window is seen there.
+    Desktop {
+        /// The box.
+        rect: Rect,
+        /// How round its corners are.
+        radius: RoundedRectRadii,
+    },
     /// Blurs everything drawn so far, inside this box: glass.
     Glass {
         /// The box.
@@ -174,7 +181,11 @@ impl Op {
     /// The box it draws in; none for what changes how others draw.
     pub fn bounds(&self) -> Option<Rect> {
         Some(match self {
-            Op::Fill { rect, .. } | Op::Stroke { rect, .. } | Op::Image { rect, .. } | Op::Glass { rect, .. } => *rect,
+            Op::Fill { rect, .. }
+            | Op::Stroke { rect, .. }
+            | Op::Image { rect, .. }
+            | Op::Glass { rect, .. }
+            | Op::Desktop { rect, .. } => *rect,
             Op::Shadow { rect, blur, .. } => rect.inflate(*blur * 1.5, *blur * 1.5),
             Op::Words(w) => {
                 let (wide, tall) = (f64::from(w.layout.width().max(w.layout.full_width())), f64::from(w.layout.height()));

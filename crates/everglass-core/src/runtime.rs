@@ -395,6 +395,8 @@ pub trait Drive {
     fn moves_window(&mut self, at: Point) -> bool;
     /// Whether the app draws behind the window's title bar.
     fn merged_title_bar(&self) -> bool;
+    /// What [`App::shows_desktop`] says.
+    fn shows_desktop(&self) -> bool;
     /// Whether the app wants to run as one for X11 where there is Wayland.
     fn prefers_x11(&self) -> bool;
     /// The windows that should be open besides the first.
@@ -954,7 +956,7 @@ impl<A: App> Runtime<A> {
     }
 
     /// What the parts that wait for the pointer go by.
-    fn group_of(&self, n: &Node<A::Msg>) -> Option<usize> {
+    pub(crate) fn group_of(&self, n: &Node<A::Msg>) -> Option<usize> {
         n.parent.and_then(|p| self.up(p, |n| n.el.group)).or(n.parent)
     }
 
@@ -1885,17 +1887,54 @@ impl<A: App> Runtime<A> {
     fn fill_of(&self, n: &Node<A::Msg>) -> Option<Color> {
         let l = &n.el.look;
         let pressed = self.pressed == Some(n.id) && self.hover_within(n.id);
-        // What has its menu open looks as it does under the pointer.
-        let open = self.states.get(&n.id).is_some_and(|s| s.open.is_some_and(|o| o.at.is_none()));
-        let hovered = open || !n.disabled && self.pressed.is_none_or(|p| p == n.id) && self.hover_within(n.id);
         match () {
             () if pressed && l.press_fill.is_some() => l.press_fill,
-            () if hovered && l.hover_fill.is_some() => l.hover_fill,
-            () if l.group_hover_fill.is_some() && self.group_of(n).is_some_and(|g| self.hover_within(self.nodes[g].id)) => {
-                l.group_hover_fill
-            }
+            () if l.hover_fill.is_some() && self.hovered(n) => l.hover_fill,
+            () if l.group_hover_fill.is_some() && self.group_hovered(n) => l.group_hover_fill,
+            () if self.env.desktop && l.desktop_fill.is_some() => l.desktop_fill,
             () => l.fill,
         }
+    }
+
+    /// Whether it looks as it does under the pointer.
+    fn hovered(&self, n: &Node<A::Msg>) -> bool {
+        // What has its menu open does too.
+        let open = self.states.get(&n.id).is_some_and(|s| s.open.is_some_and(|o| o.at.is_none()));
+        open || !n.disabled && self.pressed.is_none_or(|p| p == n.id) && self.hover_within(n.id)
+    }
+
+    fn group_hovered(&self, n: &Node<A::Msg>) -> bool {
+        self.group_of(n).is_some_and(|g| self.hover_within(self.nodes[g].id))
+    }
+
+    /// The colour that the pointer gives the text in an element; `above` is the one it gives what the element is in.
+    fn lit(&self, n: &Node<A::Msg>, above: Option<Color>) -> Option<Color> {
+        let l = &n.el.look;
+        match () {
+            () if l.hover_color.is_some() && self.hovered(n) => l.hover_color,
+            () if l.group_hover_color.is_some() && self.group_hovered(n) => l.group_hover_color,
+            () if l.color.is_some() => None,
+            () => above,
+        }
+    }
+
+    /// The text of an element in another colour, in the same lines.
+    fn text_in(&self, n: &Node<A::Msg>, color: Color) -> Rc<TextLayout> {
+        let ask = Ask { color, ..ask(n, &self.env) };
+        let (look, text) = (&n.el.look, &mut self.shared.borrow_mut().text);
+        if look.cut.is_some() {
+            text.truncated(&ask, n.width)
+        } else {
+            text.layout(&ask, (!look.cells && !look.no_wrap).then_some(n.width))
+        }
+    }
+
+    /// The same for what is in a field. What it says while it is empty has a colour of its own.
+    fn page_in(&self, n: &Node<A::Msg>, color: Color) -> Rc<Page> {
+        let multiline = matches!(n.el.kind, Kind::Input { multiline: true, .. });
+        let ask = Ask { color, ..ask(n, &self.env) };
+        let width = multiline.then_some(inner(n).width() as f32);
+        self.shared.borrow_mut().text.page(ask.key(), || Cow::Borrowed(&ask), width)
     }
 
     pub(crate) fn hover_within(&self, id: u64) -> bool {
@@ -2013,6 +2052,7 @@ impl<A: App> Runtime<A> {
             let n = &self.nodes[*i];
             let e = &n.el;
             let solid = e.look.fill.is_some()
+                || e.look.desktop_fill.is_some()
                 || e.look.paint.is_some()
                 || !matches!(e.kind, Kind::Box)
                 || pressable(n)
@@ -2637,10 +2677,17 @@ impl<A: App> Runtime<A> {
     }
 
     pub(crate) fn paint_node(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>) {
+        self.paint_lit(i, moved, c, mode, front, None);
+    }
+
+    /// `lit` is the colour the pointer gives the text of what it is in.
+    fn paint_lit(&self, i: usize, moved: Vec2, c: &mut Drawing, mode: PaintMode, front: &mut Vec<(usize, Vec2)>, lit: Option<Color>) {
         if self.away(i) {
             return;
         }
         let n = &self.nodes[i];
+        let lit = self.lit(n, lit);
+        let color = lit.unwrap_or(n.color);
         let motion = self.states.get(&n.id).and_then(|s| s.motion.as_ref()).filter(|_| n.el.motion.is_some());
         let moved = moved + motion.map_or(Vec2::ZERO, |m| Vec2::new(m.x.x, m.y.x));
         let rect = n.rect + moved;
@@ -2688,6 +2735,9 @@ impl<A: App> Runtime<A> {
             }
             None => self.fill_of(n),
         };
+        if look.desktop_fill.is_some() && self.env.desktop {
+            c.push(Op::Desktop { rect, radius: radii });
+        }
         if let Some(f) = fill {
             fill_with(c, rect, radii, f);
         }
@@ -2741,7 +2791,7 @@ impl<A: App> Runtime<A> {
                     text: &mut self.shared.borrow_mut().text,
                     size: room.size(),
                     theme: *theme,
-                    color: n.color,
+                    color,
                     text_scale: self.env.text_scale,
                     right_to_left: self.env.right_to_left,
                     now: self.now,
@@ -2775,7 +2825,7 @@ impl<A: App> Runtime<A> {
                     text: &mut self.shared.borrow_mut().text,
                     size: room.size(),
                     theme: *theme,
-                    color: n.color,
+                    color,
                     text_scale: self.env.text_scale,
                     right_to_left: self.env.right_to_left,
                     now: self.now,
@@ -2788,7 +2838,7 @@ impl<A: App> Runtime<A> {
             Kind::Icon { path, view, line } => {
                 let room = inner(n) + moved;
                 let to = Affine::translate(room.origin().to_vec2()) * Affine::scale(room.width() / view);
-                c.push(Op::Path { path: path.clone(), to, width: *line, color: n.color });
+                c.push(Op::Path { path: path.clone(), to, width: *line, color });
             }
             _ => {}
         }
@@ -2801,7 +2851,8 @@ impl<A: App> Runtime<A> {
             for (b, _) in self.selection_in(i).map(|s| s.geometry(layout)).unwrap_or_default() {
                 fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
             }
-            let words = Words { layout: layout.clone(), light: None, at: origin };
+            let layout = lit.map_or_else(|| layout.clone(), |c| self.text_in(n, c));
+            let words = Words { layout, light: None, at: origin };
             let words = match n.el.shimmer.filter(|_| !self.env.reduced_motion) {
                 Some((light, each)) => words.lit(light, (self.now / each).rem_euclid(1.0)),
                 None => words,
@@ -2823,7 +2874,7 @@ impl<A: App> Runtime<A> {
                     text: &mut self.shared.borrow_mut().text,
                     size: d.size,
                     theme: *theme,
-                    color: s.color.or(s.link.as_ref().map(|_| theme.accent)).unwrap_or(n.color),
+                    color: s.color.or(s.link.as_ref().map(|_| theme.accent)).unwrap_or(color),
                     text_scale: 1.0,
                     right_to_left: self.env.right_to_left,
                     now: self.now,
@@ -2843,6 +2894,10 @@ impl<A: App> Runtime<A> {
                 for b in edit.map(|e| e.selection.boxes(page, sight.clone())).unwrap_or_default() {
                     fill_with(c, b + origin.to_vec2(), 2.0, theme.selection);
                 }
+                let page = match lit {
+                    Some(c) if !self.shows_placeholder(n) => &self.page_in(n, c),
+                    _ => page,
+                };
                 for (layout, at) in page.between(sight) {
                     Words { layout: layout.clone(), light: None, at: origin + at.to_vec2() }.paint(c);
                 }
@@ -2871,7 +2926,7 @@ impl<A: App> Runtime<A> {
             if n.el.scroll && k_rect.intersect(near).area() <= 0.0 && k_rect.area() > 0.0 {
                 continue;
             }
-            self.paint_node(*k, moved, c, mode, front);
+            self.paint_lit(*k, moved, c, mode, front, lit);
         }
         let bar = theme.muted.with_alpha(0.3);
         if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| look.bar && *most > 0.0) {
@@ -3570,6 +3625,9 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn merged_title_bar(&self) -> bool {
         self.shared.borrow().app.merged_title_bar()
+    }
+    fn shows_desktop(&self) -> bool {
+        self.shared.borrow().app.shows_desktop()
     }
     fn reveal_row(&mut self, list: u64, row: usize) -> bool {
         self.refresh();

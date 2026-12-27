@@ -15,7 +15,10 @@ pub fn merge(attributes: WindowAttributes) -> WindowAttributes {
 }
 
 #[cfg(target_os = "macos")]
-fn system_window(window: &Window, main: objc2_foundation::MainThreadMarker) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+pub(crate) fn system_window(
+    window: &Window,
+    main: objc2_foundation::MainThreadMarker,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     // Its id is where it is in memory.
     let id = u64::from(window.id());
     let all = objc2_app_kit::NSApplication::sharedApplication(main).windows();

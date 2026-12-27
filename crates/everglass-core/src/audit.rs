@@ -91,6 +91,12 @@ impl<A: App> Runtime<A> {
                 if ratio < least && !n.disabled && !info.name.trim().is_empty() {
                     say(Rule::Contrast, format!("{ratio:.1} to 1, needs {least}"));
                 }
+                if let Some((color, behind)) = self.under_pointer(i).filter(|_| !self.env.touch) {
+                    let ratio = contrast(over(color, behind), behind);
+                    if ratio < least && !n.disabled && !info.name.trim().is_empty() {
+                        say(Rule::Contrast, format!("{ratio:.1} to 1 under the pointer, needs {least}"));
+                    }
+                }
             }
             let shows = matches!(n.el.kind, Kind::Text(_) | Kind::Input { .. }) || pressable(n);
             let out_by = [window.x0 - r.x0, r.x1 - window.x1, window.y0 - r.y0, r.y1 - window.y1];
@@ -173,6 +179,34 @@ impl<A: App> Runtime<A> {
             at = self.nodes[k].parent;
         }
         fills.into_iter().rev().fold(self.env.theme.background, |under, top| over(top, under))
+    }
+
+    /// The colour that a text has while the pointer is where it changes that, and the one behind it then.
+    fn under_pointer(&self, i: usize) -> Option<(Color, Color)> {
+        let mut at = i;
+        let (color, over_it) = loop {
+            let (n, l) = (&self.nodes[at], &self.nodes[at].el.look);
+            if let Some(c) = l.hover_color {
+                break (c, at);
+            }
+            if let Some(c) = l.group_hover_color {
+                break (c, self.group_of(n)?);
+            }
+            if l.color.is_some() || n.el.layer {
+                return None;
+            }
+            at = n.parent?;
+        };
+        let (mut fills, mut at, mut within) = (Vec::new(), Some(i), false);
+        while let Some(k) = at {
+            let (n, l) = (&self.nodes[k], &self.nodes[k].el.look);
+            // The pointer is over that one and all that it is in.
+            within |= k == over_it;
+            let group = || l.group_hover_fill.filter(|_| within || self.group_of(n) == Some(over_it));
+            fills.extend(l.hover_fill.filter(|_| within).or_else(group).or(l.fill));
+            at = n.parent;
+        }
+        Some((color, fills.into_iter().rev().fold(self.env.theme.background, |under, top| over(top, under))))
     }
 
     fn related(&self, a: usize, b: usize) -> bool {

@@ -21,7 +21,9 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] **Browser extensions** in a kept profile, on Windows and on macOS 15.4 and later. Linux has none.
 - [ ] **The buttons and popups of extensions**.
 - [ ] **The boxes of a web page**, `alert`, `confirm` and `prompt`, shown by the app.
-- [ ] **`hover_color`**, the colour of a text while the pointer is over it, beside `hover_fill`.
+- [x] **`hover_color`** and **`group_hover_color`**, the colour of texts and icons while the pointer is over them, beside `hover_fill`; figures of one width, `even_figures`.
+- [x] **A sidebar that shows the desktop** on macOS, in the system's own material, `desktop_fill`.
+- [ ] The same on Windows, with Mica.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.
 - [x] **The picture of another program**, with the mouse, the keyboard and input methods going back to it, `live_view`.
 - [x] That picture from memory that both programs and the graphics card share, with the feature `shared`.

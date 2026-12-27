@@ -404,7 +404,7 @@ pub(crate) struct Lines {
 /// The look of one of its lines: its letters, and nothing of its box.
 pub(crate) fn line_of(l: &Look, line_height: f32) -> Look {
     let plain = make::<()>(Kind::Box, FlexDirection::Row).look.clone();
-    Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, spacing: l.spacing, ..plain }
+    Look { size: l.size, weight: l.weight, line_height, mono: l.mono, cells: l.cells, even: l.even, spacing: l.spacing, ..plain }
 }
 
 type OnSelect<M> = Rc<dyn Fn(std::ops::Range<usize>) -> M>;
@@ -497,10 +497,15 @@ pub(crate) struct Look {
     pub paint: Option<Paint>,
     /// How much what is behind is blurred.
     pub glass: Option<f64>,
+    /// The fill over the desktop, where that is seen.
+    pub desktop_fill: Option<Color>,
     pub hover_fill: Option<Color>,
     /// The fill while the pointer is over its group.
     pub group_hover_fill: Option<Color>,
     pub press_fill: Option<Color>,
+    /// The colour of its text while the pointer is over it, and while it is over its group.
+    pub hover_color: Option<Color>,
+    pub group_hover_color: Option<Color>,
     pub border: Option<(f32, Color)>,
     /// The colour of the border while the keyboard is in it.
     pub focus_border: Option<Color>,
@@ -523,6 +528,8 @@ pub(crate) struct Look {
     /// Added between letters, in logical pixels.
     pub spacing: f32,
     pub mono: bool,
+    /// Its figures are all as wide.
+    pub even: bool,
     /// Every letter in a column of its own.
     pub cells: bool,
     /// Lines end only where the text says so.
@@ -839,12 +846,15 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             fill: None,
             paint: None,
             glass: None,
+            desktop_fill: None,
             hover_fill: None,
             group_hover_fill: None,
             focus_border: None,
             hint: None,
             bar: true,
             press_fill: None,
+            hover_color: None,
+            group_hover_color: None,
             border: None,
             dash: None,
             radius: 0.0,
@@ -858,6 +868,7 @@ fn make<M>(kind: Kind<M>, direction: FlexDirection) -> El<M> {
             line_height: 1.45,
             spacing: 0.0,
             mono: false,
+            even: false,
             cells: false,
             no_wrap: false,
             wrap_wide: false,
@@ -1359,6 +1370,14 @@ impl<M> El<M> {
         self.look.fill = Some(c);
         self
     }
+    /// Lets the desktop behind the window show through here, in the system's own material, with this colour over it: for a
+    /// sidebar. It takes the place of its [`fill`](Self::fill) where [`Env::desktop`](crate::Env::desktop) says that the desktop
+    /// is seen, which needs [`App::shows_desktop`](crate::App::shows_desktop). Give it a fill all the same, for everywhere else.
+    /// Nothing that is behind it in the app is seen there.
+    pub fn desktop_fill(mut self, c: Color) -> Self {
+        self.look.desktop_fill = Some(c);
+        self
+    }
     /// Its colour while the pointer is over it.
     pub fn hover_fill(mut self, c: Color) -> Self {
         self.look.hover_fill = Some(c);
@@ -1429,6 +1448,18 @@ impl<M> El<M> {
         self.look.color = Some(c);
         self
     }
+    /// The colour of its text and icons while the pointer is over it. As with [`color`](Self::color), it is also that of
+    /// everything in it that has no colour of its own.
+    pub fn hover_color(mut self, c: Color) -> Self {
+        self.look.hover_color = Some(c);
+        self
+    }
+    /// The colour of its text and icons while the pointer is anywhere over the [`group`](Self::group) it is in, or without one
+    /// over what it is directly in: a muted icon that stands out with its row. Its own `hover_color` goes before it.
+    pub fn group_hover_color(mut self, c: Color) -> Self {
+        self.look.group_hover_color = Some(c);
+        self
+    }
     /// The size of its letters; 14 unless said otherwise. The user's own text size multiplies it.
     pub fn font_size(mut self, px: f32) -> Self {
         self.look.size = px;
@@ -1446,6 +1477,12 @@ impl<M> El<M> {
     /// In letters that are all as wide, for code.
     pub fn mono(mut self) -> Self {
         self.look.mono = true;
+        self
+    }
+    /// Its figures are all as wide, so that numbers under each other stand in columns, and one that counts doesn't jump. A font
+    /// that only has figures of one kind keeps them. Those for code are as wide anyway.
+    pub fn even_figures(mut self) -> Self {
+        self.look.even = true;
         self
     }
     /// Every letter in a column of its own, and wide ones in two, whatever font they come from. The font is that for code.

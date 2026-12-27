@@ -476,7 +476,8 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    pub fn new(window: Arc<Window>) -> Result<Self, Error> {
+    /// `clear` is for a window whose app leaves parts of it empty, so that what is behind it is seen.
+    pub fn new(window: Arc<Window>, clear: bool) -> Result<Self, Error> {
         let size = window.inner_size();
         let warm = WARM.lock().ok().and_then(|mut w| w.take()).and_then(|w| w.join().ok().flatten());
         let instance = warm.as_ref().map_or_else(crate::shared::instance, |w| w.instance.clone());
@@ -497,6 +498,12 @@ impl Gpu {
         let plain = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
         if let Some(f) = plain.into_iter().find(|f| formats.contains(f)) {
             config.format = f;
+        }
+        // What is drawn has its colours multiplied already, which is what macOS takes for either name.
+        let ways = surface.get_capabilities(&adapter).alpha_modes;
+        let mix = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied];
+        if let Some(a) = mix.into_iter().find(|a| clear && ways.contains(a)) {
+            config.alpha_mode = a;
         }
         // Each frame waits for the screen. The first way that a card offers may be another, and draws far more than is seen.
         config.present_mode = wgpu::PresentMode::Fifo;
@@ -572,6 +579,7 @@ mod tests {
                 .child(
                     row()
                         .gap(12.0)
+                        .child(row().size(40.0, 44.0).radius(10.0).fill(t.raised).desktop_fill(t.accent.with_alpha(0.4)))
                         .child(row().size(90.0, 44.0).radius(10.0).gradient(35.0, [(0.0, t.accent), (1.0, t.danger)]))
                         .child(image(&self.0).size(60.0, 44.0).radius(8.0))
                         .child(icon(&Icon::lines("M5 12 L10 17 L19 7", 24.0, 3.0).unwrap(), 40.0))
@@ -1047,7 +1055,7 @@ mod tests {
             eprintln!("skipped: no graphics card");
             return;
         };
-        let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, ..Env::default() };
+        let env = Env { size: everglass_core::Size::new(384.0, 256.0), scale: 2.0, desktop: true, ..Env::default() };
         let pixels =
             (0..64 * 48_u32).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 5) as u8, 128, if i % 64 < 32 { 255 } else { 120 }]).collect();
         let mut app = Runtime::new(Sample(Image::from_rgba(64, 48, pixels).unwrap()), env, Fonts::Bundled);
@@ -1064,7 +1072,7 @@ mod tests {
         let mut painter = Painter::new(&adapter, format, width, height, true).unwrap();
         let gpu = drawn(&mut painter, &app.paint(PaintMode::Screen), width, height);
         let apart = |(a, b): (&[u8], &[u8])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 24);
-        let off = cpu.rgba.chunks(4).zip(gpu.chunks(4)).filter(|p| apart(*p)).count();
+        let off = same.chunks(4).zip(gpu.chunks(4)).filter(|p| apart(*p)).count();
         let share = off as f64 / f64::from(width * height);
         assert!(share < 0.002, "{:.2}% of the pixels differ", share * 100.0);
         // And it is a picture, not two blanks.

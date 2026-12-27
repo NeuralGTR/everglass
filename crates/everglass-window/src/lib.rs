@@ -1,6 +1,7 @@
 //! Windows, graphics and system services for Everglass apps, on macOS, Windows, Linux, iOS and Android.
 #![warn(missing_docs)]
 
+mod backdrop;
 mod desktop;
 #[cfg(feature = "sound")]
 mod echo;
@@ -262,6 +263,8 @@ struct Open {
     access: Adapter,
     /// Dropped before the window they are in.
     webs: web::Webs,
+    /// The desktop, seen through the window.
+    backdrop: Option<backdrop::Backdrop>,
     window: Arc<Window>,
     ime: bool,
     /// Nothing of the window can be seen, so nothing is drawn until it can.
@@ -369,13 +372,17 @@ impl Open {
             .with_window_level(level(like.on_top));
         let merged = app.merged_title_bar();
         let attributes = if merged { title_bar::merge(attributes) } else { attributes };
-        let window = Arc::new(events.create_window(attributes).map_err(|e| Error::new("The window could not be opened", e))?);
+        let clear = cfg!(target_os = "macos") && app.shows_desktop();
+        let window = Arc::new(
+            events.create_window(attributes.with_transparent(clear)).map_err(|e| Error::new("The window could not be opened", e))?,
+        );
         if merged {
             title_bar::center_buttons(&window);
         }
         let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         put(&window, &like);
-        let gpu = Gpu::new(window.clone())?;
+        let backdrop = clear.then(|| backdrop::Backdrop::new(&window)).flatten();
+        let gpu = Gpu::new(window.clone(), clear)?;
         let mut open = Self {
             place: Place { at: like.at, size: like.size, maximized: like.maximized },
             told: None,
@@ -386,6 +393,7 @@ impl Open {
             gpu: Some(gpu),
             access,
             webs: web::Webs::default(),
+            backdrop,
             window,
             ime: false,
             covered: false,
@@ -531,16 +539,26 @@ impl Open {
             zoom: 1.0,
             dark,
             title_room,
+            desktop: self.backdrop.is_some() && backdrop::allowed(),
             reduced_motion: still::still(),
             hides: self.window.is_visible().is_some(),
             ..self.app.env().clone()
         };
         self.app.set_env(env);
+        self.dress();
         self.shown.clear();
+    }
+
+    /// The app may have chosen another look.
+    fn dress(&mut self) {
+        if let Some(b) = &mut self.backdrop {
+            b.dress(self.app.env().theme.dark);
+        }
     }
 
     fn draw(&mut self, now: f64) -> Result<(), Error> {
         self.app.tick(now);
+        self.dress();
         self.touches.coast(now, &mut *self.app);
         let news = self.app.take_redraw() || self.owed;
         let caret = self.app.caret();
@@ -672,15 +690,16 @@ impl Shell {
         self.started.elapsed().as_secs_f64()
     }
 
-    /// Tells every window when the user wants less motion, or more again.
+    /// Tells every window when the user wants less motion or less transparency, or more again.
     fn calm(&mut self) {
-        let changed = |o: &&mut Open| o.app.env().reduced_motion != still::still();
+        let seen = |o: &Open| o.backdrop.is_some() && backdrop::allowed();
+        let changed = |o: &&mut Open| o.app.env().reduced_motion != still::still() || o.app.env().desktop != seen(o);
         self.open.iter_mut().filter(changed).for_each(Open::fit);
     }
 
     fn open(&mut self, events: &ActiveEventLoop) -> Result<(), Error> {
         for o in &mut self.open {
-            o.gpu = Some(Gpu::new(o.window.clone())?);
+            o.gpu = Some(Gpu::new(o.window.clone(), o.backdrop.is_some())?);
             o.shown.clear();
             o.window.request_redraw();
         }

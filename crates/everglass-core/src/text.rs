@@ -155,7 +155,17 @@ impl Ask<'_> {
                 .hash(&mut h);
         }
         let l = self.look;
-        (self.right, l.size.to_bits(), l.weight.to_bits(), l.line_height.to_bits(), l.spacing.to_bits(), l.mono, l.cells, l.center_text)
+        (
+            self.right,
+            l.size.to_bits(),
+            l.weight.to_bits(),
+            l.line_height.to_bits(),
+            l.spacing.to_bits(),
+            l.mono,
+            l.cells,
+            l.center_text,
+            l.even,
+        )
             .hash(&mut h);
         (bytes_of(self.color), bytes_of(self.link), self.scale.to_bits()).hash(&mut h);
         h.finish()
@@ -371,10 +381,15 @@ impl TextEngine {
         b.push_default(StyleProperty::Brush(ink(ask.color)));
         let spacing = if ask.look.cells { 0.0 } else { ask.look.spacing * ask.scale };
         b.push_default(StyleProperty::LetterSpacing(spacing));
-        // Code is read letter by letter: `--` and `=>` stay two.
-        let apart = || StyleProperty::FontFeatures(parley::FontFeatures::Source("\"liga\" 0, \"calt\" 0".into()));
-        if ask.look.mono {
-            b.push_default(apart());
+        // One replaces the other, so they are asked for together.
+        let features = |mono: bool, piece: bool| {
+            // Code is read letter by letter: `--` and `=>` stay two.
+            let wanted = [("\"liga\" 0, \"calt\" 0", mono), ("\"tnum\" 1", ask.look.even), ("\"zzzz\" 1", piece)];
+            let wanted: Vec<&str> = wanted.into_iter().filter(|w| w.1).map(|w| w.0).collect();
+            StyleProperty::FontFeatures(parley::FontFeatures::Source(wanted.join(", ").into()))
+        };
+        if ask.look.mono || ask.look.even {
+            b.push_default(features(ask.look.mono, false));
         }
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         let mut at = 0;
@@ -404,7 +419,7 @@ impl TextEngine {
             }
             if s.mono {
                 b.push(FontFamily::Source(self.mono.as_str().into()), range.clone());
-                b.push(apart(), range.clone());
+                b.push(features(true, false), range.clone());
             }
             if s.underline || s.link.is_some() {
                 b.push(StyleProperty::Underline(true), range.clone());
@@ -436,8 +451,7 @@ impl TextEngine {
                 let range = at.max(piece.start)..(at + s.text.len()).min(piece.end);
                 at += s.text.len();
                 if !range.is_empty() {
-                    let features = if ask.look.mono || s.mono { "\"liga\" 0, \"calt\" 0, \"zzzz\" 1" } else { "\"zzzz\" 1" };
-                    b.push(StyleProperty::FontFeatures(parley::FontFeatures::Source(features.into())), range);
+                    b.push(features(ask.look.mono || s.mono, true), range);
                 }
             }
         }

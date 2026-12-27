@@ -143,6 +143,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Everything larger or smaller, `App::zoom` | tested without a window; in real windows, with web pages and input methods, not yet tried |
 | Two presses close after each other, `on_double_press` | tested without a window; not yet tried by hand. Not by touch or with the keyboard |
 | An app's own colours and fonts, code chips in text | works |
+| Texts and icons in another colour under the pointer, `hover_color`, and figures that are all as wide, `even_figures` | tested without a window; not yet tried by hand |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
 | Drawing of an app's own, and charts: lines, areas and bars over one scale, and the parts of a whole as a ring, `ui::pie`, each point named for screen readers and agents | tested without a window. No zooming into a chart |
@@ -160,6 +161,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Several windows, menu bar, tray, file dialogs, notifications with a sound or without one | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest, and the sound, only compiled and tested without a window |
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS, Windows and X11: also tried in real windows by a program, on one screen, and on X11 without a window manager. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
+| A sidebar that shows the desktop, `desktop_fill` | macOS: what is drawn is tested without a window, with the processor and a graphics card; how it looks over a real desktop was not yet seen. Elsewhere, and where the user wants less transparency, it has its usual fill |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |

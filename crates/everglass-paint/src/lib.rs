@@ -7,7 +7,7 @@
 use everglass_core::{Drawing, Image, Light, Op, Paint, Rect};
 use kurbo::{Affine, Diagonal2, RoundedRect, RoundedRectRadii, Shape, Stroke};
 use peniko::color::DynamicColor;
-use peniko::{ColorStop, Gradient, ImageBrush, ImageQuality, ImageSampler};
+use peniko::{BlendMode, ColorStop, Compose, Gradient, ImageBrush, ImageQuality, ImageSampler, Mix};
 
 mod change;
 pub use change::changed;
@@ -177,6 +177,14 @@ macro_rules! painter {
                             }
                             scene.set_transform(to);
                         }
+                        Op::Desktop { rect, radius } if depth == 0 => {
+                            scene.push_blend_layer(BlendMode::new(Mix::Normal, Compose::DestOut));
+                            scene.set_paint(everglass_core::Color::BLACK);
+                            if round(radius) { scene.fill_path(&rounded(*rect, *radius)) } else { scene.fill_rect(rect) }
+                            scene.pop_layer();
+                        }
+                        // Behind glass the window is solid: the words there would be seen sharp through the blurred ones.
+                        Op::Desktop { .. } => {}
                         // What is behind is drawn once more, blurred. Glass behind glass is left out of that.
                         Op::Glass { rect, radius, blur } if depth == 0 => {
                             let deviation = blur / 2.0 * scale;
@@ -468,10 +476,11 @@ mod tests {
             let (x, y) = (self.below(90) as f64, self.below(60) as f64);
             let rect = Rect::new(x, y, x + 4.0 + self.below(16) as f64, y + 4.0 + self.below(12) as f64);
             let color = Color::from_rgba8(self.below(256) as u8, self.below(256) as u8, self.below(256) as u8, 255 - self.below(120) as u8);
-            match self.below(8) {
+            match self.below(9) {
                 0 => Op::Shadow { rect, radius: 3.0.into(), blur: 4.0, color },
                 1 => Op::Stroke { rect, radius: 2.0.into(), width: 1.0, color, dash: None },
                 2 => Op::Glass { rect, radius: 3.0.into(), blur: 4.0 },
+                3 => Op::Desktop { rect, radius: 3.0.into() },
                 _ => Op::Fill { rect, radius: 0.0.into(), paint: Paint::Solid(color) },
             }
         }
