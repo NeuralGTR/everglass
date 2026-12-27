@@ -153,6 +153,10 @@ jobs:
             }
           }
           target/debug/place Found
+      - if: runner.os == 'Windows'
+        run: |
+          cargo build -p gallery --bin layouts --locked
+          .github/scripts/layouts.ps1 target/debug/layouts.exe
   # The one check that `main` can require, whatever the jobs above are called.
   passed:
     name: CI passed

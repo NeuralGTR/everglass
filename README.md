@@ -162,7 +162,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS, Windows and X11: also tried in real windows by a program, on one screen, and on X11 without a window manager. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
 | A sidebar that shows the desktop, `desktop_fill` | macOS: what is drawn is tested without a window, with the processor and a graphics card; how it looks over a real desktop was not yet seen. Elsewhere, and where the user wants less transparency, it has its usual fill |
-| Drawing in the place of the title bar | macOS, with the system's buttons. Windows and Linux: Everglass draws them, tested without a window; in a real one only compiled so far. The layouts of Windows 11 don't show on the button for maximizing, and on Linux the window has no shadow |
+| Drawing in the place of the title bar | macOS, with the system's buttons. Windows and Linux: Everglass draws them, tested without a window, and in CI in real ones, on Windows also with the mouse on the button for maximizing. The layouts of Windows 11 should show there, but were not yet seen. On Linux the window has no shadow |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand. Linux with X11 or, without it, with Wayland: there a program tried closing the last window, dropped files, and scales of 1 and 1.25, on a screen no one sees |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |
@@ -183,7 +183,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | `everglass-core` | the app, layout, text, input, motion and audit; knows no window |
 | `everglass-paint` | drawing, on the processor or the graphics card |
 | `everglass-window` | windows, touch, clipboard and screen readers |
-| `everglass-macos`, `everglass-windows`, `everglass-linux` | the few calls to macOS, to the web view and Direct3D of Windows, and to Vulkan and Wayland on Linux, that safe Rust can't make; the only `unsafe` here |
+| `everglass-macos`, `everglass-windows`, `everglass-linux` | the few calls to macOS, to the web view, Direct3D and the frame of a window on Windows, and to Vulkan and Wayland on Linux, that safe Rust can't make; the only `unsafe` here |
 | `everglass-agent` | use without a screen, and the MCP server |
 | `everglass-cli` | the `everglass` command: new, dev, check, bundle |
 

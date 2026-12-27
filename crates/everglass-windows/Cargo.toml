@@ -14,12 +14,13 @@ web = ["dep:serde_json", "dep:webview2-com"]
 shared = ["dep:wgpu", "windows/Win32_Graphics_Direct3D12", "windows/Win32_Graphics_Dxgi_Common", "windows/Win32_Security", "windows/Win32_System_Threading"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
 serde_json = { workspace = true, optional = true }
 # The version wry has: the two share its types, so they move together.
 webview2-com = { version = "0.39", optional = true }
 # The same as in everglass-window.
 wgpu = { version = "30", default-features = false, features = ["dx12"], optional = true }
-windows = { version = "0.62", default-features = false, features = ["std", "Win32_Foundation"] }
+windows = { version = "0.62", default-features = false, features = ["std", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Not under the workspace's ban. Every use says why it is sound.
 [lints.rust]

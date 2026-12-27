@@ -26,11 +26,34 @@ pub fn end(window: &Window, grows: bool) -> Size {
     if OURS && window.fullscreen().is_none() { Size::new(if grows { 138.0 } else { 92.0 }, 48.0) } else { Size::ZERO }
 }
 
+/// Where the button for maximizing is, in pixels: left, top, right and bottom. It is the middle one of three, at the
+/// end of a window that is `width` pixels wide. Its upper edge makes the window larger, unless it is as large as the screen.
+#[cfg(any(target_os = "windows", test))]
+pub fn maximize(width: u32, end: Size, maximized: bool, right_to_left: bool, scale: f64) -> [i32; 4] {
+    let (one, width) = (end.width / 3.0, f64::from(width) / scale);
+    let left = if right_to_left { one } else { width - 2.0 * one };
+    let top = if maximized { 0.0 } else { NEAR };
+    [left, top, left + one, end.height].map(|n| (n * scale).round() as i32)
+}
+
+/// Lets Windows 11 show its layouts on that button.
+#[cfg(target_os = "windows")]
+pub fn layouts(
+    window: &std::sync::Arc<Window>,
+    to: winit::event_loop::EventLoopProxy<crate::Event>,
+) -> Option<everglass_windows::Layouts<std::sync::Arc<Window>>> {
+    let (id, here) = (window.id(), window.clone());
+    let origin = move || here.inner_position().ok().map(|p| (p.x, p.y));
+    // No one is left to tell when the app is closing.
+    everglass_windows::Layouts::new(window.clone(), origin, move |what| drop(to.send_event(crate::Event::OnButton(id, what))))
+}
+
+/// So near is on an edge.
+const NEAR: f64 = 5.0;
+
 /// Which edge or corner is here, for making a window without a frame larger or smaller.
 pub fn edge(at: Point, size: Size) -> Option<ResizeDirection> {
     use ResizeDirection::*;
-    /// So near is on it.
-    const NEAR: f64 = 5.0;
     /// A corner is easier to find than a point.
     const CORNER: f64 = 14.0;
     let far = Point::new(size.width - at.x, size.height - at.y);
@@ -100,6 +123,14 @@ pub fn room(window: &Window) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_is_told_where_the_button_for_maximizing_is() {
+        let end = Size::new(138.0, 48.0);
+        assert_eq!(maximize(500, end, false, false, 1.0), [408, 5, 454, 48], "above it is the edge");
+        assert_eq!(maximize(1500, end, true, false, 1.5), [1362, 0, 1431, 72]);
+        assert_eq!(maximize(500, end, false, true, 1.0), [46, 5, 92, 48], "from right to left all of them are on the left");
+    }
 
     #[test]
     fn the_edges_are_thin_and_the_corners_are_easy_to_find() {

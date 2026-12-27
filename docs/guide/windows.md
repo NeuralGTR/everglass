@@ -147,5 +147,5 @@ assert_eq!(s.asked(), [everglass::Does::Zoom]);
 - Moving the window is the system's own, so it snaps to the edges of the screen as other windows do. Two presses make it as large as the screen, or bring it back. The edges and corners change its size, and the other mouse button opens the system's menu for the window, but not on X11. A `context_menu` of your own comes first.
 - In full screen there are no buttons, and both sizes are zero.
 - Where Everglass draws the menu bar too, that is the title bar: it moves the window and has the buttons, and `env.title_end` is zero.
-- Resting on the button for maximizing doesn't show the layouts of Windows 11. The keys for them work.
+- Resting on the button for maximizing asks Windows 11 for its layouts, as on any other window.
 - On Linux such a window has no shadow and no frame.

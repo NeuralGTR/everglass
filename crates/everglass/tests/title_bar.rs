@@ -68,6 +68,12 @@ fn the_buttons_are_drawn_and_do_what_they_say() {
     let rects = ALL.map(|n| s.find(&button(n)).unwrap().rect);
     let right = s.app().env().size.width;
     assert_eq!((rects[2].x1, rects[2].y0, rects[0].x0), (right, 0.0, right - 138.0), "at the end of the top edge");
+    // Windows is told that it is the middle one, to show its layouts there.
+    assert_eq!((rects[1].x0, rects[1].x1), (right - 92.0, right - 46.0));
+    s.set("rtl").unwrap();
+    let mirrored = s.find("\"Maximize\"").unwrap().rect;
+    assert_eq!((mirrored.x0, mirrored.x1), (46.0, 92.0));
+    s.set("no rtl").unwrap();
     assert_eq!(s.find("#free").unwrap().rect.height(), 48.0);
     assert!(rects[0].x0 >= s.find("#bar").unwrap().rect.x1 - 138.0 - 12.0);
     for (name, what) in ALL.into_iter().zip([Does::Minimize, Does::Zoom]) {

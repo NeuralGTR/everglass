@@ -81,6 +81,9 @@ enum Event {
     /// Files are held over a window, or were dropped on it.
     #[cfg(target_os = "linux")]
     Held(everglass_linux::Held),
+    /// The mouse on the button for maximizing, which Windows takes for one of its own.
+    #[cfg(target_os = "windows")]
+    OnButton(WindowId, everglass_windows::OnButton),
 }
 
 impl From<AccessEvent> for Event {
@@ -278,6 +281,9 @@ struct Open {
     webs: web::Webs,
     /// The desktop, seen through the window.
     backdrop: Option<backdrop::Backdrop>,
+    /// The layouts of Windows 11, where Everglass draws the window's buttons.
+    #[cfg(target_os = "windows")]
+    layouts: Option<everglass_windows::Layouts<Arc<Window>>>,
     window: Arc<Window>,
     ime: bool,
     /// Nothing of the window can be seen, so nothing is drawn until it can.
@@ -402,6 +408,8 @@ impl Open {
         }
         let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         put(&window, &like);
+        #[cfg(target_os = "windows")]
+        let layouts = merged.then(|| title_bar::layouts(&window, proxy.clone())).flatten();
         let backdrop = clear.then(|| backdrop::Backdrop::new(&window)).flatten();
         let gpu = Gpu::new(window.clone(), clear)?;
         let mut open = Self {
@@ -415,6 +423,8 @@ impl Open {
             access,
             webs: web::Webs::default(),
             backdrop,
+            #[cfg(target_os = "windows")]
+            layouts,
             window,
             ime: false,
             covered: false,
@@ -579,6 +589,14 @@ impl Open {
     fn dress(&mut self) {
         if let Some(b) = &mut self.backdrop {
             b.dress(self.app.env().theme.dark);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(l) = &self.layouts {
+            let env = self.app.env();
+            let end = title_bar::end(&self.window, self.like.resizable);
+            let there = self.like.resizable && end != Size::ZERO;
+            let wide = self.window.inner_size().width;
+            l.place(there.then(|| title_bar::maximize(wide, end, env.maximized, env.right_to_left, env.scale)));
         }
     }
 
@@ -916,6 +934,21 @@ impl Shell {
         Mods { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key(), meta: m.super_key() }
     }
 
+    /// What the mouse does on the button for maximizing goes the way of all that it does.
+    #[cfg(target_os = "windows")]
+    fn on_button(&mut self, events: &ActiveEventLoop, window: WindowId, what: everglass_windows::OnButton) {
+        use everglass_windows::OnButton;
+        let device_id = winit::event::DeviceId::dummy();
+        let press = |state| WindowEvent::MouseInput { device_id, state, button: MouseButton::Left };
+        let event = match what {
+            OnButton::At(x, y) => WindowEvent::CursorMoved { device_id, position: winit::dpi::PhysicalPosition::new(x.into(), y.into()) },
+            OnButton::Down => press(ElementState::Pressed),
+            OnButton::Up => press(ElementState::Released),
+            OnButton::Gone => WindowEvent::CursorLeft { device_id },
+        };
+        self.window_event(events, window, event);
+    }
+
     /// Files over a window on Wayland. Where they are comes with them, so no one has to ask for that.
     #[cfg(target_os = "linux")]
     fn held(&mut self, held: everglass_linux::Held) {
@@ -1036,6 +1069,8 @@ impl ApplicationHandler<Event> for Shell {
             }
             #[cfg(target_os = "linux")]
             Event::Held(held) => self.held(held),
+            #[cfg(target_os = "windows")]
+            Event::OnButton(window, what) => return self.on_button(events, window, what),
             Event::Opened(words) => {
                 self.tell(Input::Opened(words));
                 if let Some(o) = self.open.first_mut() {

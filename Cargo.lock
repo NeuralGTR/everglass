@@ -1489,6 +1489,7 @@ dependencies = [
 name = "everglass-windows"
 version = "0.2.0"
 dependencies = [
+ "raw-window-handle",
  "serde_json",
  "webview2-com",
  "wgpu",
