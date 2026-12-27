@@ -28,7 +28,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y aspell aspell-en
+          sudo apt-get update -qq && sudo apt-get install -y aspell aspell-en libwayland-client0
           echo EVERGLASS_HAS_DICTIONARY=1 >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Shared pictures
@@ -110,7 +110,8 @@ jobs:
           xvfb-run -a target/debug/asks
           xvfb-run -a target/debug/dialogs
           xvfb-run -a target/debug/links
-          cargo build -p gallery --bin windows --locked
+          cargo build -p gallery --bin windows --bin wayland --locked
+          .github/scripts/wayland.sh target/debug/wayland
           xvfb-run -a target/debug/windows
           MERGED=1 xvfb-run -a target/debug/windows
           cargo build -p bench --locked

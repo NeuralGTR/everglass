@@ -35,6 +35,7 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [x] Pressing a notification tells the app which one it was: `cx.notify_then`.
 - [x] Zoom of the whole window, `App::zoom`; pasting without style, deleting and reading aloud in menus; a menu for links, looking words up and teaching them to the dictionary; notifications without a sound, `cx.notify_as`; two presses, `on_double_press`.
 - [ ] Reading aloud and looking words up on Windows and Linux.
+- [x] Files dropped on Wayland.
 - [x] The program can end when its last window closes on Wayland, `cx.hide_or_quit`, and quitting from the Dock asks first.
 - [x] Web pages on Wayland, through a way for an app to choose X11 at its start, `App::prefers_x11`, with what that costs.
 - [ ] Less time of the graphics card and of the processor for each frame, [as measured](speed.md).

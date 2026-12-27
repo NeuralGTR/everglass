@@ -78,6 +78,9 @@ enum Event {
     /// The user asked their system for less motion, or for more again.
     #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "the others are asked when a window comes to the front"))]
     Still,
+    /// Files are held over a window, or were dropped on it.
+    #[cfg(target_os = "linux")]
+    Held(everglass_linux::Held),
 }
 
 impl From<AccessEvent> for Event {
@@ -204,8 +207,18 @@ fn start(
         everglass_macos::on_link(main, move |link| drop(to.send_event(Event::Opened(vec![link]))));
     }
     still::listen(&proxy);
+    #[cfg(target_os = "linux")]
+    let drops = {
+        let to = proxy.clone();
+        // No one is left to tell when the app is closing. Without it all else works.
+        everglass_linux::Drops::listen(events.owned_display_handle(), move |held| drop(to.send_event(Event::Held(held)))).ok().flatten()
+    };
     let mut shell = Shell {
         name: name.to_owned(),
+        #[cfg(target_os = "linux")]
+        drops,
+        #[cfg(target_os = "linux")]
+        over: None,
         // Its clock goes on from where it is.
         started: Instant::now().checked_sub(Duration::from_secs_f64(app.now())).unwrap_or_else(Instant::now),
         waiting: Some(app),
@@ -316,6 +329,12 @@ const PAGES: Duration = Duration::from_millis(10);
 
 struct Shell {
     name: String,
+    /// Files dropped on Wayland. It uses the connection of the windows.
+    #[cfg(target_os = "linux")]
+    drops: Option<everglass_linux::Drops>,
+    /// The window they are held over.
+    #[cfg(target_os = "linux")]
+    over: Option<WindowId>,
     /// The app, until its first window is open.
     waiting: Option<Box<dyn Drive>>,
     speller: spelling::Speller,
@@ -897,6 +916,28 @@ impl Shell {
         Mods { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key(), meta: m.super_key() }
     }
 
+    /// Files over a window on Wayland. Where they are comes with them, so no one has to ask for that.
+    #[cfg(target_os = "linux")]
+    fn held(&mut self, held: everglass_linux::Held) {
+        use everglass_linux::Held;
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let number = |w: &Window| match w.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Wayland(h)) => Some(h.surface.as_ptr() as usize),
+            _ => None,
+        };
+        let (Held::Over { surface, x, y } | Held::Dropped { surface, x, y, .. }) = held else {
+            let over = self.over.take().and_then(|id| self.open.iter().position(|o| o.window.id() == id));
+            return over.into_iter().for_each(|i| self.handle(i, Input::OverEnd));
+        };
+        let Some(i) = self.open.iter().position(|o| number(&o.window) == Some(surface)) else { return };
+        let o = &self.open[i];
+        let zoom = o.app.env().zoom;
+        let at = Some(Point::new(x / zoom, y / zoom));
+        self.over = matches!(held, Held::Over { .. }).then(|| o.window.id());
+        let input = if let Held::Dropped { files, .. } = held { Input::Drop { at, files } } else { Input::Over(at) };
+        self.handle(i, input);
+    }
+
     /// Hands the app something that isn't meant for one of its windows.
     fn tell(&mut self, input: Input) {
         if !self.open.is_empty() {
@@ -993,6 +1034,8 @@ impl ApplicationHandler<Event> for Shell {
                     o.come();
                 }
             }
+            #[cfg(target_os = "linux")]
+            Event::Held(held) => self.held(held),
             Event::Opened(words) => {
                 self.tell(Input::Opened(words));
                 if let Some(o) = self.open.first_mut() {
@@ -1009,6 +1052,12 @@ impl ApplicationHandler<Event> for Shell {
             }
         }
         self.follow(events);
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Before the windows go, however the app ended.
+        #[cfg(target_os = "linux")]
+        self.drops.take();
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {

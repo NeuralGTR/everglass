@@ -347,7 +347,7 @@ impl App for Browser {
 }
 ```
 
-It isn't done by itself, as it has a price for the whole app: on a screen with a scale such as 1.25 many desktops draw such windows smaller and make them larger, so all of it looks blurred. Where there is no XWayland the app gets a window of Wayland all the same, and `WebEvent::Failed` for its pages. CI opens a page this way, on a Wayland screen of its own.
+It isn't done by itself, as it has a price for the whole app: on a screen with a scale such as 1.25 many desktops draw such windows smaller and make them larger, so all of it looks blurred. Where there is no XWayland the app gets a window of Wayland all the same, and `WebEvent::Failed` for its pages. An app without such pages, or one whose pages are drawn by another program and shown with [`live_view`](live.md), needs none of this: it stays on Wayland, where text is sharp at any scale. CI opens a page this way, on a Wayland screen of its own.
 
 ## Agents, pictures and tests
 

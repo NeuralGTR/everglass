@@ -6,6 +6,7 @@
 - **Figures that are all as wide**, `even_figures`, for columns of numbers.
 - **Drawing in the place of the title bar** on Windows and Linux too, with `App::merged_title_bar`, which did nothing there before. Everglass draws the window's buttons; `Env::title_end` says what they cover, `Env::maximized` how the window is, and `App::window_buttons` has their names. See [the guide](docs/guide/windows.md#in-the-place-of-the-title-bar).
 - **A sidebar that shows the desktop** on macOS, with the system's own material: `App::shows_desktop`, `El::desktop_fill` and `Env::desktop`. See [the guide](docs/guide/desktop.md#a-sidebar-that-shows-the-desktop).
+- **Files dropped on Wayland** come to the app as on the other systems, with `on_drop` and `on_files_over`. Nothing has to be turned on.
 - **Everything larger**, `App::zoom`, as a browser does with its page, web pages in the app too. `Env::zoom` says how much. See [the guide](docs/guide/desktop.md#everything-larger).
 - **Notifications make the system's sound** on macOS and Windows; before, they were silent there. `cx.notify_as` with `Notice::quiet` shows one without. `Notice` has a new field, `quiet`.
 - **More for menus**: `Does::PastePlain`, `Does::Delete`, and on macOS `Does::Speak` and `Does::StopSpeaking`. Outside macOS Control+Shift+V in a field pastes only text now, no files or pictures.
