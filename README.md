@@ -162,7 +162,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS, Windows and X11: also tried in real windows by a program, on one screen, and on X11 without a window manager. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
 | A sidebar that shows the desktop, `desktop_fill` | macOS: what is drawn is tested without a window, with the processor and a graphics card; how it looks over a real desktop was not yet seen. Elsewhere, and where the user wants less transparency, it has its usual fill |
-| Drawing behind the title bar | macOS; Windows and Linux keep the system's |
+| Drawing in the place of the title bar | macOS, with the system's buttons. Windows and Linux: Everglass draws them, tested without a window; in a real one only compiled so far. The layouts of Windows 11 don't show on the button for maximizing, and on Linux the window has no shadow |
 | macOS | runs |
 | Windows, Linux | compiled and tested in CI; windows not yet tried by hand |
 | iOS, Android | compile checks only; never run on a phone, no packaging, no file pickers or notifications |

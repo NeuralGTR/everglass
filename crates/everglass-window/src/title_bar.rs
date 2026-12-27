@@ -1,7 +1,8 @@
-//! A window whose app draws behind its title bar. Only macOS has it so far; elsewhere the title bar stays.
+//! A window whose app draws behind its title bar, or in its place: macOS keeps its buttons, and on Windows and Linux
+//! Everglass draws them. Phones have no title bar.
 
 use kurbo::{Point, Size};
-use winit::window::{Window, WindowAttributes};
+use winit::window::{ResizeDirection, Window, WindowAttributes};
 
 #[cfg(target_os = "macos")]
 pub fn merge(attributes: WindowAttributes) -> WindowAttributes {
@@ -11,7 +12,42 @@ pub fn merge(attributes: WindowAttributes) -> WindowAttributes {
 
 #[cfg(not(target_os = "macos"))]
 pub fn merge(attributes: WindowAttributes) -> WindowAttributes {
-    attributes
+    // The shadow comes with a frame that is one pixel high, and Windows then animates and snaps it like any other.
+    #[cfg(target_os = "windows")]
+    let attributes = winit::platform::windows::WindowAttributesExtWindows::with_undecorated_shadow(attributes, true);
+    if OURS { attributes.with_decorations(false) } else { attributes }
+}
+
+/// Everglass draws the buttons, and the edges are its own too.
+pub const OURS: bool = cfg!(any(target_os = "windows", target_os = "linux"));
+
+/// What the buttons that Everglass draws cover at the end of the top edge. As tall as the taller title bars of Windows.
+pub fn end(window: &Window, grows: bool) -> Size {
+    if OURS && window.fullscreen().is_none() { Size::new(if grows { 138.0 } else { 92.0 }, 48.0) } else { Size::ZERO }
+}
+
+/// Which edge or corner is here, for making a window without a frame larger or smaller.
+pub fn edge(at: Point, size: Size) -> Option<ResizeDirection> {
+    use ResizeDirection::*;
+    /// So near is on it.
+    const NEAR: f64 = 5.0;
+    /// A corner is easier to find than a point.
+    const CORNER: f64 = 14.0;
+    let far = Point::new(size.width - at.x, size.height - at.y);
+    if at.x.min(at.y).min(far.x).min(far.y) >= NEAR {
+        return None;
+    }
+    let side = |near: f64, far: f64| (near < CORNER, far < CORNER);
+    Some(match (side(at.x, far.x), side(at.y, far.y)) {
+        ((true, _), (true, _)) => NorthWest,
+        ((_, true), (true, _)) => NorthEast,
+        ((true, _), (_, true)) => SouthWest,
+        ((_, true), (_, true)) => SouthEast,
+        ((true, _), _) => West,
+        ((_, true), _) => East,
+        (_, (true, _)) => North,
+        _ => South,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -59,4 +95,24 @@ pub fn center_buttons(_: &Window) {}
 pub fn room(window: &Window) -> Size {
     // In full screen they are away.
     if cfg!(target_os = "macos") && window.fullscreen().is_none() { Size::new(92.0, 52.0) } else { Size::ZERO }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_edges_are_thin_and_the_corners_are_easy_to_find() {
+        use ResizeDirection::*;
+        let at = |x: f64, y: f64| edge(Point::new(x, y), Size::new(400.0, 300.0));
+        assert_eq!(
+            [at(2.0, 150.0), at(398.0, 150.0), at(200.0, 2.0), at(200.0, 298.0)],
+            [Some(West), Some(East), Some(North), Some(South)]
+        );
+        assert_eq!(
+            [at(2.0, 10.0), at(390.0, 2.0), at(10.0, 298.0), at(398.0, 290.0)],
+            [Some(NorthWest), Some(NorthEast), Some(SouthWest), Some(SouthEast)]
+        );
+        assert_eq!([at(200.0, 150.0), at(6.0, 6.0), at(200.0, 20.0)], [None; 3], "a button in the corner can still be pressed");
+    }
 }

@@ -45,7 +45,7 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
-use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId, WindowLevel};
 
 use desktop::Desktop;
 use gpu::{Frame, Gpu};
@@ -288,7 +288,9 @@ struct Open {
     /// The scale it was drawn at.
     drawn_at: f64,
     pointer: Point,
-    cursor: Pointer,
+    cursor: CursorIcon,
+    /// The edge of a window without a frame that the pointer is on.
+    edge: Option<ResizeDirection>,
     last_click: Option<(Instant, Point, u8)>,
     touches: Touches,
     /// The main button went down as the other one, with Control on a Mac.
@@ -408,7 +410,8 @@ impl Open {
             shown: Vec::new(),
             drawn_at: 0.0,
             pointer: Point::ZERO,
-            cursor: Pointer::Arrow,
+            cursor: CursorIcon::Default,
+            edge: None,
             last_click: None,
             touches: Touches::default(),
             dropped: Vec::new(),
@@ -532,13 +535,17 @@ impl Open {
         let scale = self.window.scale_factor();
         let size = self.window.inner_size().to_logical::<f64>(scale);
         let dark = self.window.theme() == Some(winit::window::Theme::Dark);
-        let title_room = if self.app.merged_title_bar() { title_bar::room(&self.window) } else { Size::ZERO };
+        let merged = self.app.merged_title_bar();
+        let title_room = if merged { title_bar::room(&self.window) } else { Size::ZERO };
+        let title_end = if merged { title_bar::end(&self.window, self.like.resizable) } else { Size::ZERO };
         let env = Env {
             size: Size::new(size.width.max(1.0), size.height.max(1.0)),
             scale,
             zoom: 1.0,
             dark,
             title_room,
+            title_end,
+            maximized: self.window.is_maximized(),
             desktop: self.backdrop.is_some() && backdrop::allowed(),
             reduced_motion: still::still(),
             hides: self.window.is_visible().is_some(),
@@ -599,10 +606,10 @@ impl Open {
     /// Asks for a frame when there is something new to show. Gives when to look again.
     fn wake(&mut self) -> Option<Instant> {
         self.owed |= self.app.take_redraw();
-        let cursor = self.app.pointer();
+        let cursor = self.edge.map_or_else(|| icon(self.app.pointer()), CursorIcon::from);
         if cursor != self.cursor {
             self.cursor = cursor;
-            self.window.set_cursor(icon(cursor));
+            self.window.set_cursor(cursor);
         }
         let moving = self.app.animating() || self.touches.coasting();
         let unseen = self.covered || self.away;
@@ -630,6 +637,16 @@ impl Open {
             return self.gpu.as_mut().and_then(gpu::Gpu::rest);
         }
         None
+    }
+
+    /// Where the pointer is on the edge of a window that has no frame.
+    fn on_edge(&self) -> Option<ResizeDirection> {
+        let free = title_bar::OURS && self.app.merged_title_bar() && self.window.is_resizable();
+        if !free || self.window.is_maximized() || self.window.fullscreen().is_some() {
+            return None;
+        }
+        let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        title_bar::edge(self.pointer, Size::new(size.width, size.height))
     }
 
     fn clicks(&mut self) -> u8 {
@@ -1089,15 +1106,28 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f64>(scale);
                 o.pointer = Point::new(p.x, p.y);
+                o.edge = o.on_edge();
                 let to = Input::Move(o.pointer);
                 self.handle(i, to);
             }
-            WindowEvent::CursorLeft { .. } => self.handle(i, Input::Leave),
+            WindowEvent::CursorLeft { .. } => {
+                o.edge = None;
+                self.handle(i, Input::Leave);
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed {
                     o.webs.pressed();
                 }
                 let at = o.pointer;
+                if let Some(edge) = o.edge.filter(|_| state == ElementState::Pressed && button == MouseButton::Left) {
+                    let _ = o.window.drag_resize_window(edge);
+                    return;
+                }
+                let ours = title_bar::OURS && o.app.merged_title_bar();
+                if ours && state == ElementState::Pressed && button == MouseButton::Right && o.app.moves_window(at) && !o.app.has_menu(at) {
+                    // The system's menu for moving and closing it. X11 has none to ask for.
+                    return o.window.show_window_menu(LogicalPosition::new(at.x, at.y));
+                }
                 if state == ElementState::Pressed && button == MouseButton::Left && !mods.ctrl && o.app.moves_window(at) {
                     if o.clicks() == 2 {
                         o.window.set_maximized(!o.window.is_maximized());

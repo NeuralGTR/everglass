@@ -112,6 +112,7 @@ jobs:
           xvfb-run -a target/debug/links
           cargo build -p gallery --bin windows --locked
           xvfb-run -a target/debug/windows
+          MERGED=1 xvfb-run -a target/debug/windows
           cargo build -p bench --locked
           xvfb-run -a dbus-run-session -- .github/scripts/still.sh target/debug/bench
           cargo clippy -p gallery --features location --all-targets --locked -- -D warnings
@@ -127,6 +128,9 @@ jobs:
           EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds
       - if: runner.os != 'Linux'
         run: cargo run -p browser --bin pages --locked && cargo run -p browser --bin steer --locked && cargo run -p browser --bin through --locked && cargo run -p browser --bin reach --locked && cargo run -p browser --bin kept --locked && cargo run -p browser --bin extended --locked && cargo run -p browser --bin asks --locked && cargo run -p browser --bin dialogs --locked && cargo run -p browser --bin links --locked && cargo run -p gallery --bin windows --locked
+      - if: runner.os != 'Linux'
+        shell: bash
+        run: MERGED=1 target/debug/windows
       - if: runner.os != 'Linux'
         shell: bash
         run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench

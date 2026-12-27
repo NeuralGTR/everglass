@@ -111,3 +111,41 @@ assert_eq!(window.size.width, 900.0);
 - For a window as large as the screen, `at` and `size` are what it goes back to.
 - Wayland and phones don't tell where a window is, and choose the place themselves: `at` is `None`.
 - A test moves the window in front with `s.place(…)`. The step `set size 900x640` tells the app too, without a place.
+
+## In the place of the title bar
+
+With `App::merged_title_bar` the app draws up to the top edge of its windows. Leave free what the window's buttons cover, and say what moves the window:
+
+```rust
+use everglass::prelude::*;
+
+struct Mail;
+
+impl App for Mail {
+    type Msg = ();
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+    fn merged_title_bar(&self) -> bool {
+        true
+    }
+    fn view(&self, env: &Env) -> El<()> {
+        let (start, end) = (env.title_room, env.title_end);
+        let bar = row().key("bar").w_full().h(start.height.max(end.height).max(40.0) as f32).fixed().moves_window();
+        let bar = bar.child(row().w(start.width as f32).fixed()).child(text("Mail")).child(spacer());
+        col().w_full().child(bar.child(row().w(end.width as f32).fixed()))
+    }
+}
+
+let mut s = everglass::test(Mail);
+// As on Windows and Linux.
+s.set("buttons").unwrap();
+s.click("\"Maximize\"").unwrap();
+assert_eq!(s.asked(), [everglass::Does::Zoom]);
+```
+
+- On macOS the system's buttons lie over the start, and `env.title_room` says how much they cover.
+- On Windows and Linux the system draws no title bar then. Everglass draws the buttons at the end, over everything else, and `env.title_end` says how much they cover. Screen readers and agents find them like any other button. `App::window_buttons` has their names in another language.
+- Moving the window is the system's own, so it snaps to the edges of the screen as other windows do. Two presses make it as large as the screen, or bring it back. The edges and corners change its size, and the other mouse button opens the system's menu for the window, but not on X11. A `context_menu` of your own comes first.
+- In full screen there are no buttons, and both sizes are zero.
+- Where Everglass draws the menu bar too, that is the title bar: it moves the window and has the buttons, and `env.title_end` is zero.
+- Resting on the button for maximizing doesn't show the layouts of Windows 11. The keys for them work.
+- On Linux such a window has no shadow and no frame.

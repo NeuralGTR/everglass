@@ -1,4 +1,5 @@
-//! Opens real windows at places of its own, steers them, and says whether they are where they should be.
+//! Opens real windows at places of its own, steers them, and says whether they are where they should be. With MERGED=1 in the
+//! environment they draw in the place of their title bars.
 
 use everglass::prelude::*;
 use everglass::{Place, Point, Size};
@@ -6,6 +7,7 @@ use everglass::{Place, Point, Size};
 #[derive(Default)]
 struct Windows {
     told: Vec<(String, Place)>,
+    merged: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +63,9 @@ impl App for Windows {
     fn came_back(&self) -> Option<Msg> {
         Some(Msg::Back)
     }
+    fn merged_title_bar(&self) -> bool {
+        self.merged
+    }
     fn first_window(&self) -> Window {
         wanted()[0].clone()
     }
@@ -70,6 +75,8 @@ impl App for Windows {
         vec![wanted()[1].clone(), far]
     }
     fn view(&self, env: &Env) -> El<Msg> {
+        // Either the system has its buttons at the start, or Everglass draws them at the end.
+        assert_eq!(env.title_room != Size::ZERO || env.title_end != Size::ZERO, self.merged, "{env:?}");
         col().p(20.0).child(text(format!("{:?}", env.window)))
     }
 }
@@ -94,5 +101,5 @@ impl Windows {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    everglass::run("Windows", Windows::default())
+    everglass::run("Windows", Windows { merged: std::env::var_os("MERGED").is_some(), ..Windows::default() })
 }

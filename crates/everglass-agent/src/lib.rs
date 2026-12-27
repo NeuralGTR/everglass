@@ -1213,6 +1213,8 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
             "touch" => env.touch = on,
             "hides" => env.hides = on,
             "desktop" => env.desktop = on,
+            "buttons" => env.title_end = if on { Size::new(138.0, 48.0) / env.zoom } else { Size::ZERO },
+            "maximized" => env.maximized = on,
             "pseudo" => env.pseudo = on,
             "rtl" => env.right_to_left = on,
             "still" => env.reduced_motion = on,

@@ -339,6 +339,26 @@ impl Default for TextMenu {
     }
 }
 
+/// What the buttons of a window are called where Everglass draws them, for another language. See
+/// [`App::merged_title_bar`](crate::App::merged_title_bar).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowButtons {
+    /// For making the window small, into the task bar.
+    pub minimize: String,
+    /// For making it as large as the screen.
+    pub maximize: String,
+    /// For making it as large as it was before.
+    pub restore: String,
+    /// For closing it.
+    pub close: String,
+}
+
+impl Default for WindowButtons {
+    fn default() -> Self {
+        Self { minimize: "Minimize".into(), maximize: "Maximize".into(), restore: "Restore".into(), close: "Close window".into() }
+    }
+}
+
 /// What to ask the user for in the system's file window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileAsk {

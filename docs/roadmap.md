@@ -22,6 +22,8 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [ ] **The buttons and popups of extensions**.
 - [ ] **The boxes of a web page**, `alert`, `confirm` and `prompt`, shown by the app.
 - [x] **`hover_color`** and **`group_hover_color`**, the colour of texts and icons while the pointer is over them, beside `hover_fill`; figures of one width, `even_figures`.
+- [x] **Drawing in the place of the title bar** on Windows and Linux.
+- [ ] The layouts of Windows 11 on its button for maximizing, and a shadow for such windows on Linux.
 - [x] **A sidebar that shows the desktop** on macOS, in the system's own material, `desktop_fill`.
 - [ ] The same on Windows, with Mica.
 - [x] Scrolling something to the middle, gliding if wanted, `cx.reveal_as`; text that takes the whole width once it wraps, `wrap_wide`; cells that light up with their row, `group_hover_fill`.

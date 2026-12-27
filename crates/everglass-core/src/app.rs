@@ -9,7 +9,7 @@ use kurbo::Size;
 use crate::el::El;
 use crate::image::Image;
 use crate::input::{Key, Mods};
-use crate::menu::{AppMenu, Does, FileAsk, Menu, Place, TextMenu, Tray, Window};
+use crate::menu::{AppMenu, Does, FileAsk, Menu, Place, TextMenu, Tray, Window, WindowButtons};
 use crate::text::TextEngine;
 use crate::theme::Theme;
 
@@ -110,6 +110,10 @@ pub trait App: Sized + 'static {
     fn text_menu(&self, _env: &Env) -> TextMenu {
         TextMenu::default()
     }
+    /// What the window's buttons are called, where Everglass draws them.
+    fn window_buttons(&self, _env: &Env) -> WindowButtons {
+        WindowButtons::default()
+    }
     /// The windows that are open besides the first. [`view`](Self::view) draws each: [`Env::window`] says which.
     fn windows(&self) -> Vec<Window> {
         Vec::new()
@@ -134,9 +138,10 @@ pub trait App: Sized + 'static {
     fn zoom(&self) -> f64 {
         1.0
     }
-    /// Draw up to the top edge of the window, behind the system's buttons, instead of below a title bar. macOS only so
-    /// far; [`Env::title_room`] says how much to leave free. Mark what drags the window with
-    /// [`El::moves_window`](crate::El::moves_window).
+    /// Draw up to the top edge of the window instead of below a title bar. On macOS the system's buttons lie over the start of
+    /// the top edge, and [`Env::title_room`] says how much to leave free there. On Windows and Linux Everglass draws the
+    /// window's buttons over its end, and [`Env::title_end`] says how much. Mark what drags the window with
+    /// [`El::moves_window`](crate::El::moves_window): two presses on it make the window as large as the screen.
     fn merged_title_bar(&self) -> bool {
         false
     }
@@ -187,7 +192,7 @@ pub struct Env {
     pub size: Size,
     /// Physical pixels in a logical one.
     pub scale: f64,
-    /// How many times larger everything is, from [`App::zoom`]. `size`, `scale` and `title_room` count with it.
+    /// How many times larger everything is, from [`App::zoom`]. `size`, `scale`, `title_room` and `title_end` count with it.
     pub zoom: f64,
     /// Whether the system is dark. What the app looks like is its own choice: see [`Env::theme`].
     pub dark: bool,
@@ -212,6 +217,11 @@ pub struct Env {
     /// What the window's own buttons cover at the start of the top edge: how wide and how tall. Nothing unless
     /// [`App::merged_title_bar`] is on and the system has it.
     pub title_room: Size,
+    /// What the window's buttons cover at the end of the top edge, where Everglass draws them: on Windows and Linux with
+    /// [`App::merged_title_bar`]. Nothing in full screen, and nothing when the menu bar is above the view and has them.
+    pub title_end: Size,
+    /// The window is as large as the screen allows.
+    pub maximized: bool,
     /// The desktop is seen through what has a [`desktop_fill`](crate::El::desktop_fill). It isn't where the system has no such
     /// windows, the user asked for less transparency, or [`App::shows_desktop`] is off.
     pub desktop: bool,
@@ -235,6 +245,8 @@ impl Default for Env {
             menu_bar: false,
             hides: true,
             title_room: Size::ZERO,
+            title_end: Size::ZERO,
+            maximized: false,
             desktop: false,
         }
     }
@@ -248,7 +260,14 @@ impl Env {
     /// The same with everything so many times larger than usual.
     pub(crate) fn zoomed(&self, zoom: f64) -> Self {
         let by = zoom / self.zoom;
-        Self { size: self.size / by, scale: self.scale * by, title_room: self.title_room / by, zoom, ..self.clone() }
+        Self {
+            size: self.size / by,
+            scale: self.scale * by,
+            title_room: self.title_room / by,
+            title_end: self.title_end / by,
+            zoom,
+            ..self.clone()
+        }
     }
     /// Whether there is as much room as on a phone, a tablet or a computer.
     pub fn class(&self) -> SizeClass {

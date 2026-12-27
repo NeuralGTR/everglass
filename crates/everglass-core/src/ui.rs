@@ -5,12 +5,13 @@
 use std::sync::OnceLock;
 
 use accesskit::Role;
+use kurbo::Size;
 use peniko::Color;
 
 use crate::app::Env;
 use crate::el::{Act, Align, El, Enter, Icon, Justify, Phase, Pointer, Side, col, icon, row, spacer, stack, text};
 use crate::input::Key;
-use crate::menu::{Item, Menu};
+use crate::menu::{Does, Item, Menu, WindowButtons};
 use crate::motion::Spring;
 use crate::theme::{Theme, over};
 
@@ -520,6 +521,36 @@ pub(crate) fn menu_bar<M: Clone + 'static>(t: &Theme, menus: Vec<Menu<M>>) -> El
             .child(text(title).font_size(13.0))
     });
     row().key("menu-bar").role(Role::MenuBar).fixed().h(BAR).px(6.0).gap(2.0).fill(t.surface).children(each).child(spacer())
+}
+
+/// The buttons of a window whose title bar the system doesn't draw. They lie over everything, also over a dialog, and a press
+/// on one leaves the keyboard where it is.
+pub(crate) fn window_buttons<M: 'static>(env: &Env, words: &WindowButtons, grows: bool, room: Size) -> El<M> {
+    static SIGNS: OnceLock<[Icon; 4]> = OnceLock::new();
+    let [small, large, back, close] = SIGNS.get_or_init(|| {
+        let paths = ["M7 12 H17", "M7 7 H17 V17 H7 Z", "M7 9.5 H14.5 V17 H7 Z M9.5 9.5 V7 H17 V14.5 H14.5", "M7 7 L17 17 M17 7 L7 17"];
+        paths.map(|p| Icon::lines(p, 24.0, 1.3).expect("a path of ours"))
+    });
+    let t = &env.theme;
+    let zoom = env.zoom as f32;
+    let all = 2 + usize::from(grows);
+    let one = (room.width / all as f64) as f32;
+    let button = |key: &str, sign: &Icon, label: &str, what: Does| {
+        let mut b = row().key(key).w(one).h(room.height as f32).fixed().center().role(Role::Button).label(label).focusable(false);
+        b.act = Some(Act::Does(what));
+        b.beside = true;
+        b.color(t.text).child(icon(sign, 24.0 / zoom))
+    };
+    let middle = if env.maximized { (back, &words.restore) } else { (large, &words.maximize) };
+    let red = Color::from_rgb8(196, 43, 28);
+    row()
+        .key("window-buttons")
+        .layer()
+        .absolute(Some(0.0), Some(0.0), None, Some(0.0))
+        .justify(Justify::End)
+        .child(button("window-minimize", small, &words.minimize, Does::Minimize).hover_fill(quiet(t)))
+        .maybe(grows.then(|| button("window-maximize", middle.0, middle.1, Does::Zoom).hover_fill(quiet(t))))
+        .child(button("window-close", close, &words.close, Does::CloseWindow).hover_fill(red).hover_color(Color::WHITE))
 }
 
 fn menu_of<M: Clone + 'static>(t: &Theme, m: &Menu<M>) -> El<M> {

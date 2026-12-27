@@ -393,6 +393,8 @@ pub trait Drive {
     fn carrying(&self) -> Option<(u64, Option<u64>)>;
     /// Whether pressing here and moving drags the window.
     fn moves_window(&mut self, at: Point) -> bool;
+    /// Whether something here has a menu of its own for the other mouse button.
+    fn has_menu(&mut self, at: Point) -> bool;
     /// Whether the app draws behind the window's title bar.
     fn merged_title_bar(&self) -> bool;
     /// What [`App::shows_desktop`] says.
@@ -618,7 +620,8 @@ impl<A: App> Runtime<A> {
             return false;
         }
         let new = self.plain.zoomed(zoom);
-        (self.env.size, self.env.scale, self.env.title_room, self.env.zoom) = (new.size, new.scale, new.title_room, zoom);
+        (self.env.size, self.env.scale, self.env.zoom) = (new.size, new.scale, zoom);
+        (self.env.title_room, self.env.title_end) = (new.title_room, new.title_end);
         // The pointer is where it was on the screen, over something else.
         self.pointer = self.pointer.map(|p| (p.to_vec2() * (was / zoom)).to_point());
         self.close_popups();
@@ -1086,23 +1089,53 @@ impl<A: App> Runtime<A> {
         crate::el::KNOWN.set(crate::el::Known::new(at, nested));
     }
 
-    /// What the app shows, below its menu bar when it draws that itself.
+    /// What the app shows, with the window's buttons over it where the system draws none.
     fn root(&self) -> El<A::Msg> {
         let shared = self.shared.borrow();
+        if !shared.app.merged_title_bar() {
+            return self.below_menus(&shared.app);
+        }
+        // They are there or not, but the view stays in the same place among the elements.
+        let view = self.below_menus(&shared.app).h(self.env.size.height as f32).w_full().fixed();
+        let view = crate::el::col().w_full().h_full().align(crate::el::Align::Stretch).child(view);
+        let mut room = self.env.title_end;
+        if room == Size::ZERO {
+            return view;
+        }
+        if self.has_bar(&shared.app) {
+            room.height = f64::from(crate::ui::BAR);
+        }
+        let key = &self.env.window;
+        let window =
+            if key.is_empty() { Some(shared.app.first_window()) } else { shared.app.windows().into_iter().find(|w| w.key == *key) };
+        let grows = window.is_none_or(|w| w.resizable);
+        view.child(crate::ui::window_buttons(&self.env, &shared.app.window_buttons(&self.env), grows, room))
+    }
+
+    /// Whether the menu bar is drawn above the view now.
+    fn has_bar(&self, app: &A) -> bool {
         let ours = self.env.menu_bar && self.env.window.is_empty();
-        let menus = if ours { all_menus(&shared.app, "") } else { Vec::new() };
+        ours && (self.bar_shown || !app.menu_bar_waits()) && !all_menus(app, "").is_empty()
+    }
+
+    /// The view, below its menu bar when Everglass draws that.
+    fn below_menus(&self, app: &A) -> El<A::Msg> {
+        let ours = self.env.menu_bar && self.env.window.is_empty();
+        let menus = if ours { all_menus(app, "") } else { Vec::new() };
         if menus.is_empty() {
-            return shared.app.view(&self.env);
+            return app.view(&self.env);
         }
         let mut below = self.env.clone();
         // Away or not, the view stays in the same place among the elements, and so keeps what was typed and scrolled.
-        let bar = if self.bar_shown || !shared.app.menu_bar_waits() {
+        let bar = if self.has_bar(app) {
             below.size.height = (below.size.height - f64::from(crate::ui::BAR)).max(1.0);
-            crate::ui::menu_bar(&self.env.theme, menus)
+            // It is the title bar then.
+            below.title_end = Size::ZERO;
+            crate::ui::menu_bar(&self.env.theme, menus).when(app.merged_title_bar(), El::moves_window)
         } else {
             crate::el::row().fixed()
         };
-        let view = shared.app.view(&below).h(below.size.height as f32).w_full().fixed();
+        let view = app.view(&below).h(below.size.height as f32).w_full().fixed();
         crate::el::col().align(crate::el::Align::Stretch).child(bar).child(view)
     }
 
@@ -2190,12 +2223,12 @@ impl<A: App> Runtime<A> {
         if self.nodes[i].disabled {
             return;
         }
+        if let Some(act) = self.nodes[i].el.act {
+            return self.act(act);
+        }
         if let Some(owner) = self.up(i, |n| n.el.beside).and_then(|b| self.nodes[b].parent).map(|o| self.nodes[o].id) {
             self.hush(owner, true);
             return self.nodes[i].el.press.clone().into_iter().for_each(|m| self.send(m));
-        }
-        if let Some(act) = self.nodes[i].el.act {
-            return self.act(act);
         }
         let id = self.nodes[i].id;
         if self.nodes[i].el.popup.as_ref().is_some_and(|p| !p.context) {
@@ -3619,6 +3652,10 @@ impl<A: App> Drive for Runtime<A> {
         let Some(i) = self.hit(at) else { return false };
         let first = self.up(i, |n| n.el.moves_window || pressable(n) || matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }));
         first.is_some_and(|i| self.nodes[i].el.moves_window)
+    }
+    fn has_menu(&mut self, at: Point) -> bool {
+        self.refresh();
+        self.hit(at).is_some_and(|i| self.up(i, |n| n.el.popup.as_ref().is_some_and(|p| p.context)).is_some())
     }
     fn prefers_x11(&self) -> bool {
         self.shared.borrow().app.prefers_x11()
