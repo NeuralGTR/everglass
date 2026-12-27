@@ -40,6 +40,21 @@ impl Tip {
     }
 }
 
+/// What the menu of a text was opened on.
+#[derive(Default)]
+pub(crate) struct MenuFor {
+    /// A link, with its address.
+    link: Option<(u64, String)>,
+    /// What was selected, in one line.
+    words: Option<String>,
+}
+
+/// A text without its line breaks, when there is anything in it.
+fn one_line(text: &str) -> Option<String> {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!words.is_empty()).then_some(words)
+}
+
 impl<A: App> Runtime<A> {
     /// Adds the popup and tooltip an element has open to its children.
     pub(crate) fn add_popup(&mut self, id: u64, el: &El<A::Msg>, children: &mut Vec<El<A::Msg>>) {
@@ -199,22 +214,35 @@ impl<A: App> Runtime<A> {
             line
         };
         let instead = self.instead(id);
+        let wrong = self.misspelled_word(id).is_some();
+        let link = self.menu_for.link.is_some();
+        // What isn't written or selected in has nothing but its links.
+        let text = !matches!(el.kind, Kind::Text(_)) || some;
+        let look = self.menu_for.words.as_ref().filter(|_| cfg!(target_os = "macos")).map(|t| {
+            let short: String = t.chars().take(30).collect();
+            words.look_up.replace("{text}", &short)
+        });
         crate::ui::menu(&self.env.theme)
             .layer()
             .key("text-menu")
             .min_w(140.0)
             .children(instead.iter().enumerate().map(|(n, word)| line(Act::Instead(n), word, true)))
-            .maybe((!instead.is_empty()).then(|| crate::ui::divider(&self.env.theme)))
+            .maybe(wrong.then(|| line(Act::Learn, &words.learn, true)))
+            .maybe(wrong.then(|| crate::ui::divider(&self.env.theme)))
+            .maybe(look.map(|name| line(Act::LookUp, &name, true)))
+            .maybe(link.then(|| line(Act::OpenLink, &words.open_link, true)))
+            .maybe(link.then(|| line(Act::CopyLink, &words.copy_link, true)))
             .maybe((writes && !secret).then(|| line(Act::Cut, &words.cut, some)))
-            .maybe((!secret).then(|| line(Act::Copy, &words.copy, some)))
+            .maybe((!secret && text).then(|| line(Act::Copy, &words.copy, some)))
             .maybe((writes || el.on_text.is_some()).then(|| line(Act::Paste, &words.paste, true)))
-            .child(line(Act::All, &words.all, true))
+            .maybe((text || !link).then(|| line(Act::All, &words.all, true)))
     }
 
     /// Opens it on the text at a place, with the word there selected when nothing was.
     pub(crate) fn text_menu_at(&mut self, at: Point) {
         self.refresh();
         let Some(hit) = self.hit(at) else { return };
+        self.menu_for = MenuFor { link: self.web_link_at(at), words: None };
         let field = |n: &Node<A::Msg>| matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }) && !n.disabled;
         let i = match () {
             () if field(&self.nodes[hit]) => {
@@ -229,6 +257,8 @@ impl<A: App> Runtime<A> {
                 }
                 hit
             }
+            // A link is pressed as a whole, so no word of it gets selected.
+            () if self.menu_for.link.is_some() => hit,
             () if self.selectable(hit) => {
                 if self.selection_in(hit).is_none_or(|s| s.is_collapsed()) {
                     self.start_selecting(at, 2);
@@ -242,8 +272,45 @@ impl<A: App> Runtime<A> {
             },
         };
         self.redraw = true;
+        self.menu_for.words = self.to_look_up(i);
         self.ask_instead(i);
         self.toggle_popup(self.nodes[i].id, Some(at));
+    }
+
+    /// The link here and its address. One that isn't the web's says nothing outside of the app.
+    fn web_link_at(&self, at: Point) -> Option<(u64, String)> {
+        let (i, link) = self.link(self.link_at(at)?)?;
+        let web = ["https://", "http://"].iter().any(|s| link.url.starts_with(s));
+        (web && self.up(i, |n| n.disabled).is_none()).then(|| (link.id, link.url.clone()))
+    }
+
+    /// The selected words in one line, for the system's dictionary. Nothing secret.
+    fn to_look_up(&self, i: usize) -> Option<String> {
+        let id = self.nodes[i].id;
+        let text = match &self.nodes[i].el.kind {
+            _ if self.nodes[i].secret => return None,
+            Kind::Input { value, .. } => value[self.states.get(&id)?.edit.range(value)].to_owned(),
+            Kind::Code { value, .. } => value.get(self.states.get(&id)?.code.range())?.to_owned(),
+            _ => self.selected_text(),
+        };
+        one_line(&text)
+    }
+
+    /// What [`Does::Speak`](crate::Does::Speak) reads: the selected text, or else all of the field. Nothing secret.
+    pub(crate) fn to_speak(&self) -> Option<String> {
+        if self.selected.is_some() {
+            return Some(self.selected_text()).filter(|t| !t.trim().is_empty());
+        }
+        let id = self.focused?;
+        let n = &self.nodes[self.index(id)?];
+        let (value, r) = match &n.el.kind {
+            _ if n.secret => return None,
+            Kind::Input { value, .. } => (value.as_str(), self.states.get(&id)?.edit.range(value)),
+            Kind::Code { value, .. } => (&**value, self.states.get(&id)?.code.range()),
+            _ => return None,
+        };
+        let text = if r.is_empty() { value } else { value.get(r)? };
+        (!text.trim().is_empty()).then(|| text.to_owned())
     }
 
     pub(crate) fn act(&mut self, act: Act) {
@@ -256,6 +323,14 @@ impl<A: App> Runtime<A> {
                 return self.effect(Effect::Copy(words));
             }
             Act::All if self.selected.is_some() => return self.select_all(None),
+            Act::OpenLink => {
+                return self.menu_for.link.take().into_iter().for_each(|(id, _)| self.follow_link(id));
+            }
+            Act::CopyLink => {
+                return self.menu_for.link.take().into_iter().for_each(|(_, url)| self.effect(Effect::Copy(url)));
+            }
+            Act::Learn => return self.learn_word(),
+            Act::LookUp => return self.menu_for.words.take().into_iter().for_each(|w| self.effect(Effect::LookUp(w))),
             Act::Cut => "primary+x",
             Act::Copy => "primary+c",
             Act::Paste => "primary+v",

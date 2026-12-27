@@ -2,6 +2,11 @@
 
 ## Not yet published
 
+- **Everything larger**, `App::zoom`, as a browser does with its page, web pages in the app too. `Env::zoom` says how much. See [the guide](docs/guide/desktop.md#everything-larger).
+- **Notifications make the system's sound** on macOS and Windows; before, they were silent there. `cx.notify_as` with `Notice::quiet` shows one without. `Notice` has a new field, `quiet`.
+- **More for menus**: `Does::PastePlain`, `Does::Delete`, and on macOS `Does::Speak` and `Does::StopSpeaking`. Outside macOS Control+Shift+V in a field pastes only text now, no files or pictures.
+- **More in the menu of a text**: opening and copying a link, teaching a misspelled word to the dictionary, and on macOS looking up the selected words. `TextMenu` has a word for each.
+- **Two presses close after each other**, `on_double_press`, and the step `double-click`.
 - **The picture of another program**, `live_view`, with the mouse, the keyboard and input methods going back to it. It comes as plain pixels from any thread, through a pipe, or, with the feature `shared`, from memory that both programs and the graphics card share. `Input::Preedit` now also says what is selected. The step `click-at` presses a place in it. See [the guide](docs/guide/live.md).
 - **Web pages in a window**, `web`, with the feature `web`, on macOS, Windows and Linux with X11. A page may only do what the app allows. The app can run a script in it, take its picture, press and type, find words, and go on with a page no one sees. See [the guide](docs/guide/web.md).
 - **Why a page can't be reached**, `WebEvent::Unreachable`, and `WebEvent::Gone` when its process ends. **Whose page is seen**, `WebEvent::Arrived`, also when it never ends loading. Frames in a page are asked about apart, with `WebAsk::Frame`: an app that allowed them with `WebAsk::Go` has to allow that too.

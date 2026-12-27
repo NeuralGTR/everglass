@@ -223,6 +223,8 @@ pub struct NodeInfo {
     pub pressable: bool,
     /// Whether the middle mouse button does something on it.
     pub middle: bool,
+    /// Whether two presses close after each other do something of their own on it.
+    pub double: bool,
     /// Something was typed that the app is told when Enter is pressed or the keyboard leaves.
     pub unfinished: bool,
     /// It isn't seen until the pointer or the keyboard comes near.
@@ -344,6 +346,10 @@ pub trait Drive {
     fn take_shown(&mut self, window: &str) -> Option<bool>;
     /// What the menus asked of the window in front or of the app as a whole, once.
     fn take_does(&mut self) -> Vec<Does>;
+    /// What the menus asked to read aloud, once. None ends what is being read.
+    fn take_said(&mut self) -> Vec<Option<String>>;
+    /// Words to show in the system's dictionary, once.
+    fn take_looked_up(&mut self) -> Vec<String>;
     /// What the mouse pointer should look like.
     fn pointer(&mut self) -> Pointer;
     /// Notifications to show, once.
@@ -461,6 +467,8 @@ pub struct Runtime<A: App> {
     /// The version of the app this window shows.
     version: u64,
     pub(crate) env: Env,
+    /// The same without the zoom.
+    plain: Env,
     pub(crate) nodes: Vec<Node<A::Msg>>,
     ids: HashMap<u64, usize>,
     pub(crate) states: HashMap<u64, State>,
@@ -509,6 +517,12 @@ pub struct Runtime<A: App> {
     want_select: Vec<(String, std::ops::Range<usize>)>,
     /// What keys do in the web view the keyboard is on.
     pub(crate) web_edits: Vec<(u64, crate::WebDo)>,
+    /// What the menu of a text was opened on.
+    pub(crate) menu_for: crate::popup::MenuFor,
+    /// What the second of two presses went down on.
+    double: Option<u64>,
+    /// What is pasted next is only text.
+    plain_paste: bool,
     /// What files are held over.
     over: Option<u64>,
     /// The menus and dialogs that are open, and where the keyboard was before each.
@@ -589,13 +603,37 @@ impl<A: App> Runtime<A> {
         }
     }
 
-    fn window(shared: Rc<RefCell<Shared<A>>>, mut env: Env, now: f64) -> Self {
+    /// How large the app shows everything. What isn't a size is as usual.
+    fn zoom(app: &A) -> f64 {
+        let zoom = app.zoom();
+        if zoom.is_finite() { zoom.clamp(0.5, 3.0) } else { 1.0 }
+    }
+
+    /// Shows everything as large as the app wants it now. True when that is another size.
+    fn settle_zoom(&mut self) -> bool {
+        let (was, zoom) = (self.env.zoom, Self::zoom(&self.shared.borrow().app));
+        if was == zoom {
+            return false;
+        }
+        let new = self.plain.zoomed(zoom);
+        (self.env.size, self.env.scale, self.env.title_room, self.env.zoom) = (new.size, new.scale, new.title_room, zoom);
+        // The pointer is where it was on the screen, over something else.
+        self.pointer = self.pointer.map(|p| (p.to_vec2() * (was / zoom)).to_point());
+        self.close_popups();
+        self.jump = true;
+        true
+    }
+
+    fn window(shared: Rc<RefCell<Shared<A>>>, env: Env, now: f64) -> Self {
+        let plain = env.zoomed(1.0);
+        let mut env = env.zoomed(Self::zoom(&shared.borrow().app));
         Self::settle_language(&shared.borrow().app, &mut env);
         env.theme = shared.borrow().app.theme(env.dark);
         Self {
             shared,
             version: 0,
             env,
+            plain,
             nodes: Vec::new(),
             ids: HashMap::default(),
             states: HashMap::default(),
@@ -631,6 +669,9 @@ impl<A: App> Runtime<A> {
             want_insert: Vec::new(),
             want_select: Vec::new(),
             web_edits: Vec::new(),
+            menu_for: Default::default(),
+            double: None,
+            plain_paste: false,
             over: None,
             fronts: Vec::new(),
             loose: Vec::new(),
@@ -775,11 +816,13 @@ impl<A: App> Runtime<A> {
                 continue;
             }
             if version != self.version {
-                let app = &self.shared.borrow().app;
                 let was = (self.env.theme, self.env.language.clone());
-                Self::settle_language(app, &mut self.env);
-                self.env.theme = app.theme(self.env.dark);
+                let shared = self.shared.borrow();
+                Self::settle_language(&shared.app, &mut self.env);
+                self.env.theme = shared.app.theme(self.env.dark);
+                drop(shared);
                 self.changed |= was != (self.env.theme, self.env.language.clone());
+                self.changed |= self.settle_zoom();
             }
             self.take_wants();
             self.rebuild(version);
@@ -2286,6 +2329,11 @@ impl<A: App> Runtime<A> {
             }
             return self.live_key(i, key, mods);
         }
+        if self.editor().or(self.field()).is_some()
+            && Does::PastePlain.keys().and_then(Key::parse).is_some_and(|k| k == (key.clone(), mods))
+        {
+            return self.do_to_text(Does::PastePlain);
+        }
         if let Some(i) = self.editor()
             && self.key_in_code(i, &key, mods)
         {
@@ -2436,6 +2484,7 @@ impl<A: App> Runtime<A> {
             self.selected = None;
         }
         self.link_down = None;
+        self.double = None;
         self.put_back();
         if self.inspect {
             self.inspected(at);
@@ -2459,6 +2508,10 @@ impl<A: App> Runtime<A> {
         let target = target.filter(|i| !self.nodes[*i].disabled);
         let typist = target.is_some_and(|i| self.nodes[i].el.on_text.is_some() && self.nodes[i].el.on_drag.is_none());
         self.pressed = target.map(|i| self.nodes[i].id);
+        // A button in it is pressed for itself, however often.
+        let double =
+            hit.filter(|_| clicks == 2).and_then(|i| self.up(i, |n| n.el.double.is_some() || pressable(n) || n.popup_of.is_some()));
+        self.double = double.filter(|i| self.nodes[*i].el.double.is_some() && !self.nodes[*i].disabled).map(|i| self.nodes[i].id);
         // The rows of something that has the keyboard for all of them give it that.
         // What a field suggests is pressed without leaving the field.
         let beside = hit.is_some_and(|i| self.up(i, |n| n.el.beside).is_some());
@@ -3007,7 +3060,10 @@ impl<A: App> Drive for Runtime<A> {
     fn env(&self) -> &Env {
         &self.env
     }
-    fn set_env(&mut self, mut env: Env) {
+    fn set_env(&mut self, env: Env) {
+        self.plain = env.zoomed(1.0);
+        let zoom = Self::zoom(&self.shared.borrow().app);
+        let mut env = if env.zoom == zoom { env } else { self.plain.zoomed(zoom) };
         env.theme = self.shared.borrow().app.theme(env.dark);
         Self::settle_language(&self.shared.borrow().app, &mut env);
         if env != self.env {
@@ -3317,12 +3373,18 @@ impl<A: App> Drive for Runtime<A> {
         self.take_effects(|e| if let Effect::CopyImage(i) = e { Ok(i) } else { Err(e) }).pop()
     }
     fn take_paste_request(&mut self) -> bool {
-        !self.take_effects(|e| if e == Effect::Paste { Ok(()) } else { Err(e) }).is_empty()
+        let asked = self.take_effects(|e| match e {
+            Effect::Paste => Ok(false),
+            Effect::PastePlain => Ok(true),
+            e => Err(e),
+        });
+        self.plain_paste = asked.last() == Some(&true);
+        !asked.is_empty()
     }
 
     fn takes_things(&mut self) -> bool {
         self.refresh();
-        self.paster().is_some()
+        !std::mem::take(&mut self.plain_paste) && self.paster().is_some()
     }
 
     fn set_spelling(&mut self, on: bool) {
@@ -3434,6 +3496,14 @@ impl<A: App> Drive for Runtime<A> {
 
     fn take_shown(&mut self, window: &str) -> Option<bool> {
         self.take_effects(|e| if let Effect::Show(key, yes) = &e { if key == window { Ok(*yes) } else { Err(e) } } else { Err(e) }).pop()
+    }
+
+    fn take_said(&mut self) -> Vec<Option<String>> {
+        self.take_effects(|e| if let Effect::Say(s) = e { Ok(s) } else { Err(e) })
+    }
+
+    fn take_looked_up(&mut self) -> Vec<String> {
+        self.take_effects(|e| if let Effect::LookUp(s) = e { Ok(s) } else { Err(e) })
     }
 
     fn take_does(&mut self) -> Vec<Does> {
@@ -3656,7 +3726,10 @@ impl<A: App> Runtime<A> {
                 let pressed = self.pressed.take();
                 self.hover = self.hit(at).map(|i| self.nodes[i].id);
                 self.redraw = true;
-                if let Some(i) = pressed.filter(|id| self.hover_within(*id)).and_then(|id| self.index(id)) {
+                let double = self.double.take().filter(|id| self.hover_within(*id)).and_then(|id| self.index(id));
+                if let Some(m) = double.and_then(|i| self.nodes[i].el.double.clone()) {
+                    self.send(m);
+                } else if let Some(i) = pressed.filter(|id| self.hover_within(*id)).and_then(|id| self.index(id)) {
                     self.press_with(i, self.down_mods);
                 }
                 self.refresh();
@@ -3789,12 +3862,44 @@ impl<A: App> Runtime<A> {
         match what {
             _ if !enabled => {}
             Chosen::Message(m) => self.send(m),
+            Chosen::Does(d @ (Does::PastePlain | Does::Delete | Does::Speak | Does::StopSpeaking)) => self.do_to_text(d),
             Chosen::Does(d) => match d.stroke() {
                 Some(input) => return Some(input),
                 None => self.effect(Effect::System(d)),
             },
         }
         None
+    }
+
+    /// What menus do to a text and no key does everywhere.
+    fn do_to_text(&mut self, what: Does) {
+        self.refresh();
+        if let Some(id) = self.focused.filter(|id| self.index(*id).is_some_and(|i| matches!(self.nodes[i].el.kind, Kind::Web(_)))) {
+            self.web_edits.push((id, crate::WebDo::Edit(what)));
+            self.redraw = true;
+            return;
+        }
+        match what {
+            Does::PastePlain => self.effect(Effect::PastePlain),
+            Does::StopSpeaking => self.effect(Effect::Say(None)),
+            Does::Speak => {
+                if let Some(text) = self.to_speak() {
+                    self.effect(Effect::Say(Some(text)));
+                }
+            }
+            // Without a selection the key would take the next letter.
+            _ => {
+                let state = self.focused.and_then(|id| Some((self.index(id)?, self.states.get(&id)?)));
+                let some = state.is_some_and(|(i, s)| match &self.nodes[i].el.kind {
+                    Kind::Input { value, .. } => !s.edit.range(value).is_empty(),
+                    Kind::Code { .. } => !s.code.range().is_empty(),
+                    _ => false,
+                });
+                if some {
+                    self.handle(Input::Key { key: Key::Delete, mods: Mods::default() });
+                }
+            }
+        }
     }
 
     pub(crate) fn does(&mut self, what: Does) {

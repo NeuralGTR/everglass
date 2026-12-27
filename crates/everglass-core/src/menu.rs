@@ -51,8 +51,16 @@ pub enum Does {
     Copy,
     /// Puts in what was copied.
     Paste,
+    /// Puts in only the text of what was copied, never files or a picture.
+    PastePlain,
+    /// Takes the selected text away.
+    Delete,
     /// Selects everything.
     SelectAll,
+    /// Reads the selected text aloud, or else the whole field that has the keyboard. Only macOS does.
+    Speak,
+    /// Ends that.
+    StopSpeaking,
     /// Makes the window in front small, into the Dock or the task bar.
     Minimize,
     /// Makes it as large as the screen allows, or as it was before.
@@ -77,13 +85,15 @@ impl Does {
             Self::Cut => "primary+x",
             Self::Copy => "primary+c",
             Self::Paste => "primary+v",
+            Self::PastePlain if mac => "primary+shift+alt+v",
+            Self::PastePlain => "primary+shift+v",
             Self::SelectAll => "primary+a",
             Self::Minimize if mac => "primary+m",
             Self::FullScreen if mac => "ctrl+meta+f",
             Self::FullScreen => "f11",
             Self::CloseWindow => "primary+w",
             Self::Quit => "primary+q",
-            Self::Minimize | Self::Zoom | Self::AllToFront => return None,
+            Self::Minimize | Self::Zoom | Self::AllToFront | Self::Delete | Self::Speak | Self::StopSpeaking => return None,
         })
     }
 
@@ -304,11 +314,28 @@ pub struct TextMenu {
     pub paste: String,
     /// For selecting everything.
     pub all: String,
+    /// For opening the web address of a link.
+    pub open_link: String,
+    /// For copying it.
+    pub copy_link: String,
+    /// For telling the system's dictionary that a word isn't misspelled.
+    pub learn: String,
+    /// For showing the selected text, which is `{text}`, in the system's dictionary. Only macOS has one.
+    pub look_up: String,
 }
 
 impl Default for TextMenu {
     fn default() -> Self {
-        Self { cut: "Cut".into(), copy: "Copy".into(), paste: "Paste".into(), all: "Select all".into() }
+        Self {
+            cut: "Cut".into(),
+            copy: "Copy".into(),
+            paste: "Paste".into(),
+            all: "Select all".into(),
+            open_link: "Open link".into(),
+            copy_link: "Copy link".into(),
+            learn: "Learn spelling".into(),
+            look_up: "Look up “{text}”".into(),
+        }
     }
 }
 

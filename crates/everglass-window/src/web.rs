@@ -91,6 +91,8 @@ mod real {
     /// What a view's page may do, and what it did since the app was last told.
     struct Desk {
         web: Web,
+        /// How many times larger the app shows everything.
+        zoom: f64,
         /// The address the app gave last, as browsers write it.
         given: Option<String>,
         told: Vec<WebEvent>,
@@ -626,6 +628,8 @@ mod real {
         waiting: VecDeque<WebDo>,
         /// Where it was put, and which part of that can be seen.
         placed: Option<(Rect, Rect)>,
+        /// How many times larger the app shows everything, and how many times larger than that this page is.
+        zoom: (f64, f64),
         visible: bool,
         /// Its first page was asked for.
         begun: bool,
@@ -709,7 +713,7 @@ mod real {
         };
         wanted.web.page = Page::Opened(shown.n);
         shown.page = wanted.web.page.clone();
-        shown.become_like(&wanted);
+        shown.become_like(&wanted, app_zoom(n));
         #[cfg(target_os = "macos")]
         let webview = objc2::rc::Retained::into_super(wry::WebViewExtMacOS::webview(&shown.view));
         #[cfg(target_os = "linux")]
@@ -730,6 +734,11 @@ mod real {
         OPENED.with_borrow(|o| o.iter().map(|o| o.since + WAITS).min()).into_iter().chain(loads).min()
     }
 
+    /// How many times larger the app shows this page, for one that it opens.
+    fn app_zoom(n: u64) -> f64 {
+        at_desk(n, |d| d.zoom).unwrap_or(1.0)
+    }
+
     /// Closes pages in here, so that they end at once. macOS otherwise keeps what it was handed until the next event, and an app
     /// that no one touches gets none: the page would go on asking for things.
     fn at_once(close: impl FnOnce()) {
@@ -745,6 +754,7 @@ mod real {
             #[cfg(target_os = "linux")]
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
+            let zoom = app.env().zoom;
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
             at_once(|| self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web))));
             let mut told = false;
@@ -753,11 +763,11 @@ mod real {
                     continue;
                 }
                 match self.shown.iter_mut().find(|s| s.id == w.id) {
-                    Some(s) => s.become_like(w),
+                    Some(s) => s.become_like(w, zoom),
                     None => match Shown::of(w, window) {
                         Ok(mut s) => {
                             // Placed first, so that the page finds itself in its size.
-                            s.become_like(w);
+                            s.become_like(w, zoom);
                             self.shown.push(s);
                         }
                         Err(why) => {
@@ -846,6 +856,7 @@ mod real {
             let web = &w.web;
             let desk = Desk {
                 web: web.clone(),
+                zoom: 1.0,
                 given: None,
                 told: kept.map(WebEvent::Kept).into_iter().collect(),
                 own: false,
@@ -1117,6 +1128,7 @@ mod real {
                 at: WebAt::default(),
                 waiting: VecDeque::new(),
                 placed: None,
+                zoom: (1.0, 1.0),
                 visible: false,
                 begun: opened,
                 extended: opened.then(|| w.web.extensions.clone()),
@@ -1165,8 +1177,13 @@ mod real {
             }
         }
 
-        fn become_like(&mut self, w: &Wanted) {
+        fn become_like(&mut self, w: &Wanted, zoom: f64) {
+            if self.zoom.0 != zoom {
+                self.zoom.0 = zoom;
+                _ = self.show_zoom();
+            }
             at_desk(self.n, |d| {
+                d.zoom = zoom;
                 d.web = match w.web.page {
                     Page::Opened(_) => w.web.clone().opened_by(&d.web),
                     _ => w.web.clone(),
@@ -1179,11 +1196,11 @@ mod real {
                 }
             }
             // Whole points, as the system places it, so that it doesn't tremble.
-            let (place, seen) = (w.place.round(), w.seen.round());
+            let (place, seen) = (w.place.scale_from_origin(zoom).round(), w.seen.scale_from_origin(zoom).round());
             let any = seen.width() >= 1.0 && seen.height() >= 1.0;
             let visible = !w.covered && any;
             if let Some(size) = w.web.unseen.filter(|_| !any) {
-                let place = Rect::from_origin_size((0.0, 0.0), size.round());
+                let place = Rect::from_origin_size((0.0, 0.0), (size * zoom).round());
                 if self.placed != Some((place, Rect::ZERO)) {
                     self.placed = Some((place, Rect::ZERO));
                     self.put(place, Rect::ZERO);
@@ -1399,6 +1416,8 @@ mod real {
                         Does::Cut => Edit::Cut,
                         Does::Copy => Edit::Copy,
                         Does::Paste => Edit::Paste,
+                        Does::PastePlain => Edit::PastePlain,
+                        Does::Delete => Edit::Delete,
                         Does::SelectAll => Edit::SelectAll,
                         _ => return Ok(()),
                     };
@@ -1447,6 +1466,10 @@ mod real {
             }
         }
 
+        fn show_zoom(&self) -> wry::Result<()> {
+            self.view.zoom(self.zoom.0 * self.zoom.1)
+        }
+
         fn does(&mut self, what: WebDo) {
             let done = match what {
                 WebDo::Go(url) => return self.go(&url),
@@ -1457,7 +1480,10 @@ mod real {
                     self.view.evaluate_script(&format!("dispatchEvent(new CustomEvent(\"everglass\", {{ detail: {} }}))", quoted(&text)))
                 }
                 WebDo::Say(_) => return tell(self.n, WebEvent::Failed("Web::messages is off, so the page was told nothing.".into())),
-                WebDo::Zoom(by) => self.view.zoom(if by.is_finite() { by.clamp(0.25, 5.0) } else { 1.0 }),
+                WebDo::Zoom(by) => {
+                    self.zoom.1 = if by.is_finite() { by.clamp(0.25, 5.0) } else { 1.0 };
+                    self.show_zoom()
+                }
                 WebDo::Cookies { id, cookies } => return self.cookies(id, &cookies),
                 WebDo::Answer { id, yes } => {
                     let due = at_desk(self.n, |d| d.asks.iter().position(|a| a.0 == id).map(|at| d.asks.remove(at).1)).flatten();
@@ -1481,6 +1507,11 @@ mod real {
                         then(Err(why));
                     }
                     return;
+                }
+                // The app counts in its own points, the view in the window's.
+                WebDo::Press { x, y, clicks } => {
+                    let zoom = self.zoom.0;
+                    return self.steer(WebDo::Press { x: x * zoom, y: y * zoom, clicks });
                 }
                 other => return self.steer(other),
             };
@@ -1662,7 +1693,13 @@ mod real {
                 // After a while without a frame its clock is behind, and what the app is told now may start a timer.
                 app.tick(now);
             }
-            told.into_iter().for_each(|e| app.web_told(self.id, e));
+            for e in told {
+                let e = match e {
+                    WebEvent::Pictured { id, picture, scale } => WebEvent::Pictured { id, picture, scale: scale * self.zoom.0 },
+                    e => e,
+                };
+                app.web_told(self.id, e);
+            }
             self.follow_keyboard(app) || any
         }
 
@@ -2235,6 +2272,8 @@ mod real {
                     Does::Cut => "Cut",
                     Does::Copy => "Copy",
                     Does::Paste => "Paste",
+                    Does::PastePlain => "PasteAsPlainText",
+                    Does::Delete => "Delete",
                     Does::SelectAll => "SelectAll",
                     _ => return Ok(()),
                 }),
@@ -2370,6 +2409,10 @@ mod real {
             Does::Cut => Edit::Cut,
             Does::Copy => Edit::Copy,
             Does::Paste => Edit::Paste,
+            Does::PastePlain => Edit::PastePlain,
+            Does::Delete => Edit::Delete,
+            Does::Speak => Edit::Speak,
+            Does::StopSpeaking => Edit::StopSpeaking,
             Does::SelectAll => Edit::SelectAll,
             _ => return,
         };

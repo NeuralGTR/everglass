@@ -38,7 +38,7 @@ An element is found by its key (`#count`), its name (`"More"`), or its role and 
 
 ## Spelling
 
-A field with `spelled` marks nothing in a test, so that no test depends on the dictionary of a computer. Give the session one: `s.dictionary(|word, language| (word == "teh").then(|| vec!["the".into()]))`. After a moment, `s.wait(0.5)`, the marked words are in `s.find("#field")?.misspelled` and in what `look` prints.
+A field with `spelled` marks nothing in a test, so that no test depends on the dictionary of a computer. Give the session one: `s.dictionary(|word, language| (word == "teh").then(|| vec!["the".into()]))`. After a moment, `s.wait(0.5)`, the marked words are in `s.find("#field")?.misspelled` and in what `look` prints. A word that is learned from the menu is only remembered by the app that is tested.
 
 ## Pictures
 

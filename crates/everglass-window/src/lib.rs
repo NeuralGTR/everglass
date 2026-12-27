@@ -210,6 +210,7 @@ fn start(
         waiting: Some(app),
         desktop: Desktop::new(proxy.clone()),
         speller: spelling::Speller::new(proxy.clone()),
+        voice: system::Voice::default(),
         sounds: sound::Sounds::new({
             let proxy = proxy.clone();
             // No one is left to wake when the app is closing.
@@ -281,6 +282,8 @@ struct Open {
     retry: Duration,
     /// What the window shows now; empty when it has to be drawn whatever it is.
     shown: Drawing,
+    /// The scale it was drawn at.
+    drawn_at: f64,
     pointer: Point,
     cursor: Pointer,
     last_click: Option<(Instant, Point, u8)>,
@@ -311,6 +314,7 @@ struct Shell {
     /// The app, until its first window is open.
     waiting: Option<Box<dyn Drive>>,
     speller: spelling::Speller,
+    voice: system::Voice,
     sounds: sound::Sounds,
     places: locate::Locator,
     proxy: EventLoopProxy<Event>,
@@ -394,6 +398,7 @@ impl Open {
             missed: false,
             retry: RETRY,
             shown: Vec::new(),
+            drawn_at: 0.0,
             pointer: Point::ZERO,
             cursor: Pointer::Arrow,
             last_click: None,
@@ -523,6 +528,7 @@ impl Open {
         let env = Env {
             size: Size::new(size.width.max(1.0), size.height.max(1.0)),
             scale,
+            zoom: 1.0,
             dark,
             title_room,
             reduced_motion: still::still(),
@@ -540,9 +546,14 @@ impl Open {
         let caret = self.app.caret();
         if let Some(gpu) = &mut self.gpu {
             let drawing = self.app.paint(PaintMode::Screen);
+            // In another size nothing of the last frame is where it was.
+            let scale = self.app.env().scale;
+            if std::mem::replace(&mut self.drawn_at, scale) != scale {
+                self.shown.clear();
+            }
             // A frame that looks like the last one doesn't wake the graphics card.
             if drawing != self.shown {
-                self.missed = gpu.draw(&drawing, &self.shown, self.app.env().scale)? == Frame::Missed;
+                self.missed = gpu.draw(&drawing, &self.shown, scale)? == Frame::Missed;
                 self.shown = if self.missed { Vec::new() } else { drawing };
                 if !self.missed {
                     self.retry = RETRY;
@@ -561,7 +572,8 @@ impl Open {
             self.window.set_ime_allowed(self.ime);
         }
         if let Some(c) = caret {
-            self.window.set_ime_cursor_area(LogicalPosition::new(c.x0, c.y0), LogicalSize::new(1.0, c.height()));
+            let zoom = self.app.env().zoom;
+            self.window.set_ime_cursor_area(LogicalPosition::new(c.x0 * zoom, c.y0 * zoom), LogicalSize::new(1.0, c.height() * zoom));
         }
         Ok(())
     }
@@ -707,7 +719,7 @@ impl Shell {
                         self.open[0].window.set_visible(false);
                         system::show_app();
                     }
-                    let env = Env { size: w.size, ..self.open[0].app.env().clone() };
+                    let env = self.open[0].app.env().in_window(w.size);
                     let app = self.open[0].app.open_window(&w.key, env);
                     let open = Open::new(events, &self.proxy, w.key.clone(), &w.title.clone(), w, app, now)?;
                     self.open.push(open);
@@ -747,6 +759,12 @@ impl Shell {
         for n in o.app.take_notices() {
             let to = self.proxy.clone();
             desktop::notify(&self.name, n, move |number| drop(to.send_event(Event::Noticed(number))));
+        }
+        for words in o.app.take_looked_up() {
+            system::look_up(&words);
+        }
+        for text in o.app.take_said() {
+            self.voice.say(text);
         }
         let does = o.app.take_does();
         for what in does {
@@ -805,6 +823,7 @@ impl Shell {
             }
             // What is done to a text is a key, and the app has it already.
             Does::Undo | Does::Redo | Does::Cut | Does::Copy | Does::Paste | Does::SelectAll => {}
+            Does::PastePlain | Does::Delete | Does::Speak | Does::StopSpeaking => {}
         }
         false
     }
@@ -890,7 +909,7 @@ impl ApplicationHandler<Event> for Shell {
                 }
                 // The system says that files are there, not where they go.
                 if o.held {
-                    o.app.handle(Input::Over(title_bar::mouse(&o.window)));
+                    o.app.handle(Input::Over(title_bar::mouse(&o.window, o.app.env().zoom)));
                 }
             }
             self.follow(events);
@@ -964,7 +983,7 @@ impl ApplicationHandler<Event> for Shell {
             let files = std::mem::take(&mut self.open[i].dropped);
             if !files.is_empty() {
                 self.open[i].held = false;
-                let at = title_bar::mouse(&self.open[i].window);
+                let at = title_bar::mouse(&self.open[i].window, self.open[i].app.env().zoom);
                 self.handle(i, Input::Drop { at, files });
                 self.follow(events);
             }
@@ -1116,7 +1135,7 @@ impl ApplicationHandler<Event> for Shell {
             // One for each file.
             WindowEvent::HoveredFile(_) => {
                 if !std::mem::replace(&mut o.held, true) {
-                    let at = title_bar::mouse(&o.window);
+                    let at = title_bar::mouse(&o.window, o.app.env().zoom);
                     self.handle(i, Input::Over(at));
                 }
             }

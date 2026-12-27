@@ -43,6 +43,8 @@ pub struct Session {
     /// The menus did what ends the app.
     ended: bool,
     does: Vec<Does>,
+    said: Vec<Option<String>>,
+    looked_up: Vec<String>,
     /// What the app told its web views.
     pages: Vec<WebDo>,
     /// The user allows the microphone.
@@ -95,6 +97,8 @@ impl Session {
             hidden: Vec::new(),
             ended: false,
             does: Vec::new(),
+            said: Vec::new(),
+            looked_up: Vec::new(),
             pages: Vec::new(),
             microphone: true,
             played: Vec::new(),
@@ -291,7 +295,7 @@ impl Session {
 
     /// The user puts the window in front somewhere else, or makes it larger or smaller.
     pub fn place(&mut self, place: everglass_core::Place) {
-        let env = Env { size: place.size, ..self.app().env().clone() };
+        let env = self.app().env().in_window(place.size);
         self.app().set_env(env);
         self.app().placed(place);
         self.settle();
@@ -305,6 +309,16 @@ impl Session {
         }
         self.app().close_window(&key);
         true
+    }
+
+    /// What was asked to be read aloud, and `None` where that was ended. Nothing is really said.
+    pub fn said(&self) -> &[Option<String>] {
+        &self.said
+    }
+
+    /// What was looked up in the system's dictionary. Nothing is really shown.
+    pub fn looked_up(&self) -> &[String] {
+        &self.looked_up
     }
 
     /// Web addresses the app asked to open. Nothing is really opened.
@@ -332,6 +346,9 @@ impl Session {
         }
         let told = self.app().take_web();
         self.pages.extend(told.into_iter().map(|(_, what)| what));
+        let (said, words) = (self.app().take_said(), self.app().take_looked_up());
+        self.said.extend(said);
+        self.looked_up.extend(words);
         for what in self.app().take_does() {
             match what {
                 Does::CloseWindow => self.ended |= !self.close(),
@@ -340,7 +357,8 @@ impl Session {
             }
         }
         if self.app().take_paste_request() {
-            match self.picture_copied.clone().filter(|_| self.app().takes_things()) {
+            let things = self.app().takes_things();
+            match self.picture_copied.clone().filter(|_| things) {
                 Some(i) => self.app().handle(Input::PasteThing(Pasted::Picture(i))),
                 None => {
                     let words = self.copied.clone();
@@ -363,6 +381,7 @@ impl Session {
                     spelled_words(text).into_iter().filter(|w| meant(w, language).is_some()).map(str::to_owned).collect()
                 }
                 SpellAsk::Word { word, language } => meant(word, language).unwrap_or_default(),
+                SpellAsk::Learn { .. } => Vec::new(),
             };
             app.learn_spelling(ask, found);
         }
@@ -377,7 +396,7 @@ impl Session {
         self.on = self.windows.iter().position(|w| w.0 == front).unwrap_or(0);
         for w in wanted {
             if self.windows.iter().all(|(k, _)| *k != w.key) {
-                let env = Env { size: w.size, ..self.windows[0].1.env().clone() };
+                let env = self.windows[0].1.env().in_window(w.size);
                 let mut window = self.windows[0].1.open_window(&w.key, env);
                 window.be_patient(true);
                 self.windows.push((w.key, window));
@@ -643,6 +662,14 @@ impl Session {
                 self.app().handle(Input::Move(at));
                 self.app().handle(Input::Middle { at, down: true });
                 self.app().handle(Input::Middle { at, down: false });
+            }
+            Step::DoubleClick(s) => {
+                let (n, at) = self.reach(s)?;
+                if n.disabled {
+                    return Err(format!("{n} is disabled."));
+                }
+                self.press_at(at, 1);
+                self.press_at(at, 2);
             }
             Step::Hover(s) => {
                 let (_, at) = self.reach(s)?;

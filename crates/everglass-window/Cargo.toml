@@ -58,7 +58,7 @@ x11rb = { version = "0.14", default-features = false, features = ["shape"], opti
 [target.'cfg(target_os = "macos")'.dependencies]
 everglass-macos.workspace = true
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpellChecker", "NSToolbar", "NSWindow", "NSAccessibility", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpeechSynthesizer", "NSSpellChecker", "NSToolbar", "NSWindow", "NSAccessibility", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSGeometry", "NSRange", "NSString"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

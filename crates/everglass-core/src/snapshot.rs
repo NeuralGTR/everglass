@@ -189,6 +189,9 @@ impl std::fmt::Display for NodeInfo {
         if self.middle {
             marks.push("takes a middle-click".to_owned());
         }
+        if self.double {
+            marks.push("takes a double-click".to_owned());
+        }
         if self.unfinished {
             marks.push("not entered yet".to_owned());
         }
@@ -322,6 +325,7 @@ impl<A: App> Runtime<A> {
             source: n.el.source,
             pressable: pressable(n),
             middle: n.el.middle.is_some(),
+            double: n.el.double.is_some(),
             unfinished: self.unfinished(n.id),
             waits: self.away(i),
             takes_text: takes_text(n),

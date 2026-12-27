@@ -552,6 +552,13 @@ pub(crate) enum Act {
     All,
     /// Puts the nth of what may have been meant in the place of the selected word.
     Instead(usize),
+    /// Tells the dictionary that the word is right.
+    Learn,
+    /// Shows the selected text in the system's dictionary.
+    LookUp,
+    /// Opens the link that the menu is for, or copies its address.
+    OpenLink,
+    CopyLink,
     /// A menu item that isn't the app's.
     Does(crate::menu::Does),
 }
@@ -668,6 +675,7 @@ impl<M> More<M> {
         on_point: None,
         outside: None,
         middle: None,
+        double: None,
         stays: false,
         on_drag: None,
         on_drop: None,
@@ -778,6 +786,8 @@ pub struct More<M> {
     pub(crate) outside: Option<M>,
     /// The middle mouse button.
     pub(crate) middle: Option<M>,
+    /// Two presses close after each other.
+    pub(crate) double: Option<M>,
     /// It stays in sight while what it is in scrolls sideways.
     pub(crate) stays: bool,
     pub(crate) on_drag: Option<Rc<dyn Fn(Drag) -> M>>,
@@ -1863,6 +1873,13 @@ impl<M> El<M> {
         self.middle = Some(m);
         self
     }
+    /// Pressed twice, one close after the other: giving a file or a chat another name. The first press does what
+    /// [`on_press`](Self::on_press) says, the second only this. There is nothing like it on a touch screen or the keyboard,
+    /// so give another way too.
+    pub fn on_double_press(mut self, m: M) -> Self {
+        self.double = Some(m);
+        self
+    }
     /// Dragging it moves the window, for the top edge of an app with [`App::merged_title_bar`](crate::App::merged_title_bar).
     /// What can be pressed inside it still is.
     pub fn moves_window(mut self) -> Self {
@@ -2176,6 +2193,7 @@ impl<M> El<M> {
                 on_point,
                 outside: m.outside.map(&f),
                 middle: m.middle.map(&f),
+                double: m.double.map(&f),
                 stays: m.stays,
                 on_drag,
                 on_drop,

@@ -136,9 +136,12 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Lines of Thai, Lao, Khmer and Burmese broken between words | tested for Thai |
 | Several languages: Fluent files with plurals, dates and numbers as each writes them, right to left, the system's language | tested without a window; choosing the system's language not yet tried by hand. Number fields always take a point |
 | Text fields: selection, undo, clipboard, input methods, several lines, secrets | works |
-| Misspelled words marked in a field, with others offered in its menu, `spelled` | tested without a window, and with the dictionaries of macOS and Windows and `aspell` on Linux; not yet tried by hand. Linux needs `aspell` or `hunspell` installed. Nothing is marked on phones or in `code` yet |
+| Misspelled words marked in a field, with others offered in its menu and an item to teach the word to the dictionary, `spelled` | tested without a window, and with the dictionaries of macOS and Windows and `aspell` on Linux; not yet tried by hand. That a word is learned is tested in the app, and not yet tried with a real dictionary, since it would keep the word. Linux needs `aspell` or `hunspell` installed. Nothing is marked on phones or in `code` yet |
 | An editor for code: colours, line numbers, indenting, undo, moving lines, long lines and many thousand of them | tested without a window; not yet tried by hand. Lines aren't wrapped |
-| Text you can select across elements, links, and a menu to cut, copy and paste | works with a mouse. By touch, and the menu: tested without a window, not yet tried by hand |
+| Text you can select across elements, links, and a menu to cut, copy and paste, and to open or copy a link | works with a mouse. By touch, and the menu: tested without a window, not yet tried by hand |
+| Showing selected words in the system's dictionary, and reading a text aloud from a menu | macOS only. Tested without a window; the dictionary's window and the voice only compiled |
+| Everything larger or smaller, `App::zoom` | tested without a window; in real windows, with web pages and input methods, not yet tried |
+| Two presses close after each other, `on_double_press` | tested without a window; not yet tried by hand. Not by touch or with the keyboard |
 | An app's own colours and fonts, code chips in text | works |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
@@ -154,7 +157,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Going on without a window, and coming back to the front | tested without a window. macOS: tried in a real one, also as a click in the Dock. Windows and X11: only compiled. On Wayland, which can't hide a window or bring it to the front, it is minimized |
 | The app's own items and words in its menu, and items for undo, copy, minimize, full screen and the like | tested without a window. macOS: the system's menus checked in a real app. A drawn bar that waits for Alt on Windows and Linux: not yet tried by hand |
 | Letters on the Dock icon, and a tray icon that is only a shape | macOS; the letters checked in a real app, the shape only compiled. Elsewhere there are no letters, and the icon is shown as it is |
-| Several windows, menu bar, tray, file dialogs, notifications | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest only compiled and tested without a window |
+| Several windows, menu bar, tray, file dialogs, notifications with a sound or without one | macOS: windows, menu bar, popup menus and notifications tried by hand, the rest, and the sound, only compiled and tested without a window |
 | Screen readers, with headings, news and the letters of fields | connected through AccessKit; what they are told is tested, not yet tried with each reader |
 | Several windows with a part of the app each, `cx.part`; steering one by its key, `cx.in_window`; opening one where it was, `App::placed` | tested without a window. macOS, Windows and X11: also tried in real windows by a program, on one screen, and on X11 without a window manager. Wayland doesn't tell where a window is. Outside macOS only the first window draws the menu bar |
 | Drawing behind the title bar | macOS; Windows and Linux keep the system's |

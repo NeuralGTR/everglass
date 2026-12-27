@@ -48,7 +48,7 @@ pub(crate) struct Selected {
 pub(crate) struct Link {
     pub id: u64,
     words: String,
-    url: String,
+    pub url: String,
     bytes: Range<usize>,
     pub boxes: Vec<Rect>,
 }
@@ -410,6 +410,7 @@ impl<A: App> Runtime<A> {
                 waits: false,
                 pressable: true,
                 middle: false,
+                double: false,
                 takes_text: false,
                 live: false,
                 sorted: None,

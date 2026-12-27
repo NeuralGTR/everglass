@@ -15,7 +15,8 @@ mod real {
     #[cfg(target_os = "macos")]
     use tray_icon::menu::AboutMetadata;
     use tray_icon::menu::{
-        CheckMenuItem, IsMenuItem, Menu as Bar, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator,
+        CheckMenuItem, IsMenuItem, Menu as Bar, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+        accelerator::{Accelerator, KeyAccelerator},
     };
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -159,6 +160,18 @@ mod real {
         keys.replace("primary", "CmdOrCtrl").parse().ok()
     }
 
+    /// The same for a sign that isn't a key of its own on every keyboard, such as the plus.
+    fn sign(keys: &str) -> Option<KeyAccelerator> {
+        if accelerator(keys).is_some() { None } else { keys.replace("primary", "CmdOrCtrl").parse().ok() }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_menus_of_the_system_have_the_plus_too() {
+        assert!(accelerator("primary+-").is_some() && sign("primary+-").is_none());
+        assert!(accelerator("primary++").is_none() && sign("primary++").is_some());
+    }
+
     fn submenu(m: &Menu<usize>, before: &str) -> Option<Submenu> {
         let out = Submenu::new(&m.title, true);
         fill(&m.items, before, &mut |i| out.append(i).ok())?;
@@ -173,11 +186,23 @@ mod real {
                 Item::Line => add(&PredefinedMenuItem::separator())?,
                 Item::More(m) => add(&submenu(m, before)?)?,
                 Item::Choice { label, keys, message, enabled, checked } => {
-                    let (id, keys) = (format!("{before}{message}"), keys.as_deref().and_then(accelerator));
+                    let id = format!("{before}{message}");
+                    let sign = keys.as_deref().and_then(sign);
+                    let keys = keys.as_deref().and_then(accelerator);
                     if *checked {
-                        add(&CheckMenuItem::with_id(id, label, *enabled, true, keys))?;
+                        let item = CheckMenuItem::with_id(id, label, *enabled, true, keys);
+                        if sign.is_some() {
+                            // Without its keys it is still an item.
+                            item.set_key_accelerator(sign).ok();
+                        }
+                        add(&item)?;
                     } else {
-                        add(&MenuItem::with_id(id, label, *enabled, keys))?;
+                        let item = MenuItem::with_id(id, label, *enabled, keys);
+                        if sign.is_some() {
+                            // Without its keys it is still an item.
+                            item.set_key_accelerator(sign).ok();
+                        }
+                        add(&item)?;
                     }
                 }
             }
@@ -257,6 +282,15 @@ mod real {
         std::thread::spawn(move || {
             let mut notice = notify_rust::Notification::new();
             notice.appname(&app).summary(&n.title).body(&n.body);
+            // macOS and Windows make no sound unless one is named. On Linux the system decides, unless it is told not to.
+            #[cfg(not(target_os = "linux"))]
+            if !n.quiet {
+                notice.sound_name("Default");
+            }
+            #[cfg(target_os = "linux")]
+            if n.quiet {
+                notice.hint(notify_rust::Hint::SuppressSound(true));
+            }
             // On Linux a notification can only be pressed when it says so.
             #[cfg(target_os = "linux")]
             if n.number.is_some() {

@@ -151,7 +151,7 @@ An app can read a page, look at it and use it, which is what an agent with a bro
 | `Picture(id)` | takes a picture of what the page shows, for `Pictured`. `scale` says how many dots of it are one of the page |
 | `Press { x, y, clicks }`, `Type(text)`, `Key(key)` | press, write and use a key as the user would. The page can't tell the difference. The keyboard stays with who has it. What comes after waits until the page has taken it |
 | `Find { words, back }`, `FindStop` | shows the next place with these words, or the one before, for `Found` |
-| `Zoom(2.0)`, `Stop`, `Mute(true)` | makes everything larger, stops loading, turns the sound off |
+| `Zoom(2.0)`, `Stop`, `Mute(true)` | makes everything larger, on top of `App::zoom`, stops loading, turns the sound off |
 
 ```rust
 use everglass::prelude::*;

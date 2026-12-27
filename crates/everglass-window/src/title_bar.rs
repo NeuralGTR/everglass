@@ -25,15 +25,15 @@ fn system_window(window: &Window, main: objc2_foundation::MainThreadMarker) -> O
 /// Where the mouse is in the window, also while another app drags something over it and tells nothing. None where the
 /// system isn't asked.
 #[cfg(target_os = "macos")]
-pub fn mouse(window: &Window) -> Option<Point> {
+pub fn mouse(window: &Window, zoom: f64) -> Option<Point> {
     let w = system_window(window, objc2_foundation::MainThreadMarker::new()?)?;
     // It counts up from the bottom.
     let (at, tall) = (w.mouseLocationOutsideOfEventStream(), window.inner_size().to_logical::<f64>(window.scale_factor()).height);
-    Some(Point::new(at.x, tall - at.y))
+    Some(Point::new(at.x / zoom, (tall - at.y) / zoom))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn mouse(_: &Window) -> Option<Point> {
+pub fn mouse(_: &Window, _: f64) -> Option<Point> {
     None
 }
 

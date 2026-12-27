@@ -97,6 +97,62 @@ pub(crate) fn open(url: &str) {
     }
 }
 
+/// Shows words in the system's dictionary, which only macOS has. They go into an address of its own, with everything written
+/// out that means something in one.
+pub(crate) fn look_up(words: &str) {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut child) = std::process::Command::new("open").arg(dictionary(words)).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = words;
+}
+
+#[cfg(target_os = "macos")]
+fn dictionary(words: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric();
+    words
+        .bytes()
+        .fold("dict://".to_owned(), |to, b| if plain(b) { to + char::from(b).encode_utf8(&mut [0; 4]) } else { format!("{to}%{b:02X}") })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn words_for_the_dictionary_are_only_words() {
+    assert_eq!(dictionary("glass"), "dict://glass");
+    assert_eq!(dictionary("a b/../c?d#é -x"), "dict://a%20b%2F%2E%2E%2Fc%3Fd%23%C3%A9%20%2Dx");
+}
+
+/// The voice that reads a text aloud, made when it is first needed. Only macOS has one here.
+#[derive(Default)]
+#[cfg_attr(
+    target_os = "macos",
+    expect(deprecated, reason = "what replaces it speaks through the app's own sound, and needs another framework")
+)]
+pub(crate) struct Voice {
+    #[cfg(target_os = "macos")]
+    of: Option<objc2::rc::Retained<objc2_app_kit::NSSpeechSynthesizer>>,
+}
+
+impl Voice {
+    /// Reads this instead of what is being read, or ends that.
+    #[cfg(target_os = "macos")]
+    #[expect(deprecated, reason = "as above")]
+    pub fn say(&mut self, text: Option<String>) {
+        if let Some(v) = &self.of {
+            v.stopSpeaking();
+        }
+        if let Some(text) = text {
+            let v = self.of.get_or_insert_with(objc2_app_kit::NSSpeechSynthesizer::new);
+            v.startSpeakingString(&objc2_foundation::NSString::from_str(&text));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[expect(clippy::unused_self, reason = "as on macOS")]
+    pub fn say(&mut self, _: Option<String>) {}
+}
+
 /// Hides the app with its windows, so that a click on its icon in the Dock brings them back. False where a system has
 /// nothing like it.
 #[cfg(target_os = "macos")]

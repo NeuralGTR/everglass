@@ -128,6 +128,12 @@ pub trait App: Sized + 'static {
     fn theme(&self, dark: bool) -> Theme {
         if dark { Theme::dark() } else { Theme::light() }
     }
+    /// How many times larger than usual the app shows everything, as a browser does with its page: 1.25 is a quarter larger.
+    /// It is the same in all windows, and is kept between 0.5 and 3. The view finds less room in [`Env::size`] then, and web
+    /// pages become larger too. For the text alone there is [`Env::text_scale`], which is the user's.
+    fn zoom(&self) -> f64 {
+        1.0
+    }
     /// Draw up to the top edge of the window, behind the system's buttons, instead of below a title bar. macOS only so
     /// far; [`Env::title_room`] says how much to leave free. Mark what drags the window with
     /// [`El::moves_window`](crate::El::moves_window).
@@ -171,10 +177,12 @@ pub enum FontUse {
 pub struct Env {
     /// The [`Window::key`] of the window, empty for the first.
     pub window: String,
-    /// In logical pixels.
+    /// In logical pixels. With [`Env::zoom`] these are larger, so there are fewer.
     pub size: Size,
     /// Physical pixels in a logical one.
     pub scale: f64,
+    /// How many times larger everything is, from [`App::zoom`]. `size`, `scale` and `title_room` count with it.
+    pub zoom: f64,
     /// Whether the system is dark. What the app looks like is its own choice: see [`Env::theme`].
     pub dark: bool,
     /// The colours, from [`App::theme`]. Setting them has no effect: set [`Env::dark`].
@@ -206,6 +214,7 @@ impl Default for Env {
             window: String::new(),
             size: Size::new(1100.0, 720.0),
             scale: 1.0,
+            zoom: 1.0,
             dark: false,
             theme: Theme::light(),
             text_scale: 1.0,
@@ -222,6 +231,15 @@ impl Default for Env {
 }
 
 impl Env {
+    /// The same in another window, which is this large on the screen.
+    pub fn in_window(&self, size: Size) -> Self {
+        Self { size: size / self.zoom, ..self.clone() }
+    }
+    /// The same with everything so many times larger than usual.
+    pub(crate) fn zoomed(&self, zoom: f64) -> Self {
+        let by = zoom / self.zoom;
+        Self { size: self.size / by, scale: self.scale * by, title_room: self.title_room / by, zoom, ..self.clone() }
+    }
     /// Whether there is as much room as on a phone, a tablet or a computer.
     pub fn class(&self) -> SizeClass {
         match self.size.width {
@@ -250,6 +268,20 @@ pub struct Notice {
     pub body: String,
     /// Its number, when the app wants to know that it was pressed.
     pub number: Option<u64>,
+    /// It comes without a sound.
+    pub quiet: bool,
+}
+
+impl Notice {
+    /// One with the system's sound.
+    pub fn new(title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self { title: title.into(), body: body.into(), number: None, quiet: false }
+    }
+    /// Without a sound.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
 }
 
 /// Something the app asked the outside to do.
@@ -261,6 +293,12 @@ pub(crate) enum Effect {
     Open(String),
     Notify(Notice),
     Quit,
+    /// Pastes only text.
+    PastePlain,
+    /// Reads this aloud, or ends that.
+    Say(Option<String>),
+    /// Shows this in the system's dictionary.
+    LookUp(String),
     /// Hides the first window, or ends the app where that can't be.
     HideOrQuit,
     /// The window with this key is shown and comes to the front, or is hidden.
@@ -625,12 +663,20 @@ impl<M: Send + 'static> Cx<M> {
     }
     /// Shows a notification of the system.
     pub fn notify(&mut self, title: impl Into<String>, body: impl Into<String>) {
-        self.effects.push(Effect::Notify(Notice { title: title.into(), body: body.into(), number: None }));
+        self.effects.push(Effect::Notify(Notice::new(title, body)));
+    }
+    /// Shows this notification of the system, and sends the message, if there is one, when the user presses it:
+    /// `cx.notify_as(Notice::new("Done", "Nothing to do for you.").quiet(), None)`.
+    pub fn notify_as(&mut self, notice: Notice, pressed: Option<M>) {
+        match pressed {
+            Some(m) => self.later.push(Later::Notify(notice, m)),
+            None => self.effects.push(Effect::Notify(Notice { number: None, ..notice })),
+        }
     }
     /// Shows a notification of the system, and sends the message when the user presses it. The window comes to the front
     /// then. The last hundred are remembered for as long as the app runs.
     pub fn notify_then(&mut self, title: impl Into<String>, body: impl Into<String>, pressed: M) {
-        self.later.push(Later::Notify(Notice { title: title.into(), body: body.into(), number: None }, pressed));
+        self.notify_as(Notice::new(title, body), Some(pressed));
     }
     /// Asks for files in the system's file window. The answer is empty when the user cancels.
     pub fn ask_files(&mut self, ask: FileAsk, then: impl FnOnce(Vec<PathBuf>) -> M + 'static) {

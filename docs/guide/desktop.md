@@ -61,11 +61,54 @@ s.step("tray Open").unwrap();
 assert!(!s.hidden());
 ```
 
-`Does` has undo, redo, cut, copy, paste and select all for the field with the keyboard, minimize, zoom, full screen, all windows to the front, close and quit. They have their usual keys, and the words are the app's.
+`Does` has undo, redo, cut, copy, paste, paste only the text (`PastePlain`), delete and select all for the field with the keyboard, reading the selected text or the field aloud and ending that (`Speak` and `StopSpeaking`, on macOS only), minimize, zoom, full screen, all windows to the front, close and quit. They have their usual keys, and the words are the app's.
 
 `App::app_menu` is the menu with the app's name on macOS: the app's items come after About, and About, Services, Hide, Hide Others, Show All and Quit can be in the app's language. Elsewhere the items are the first menu, called `title`.
 
 With `App::menu_bar_waits` the drawn bar stays away until Alt is pressed by itself. The keys of its items work without it.
+
+## Everything larger
+
+`App::zoom` says how many times larger than usual the app shows everything, from 0.5 to 3, as a browser does with its page. The app keeps the number and has the menu items for it. Text, lines and pictures are drawn as sharp as before, web pages grow too, and the view finds less room in `env.size`:
+
+```rust
+use everglass::prelude::*;
+
+struct Page {
+    zoom: f64,
+}
+
+impl App for Page {
+    type Msg = f64;
+    fn update(&mut self, zoom: f64, _: &mut Cx<f64>) {
+        self.zoom = zoom;
+    }
+    fn zoom(&self) -> f64 {
+        self.zoom
+    }
+    fn menus(&self) -> Vec<Menu<f64>> {
+        let view = Menu::new("View")
+            .item(Item::new("Actual Size", 1.0).keys("primary+0"))
+            .item(Item::new("Zoom In", self.zoom * 1.2).keys("primary+="))
+            .item(Item::new("Zoom Out", self.zoom / 1.2).keys("primary+-"));
+        vec![view]
+    }
+    fn view(&self, env: &Env) -> El<f64> {
+        text(format!("{:.0} wide", env.size.width))
+    }
+}
+
+let mut s = everglass::test(Page { zoom: 1.0 });
+let wide = s.app().env().size.width;
+s.step("choose View > Zoom In").unwrap();
+assert!((s.app().env().size.width - wide / 1.2).abs() < 0.01);
+```
+
+It is the same in all windows. A window's own size, its place and the system's buttons stay as they are. The size of text alone is the user's choice, `env.text_scale`.
+
+## Notifications
+
+`cx.notify` shows one of the system's, with its usual sound. `cx.notify_then` also sends a message when it is pressed. `cx.notify_as` takes a `Notice`, which can be `quiet()`: it is shown without a sound. On Linux the system decides whether the others make one.
 
 ## Without a window
 

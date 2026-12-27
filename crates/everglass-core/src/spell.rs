@@ -33,6 +33,13 @@ pub enum SpellAsk {
         /// What it is written in.
         language: String,
     },
+    /// This word is right: the user's dictionary should know it from now on. It needs no answer.
+    Learn {
+        /// The word.
+        word: String,
+        /// What it is written in.
+        language: String,
+    },
 }
 
 /// What is known so far.
@@ -46,6 +53,8 @@ pub(crate) struct Spelling {
     due: f64,
     /// The field and the start of the word that is being typed, which isn't marked before it is done.
     typing: Option<(u64, usize)>,
+    /// Words that the user said are right.
+    learned: HashSet<(String, String)>,
     /// The field and the word that the menu was opened on.
     menu: Option<(u64, (String, String))>,
 }
@@ -122,7 +131,7 @@ impl<A: App> Runtime<A> {
             }
         }
         // What was asked before the last letter is out of date.
-        self.spelling.asks.retain(|(of, ask)| *of != id || matches!(ask, SpellAsk::Word { .. }));
+        self.spelling.asks.retain(|(of, ask)| *of != id || !matches!(ask, SpellAsk::Text { .. }));
         for text in value.lines().filter(|l| words(l).next().is_some()) {
             if !self.spelling.looked_at.contains(&number(&language, text)) {
                 self.spelling.asks.push((id, SpellAsk::Text { text: text.into(), language: language.clone() }));
@@ -174,15 +183,30 @@ impl<A: App> Runtime<A> {
         key.and_then(|key| self.spelling.wrong.get(key)?.as_deref()).unwrap_or_default()
     }
 
+    /// The misspelled word that the menu of a field was opened on.
+    pub(crate) fn misspelled_word(&self, id: u64) -> Option<&str> {
+        let (of, key) = self.spelling.menu.as_ref()?;
+        (*of == id && self.spelling.wrong.contains_key(key)).then_some(&key.1)
+    }
+
+    /// The word that the menu was opened on is right.
+    pub(crate) fn learn_word(&mut self) {
+        let Some((id, key)) = self.spelling.menu.take() else { return };
+        self.spelling.wrong.remove(&key);
+        self.spelling.learned.insert(key.clone());
+        self.spelling.asks.push((id, SpellAsk::Learn { language: key.0, word: key.1 }));
+        self.dirty = true;
+    }
+
     /// When there is something to ask for.
     pub(crate) fn spelling_due(&self) -> Option<f64> {
-        let word = self.spelling.asks.iter().any(|(_, a)| matches!(a, SpellAsk::Word { .. }));
+        let word = self.spelling.asks.iter().any(|(_, a)| !matches!(a, SpellAsk::Text { .. }));
         (!self.spelling.asks.is_empty()).then_some(if word { self.now } else { self.spelling.due })
     }
 
     pub(crate) fn turn_spelling(&mut self, on: bool) {
         if self.spelling.on != on {
-            self.spelling = Spelling { on, ..Default::default() };
+            self.spelling = Spelling { on, learned: std::mem::take(&mut self.spelling.learned), ..Default::default() };
             self.dirty = true;
         }
     }
@@ -194,7 +218,7 @@ impl<A: App> Runtime<A> {
         }
         let quiet = self.spelling.due <= self.now;
         let (now, later) =
-            std::mem::take(&mut self.spelling.asks).into_iter().partition(|(_, a)| quiet || matches!(a, SpellAsk::Word { .. }));
+            std::mem::take(&mut self.spelling.asks).into_iter().partition(|(_, a)| quiet || !matches!(a, SpellAsk::Text { .. }));
         self.spelling.asks = later;
         let now: Vec<(u64, SpellAsk)> = now;
         // What is asked for isn't asked for again while the answer is on its way.
@@ -212,8 +236,10 @@ impl<A: App> Runtime<A> {
     pub(crate) fn told_spelling(&mut self, ask: SpellAsk, answer: Vec<String>) {
         match ask {
             SpellAsk::Text { language, .. } => {
-                for word in answer {
-                    self.spelling.wrong.entry((language.clone(), word)).or_default();
+                for key in answer.into_iter().map(|word| (language.clone(), word)) {
+                    if !self.spelling.learned.contains(&key) {
+                        self.spelling.wrong.entry(key).or_default();
+                    }
                 }
             }
             SpellAsk::Word { word, language } => {
@@ -221,6 +247,7 @@ impl<A: App> Runtime<A> {
                     *known = Some(answer.into_iter().take(OFFERED).collect());
                 }
             }
+            SpellAsk::Learn { .. } => {}
         }
         self.dirty = true;
     }

@@ -122,6 +122,10 @@ pub enum Edit {
     Cut,
     Copy,
     Paste,
+    PastePlain,
+    Delete,
+    Speak,
+    StopSpeaking,
     SelectAll,
 }
 
@@ -133,6 +137,10 @@ impl Edit {
             Edit::Cut => sel!(cut:),
             Edit::Copy => sel!(copy:),
             Edit::Paste => sel!(paste:),
+            Edit::PastePlain => sel!(pasteAsPlainText:),
+            Edit::Delete => sel!(delete:),
+            Edit::Speak => sel!(startSpeaking:),
+            Edit::StopSpeaking => sel!(stopSpeaking:),
             Edit::SelectAll => sel!(selectAll:),
         }
     }

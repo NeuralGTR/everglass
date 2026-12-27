@@ -50,6 +50,8 @@ pub enum Edit {
     Cut,
     Copy,
     Paste,
+    PastePlain,
+    Delete,
     SelectAll,
 }
 
@@ -453,6 +455,8 @@ impl Page {
             Edit::Cut => "cut",
             Edit::Copy => "copy",
             Edit::Paste => "paste",
+            Edit::PastePlain => "pasteAndMatchStyle",
+            Edit::Delete => "delete",
             Edit::SelectAll => "selectAll",
         };
         // A key that is none, with something to do.

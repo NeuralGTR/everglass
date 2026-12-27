@@ -56,7 +56,7 @@ assert!(s.find("label \"Welcome\"").is_ok());
 
 `secret` hides what is typed from the screen, and leaves it out of pictures, recordings and every text an agent gets. `multiline` makes a field with several lines. `ui::number`, `ui::combo`, `ui::DateField`, `ui::time` and `ui::color` are fields for numbers, choices, dates, times and colors.
 
-`spelled` marks misspelled words once nothing was typed for a moment, and offers others in the menu of the other mouse button. It goes by the app's language; `spelled_in("de")` names another. The dictionary is the system's: macOS brings one, Windows has those of the languages that are installed there, Linux needs `aspell` or `hunspell` with the language, and phones have none here yet. A secret field is never looked at.
+`spelled` marks misspelled words once nothing was typed for a moment, and offers others in the menu of the other mouse button, with an item that teaches the word to the system's dictionary. It goes by the app's language; `spelled_in("de")` names another. The dictionary is the system's: macOS brings one, Windows has those of the languages that are installed there, Linux needs `aspell` or `hunspell` with the language, and phones have none here yet. A secret field is never looked at.
 
 ## Keys
 
@@ -118,5 +118,9 @@ assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok())
 | a menu for the right mouse button or a long press | `context_menu` |
 
 `on_middle_press` is for the middle mouse button, such as closing a tab. Not everyone has one, so give another way too.
+
+`on_double_press` is for two presses close after each other, such as giving a chat another name. The first does what `on_press` says, the second only this. There is nothing like it by touch and with the keyboard, so give another way too.
+
+The menu of a text also has items for a link: opening its address and copying it, when it begins with `https://` or `http://`. On macOS it shows the selected words in the system's dictionary. Their words are in `App::text_menu`.
 
 `on_press_with` is `on_press` for what depends on the keys that are held. `ui::Table` uses it to choose several rows, which the app keeps in a `ui::Chosen`.

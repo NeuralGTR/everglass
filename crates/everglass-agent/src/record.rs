@@ -17,13 +17,15 @@ pub struct Recorder {
     /// What was held then.
     mods: Mods,
     /// A step that may still grow: typing, or scrolling.
+    /// The second of two presses is down.
+    twice: bool,
     open: Option<Step>,
 }
 
 impl Recorder {
     /// Goes on with a recording: the app is where the steps in it lead.
     pub fn new(out: impl Write + 'static) -> Self {
-        Self { out: Box::new(out), window: String::new(), last: None, down: None, mods: Mods::default(), open: None }
+        Self { out: Box::new(out), window: String::new(), last: None, down: None, mods: Mods::default(), twice: false, open: None }
     }
 
     /// Sees an input before the app does.
@@ -37,12 +39,13 @@ impl Recorder {
         let user = |app: &mut dyn Drive, at: Point| {
             let under = app.under(at);
             let found: Vec<&NodeInfo> = under.iter().filter_map(|u| nodes.iter().find(|n| n.id == *u)).collect();
-            found.iter().find(|n| n.pressable || n.takes_text || n.range.is_some()).or(found.first()).map(|n| (*n).clone())
+            found.iter().find(|n| n.pressable || n.takes_text || n.double || n.range.is_some()).or(found.first()).map(|n| (*n).clone())
         };
         let field = nodes.iter().find(|n| n.focused && n.takes_text);
         match input {
             Input::Alt => self.write(Step::Alt)?,
-            Input::Down { at, mods, .. } => {
+            Input::Down { at, mods, clicks } => {
+                self.twice = *clicks == 2;
                 self.mods = *mods;
                 self.down = user(app, *at).map(|n| {
                     let s = selector(&nodes, &n);
@@ -70,6 +73,13 @@ impl Recorder {
                     self.write(Step::ClickAt(s, at.x.round(), at.y.round()))?;
                 } else if by.hypot() > 4.0 {
                     self.write(Step::Drag(s, by.x.round(), by.y.round()))?;
+                } else if n.double && self.twice {
+                    // The first of the two waits here, and is a part of this.
+                    self.open = None;
+                    self.write(Step::DoubleClick(s))?;
+                } else if n.double && !(self.mods.shift || self.mods.primary()) {
+                    self.flush()?;
+                    self.open = Some(Step::Click(s));
                 } else if n.pressable || n.takes_text {
                     let held = self.mods.shift || self.mods.primary();
                     self.write(if held { Step::ClickWith(self.mods, s) } else { Step::Click(s) })?;
