@@ -41,7 +41,7 @@ function Until($why, $so) {
   Fail $why
 }
 $script:w = [IntPtr]::Zero
-Until 'there is no window' { $script:w = [Desk]::FindWindowW($null, 'Layouts'); $script:w -ne [IntPtr]::Zero -and (Get-Content $said) -contains 'maximized false' }
+Until 'there is no window' { $script:w = [Desk]::FindWindowW([NullString]::Value, 'Layouts'); $script:w -ne [IntPtr]::Zero -and (Get-Content $said) -contains 'maximized false' }
 Start-Sleep 1
 [void][Desk]::SetForegroundWindow($w)
 $at = New-Object Desk+P; [void][Desk]::ClientToScreen($w, [ref]$at)
