@@ -221,7 +221,7 @@ fn page(port: u16, password: &str) -> El<()> {
 }
 ```
 
-That is for an app that wants to decide where pages may go, by a proxy of its own. So it either holds or nothing is loaded: when the proxy can't be reached, doesn't take the password, or the system can't do it, the page stays empty. The password is never written out, also not by `Debug`.
+That is for an app that wants to decide where pages may go, by a proxy of its own. So it either holds or nothing is loaded: when the proxy can't be reached, doesn't take the password, or the system can't do it, the page stays empty. For a password that isn't taken, `WebEvent::Failed` comes and says so. The password is never written out, also not by `Debug`.
 
 | | macOS 14 and later | Linux and Windows | Older macOS |
 | --- | --- | --- | --- |

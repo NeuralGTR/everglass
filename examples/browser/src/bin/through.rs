@@ -371,8 +371,7 @@ impl App for Page {
             }
             Msg::Look => {
                 let s = self.notes.lock().unwrap_or_else(|e| e.into_inner());
-                // macOS says nothing of it.
-                let told = self.failed || cfg!(target_os = "macos");
+                let told = self.failed;
                 if self.waited == 0 {
                     self.before = s.asked.len();
                 }
@@ -405,7 +404,7 @@ impl App for Page {
             }
             Msg::Page(WebEvent::Failed(why)) => {
                 println!("{why}");
-                self.failed = true;
+                self.failed |= why == "The proxy doesn't take this name and password.";
             }
             Msg::Page(e) => {
                 println!("  {e:?}");

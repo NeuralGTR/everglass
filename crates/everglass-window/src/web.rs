@@ -458,6 +458,12 @@ mod real {
         }
     }
 
+    /// What an app is told when the proxy refuses its name and password, on each system.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    const NOT_TAKEN: &str = "The proxy doesn't take this name and password.";
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    const WANTED: &str = "The proxy wants a name and a password.";
+
     /// The page couldn't get where it was going.
     fn unreachable(n: u64, url: Option<String>, why: Unreached) {
         at_desk(n, |d| {
@@ -477,7 +483,9 @@ mod real {
             Trouble::Certificate => Unreached::Certificate,
             Trouble::Offline => Unreached::Offline,
             #[cfg(target_os = "windows")]
-            Trouble::Proxy => Unreached::Other("The proxy wants a name and a password.".into()),
+            Trouble::Proxy => Unreached::Other(WANTED.into()),
+            #[cfg(target_os = "macos")]
+            Trouble::SignIn(words) => Unreached::Other(words),
             Trouble::Other(words) => Unreached::Other(words),
         }
     }
@@ -1025,9 +1033,19 @@ mod real {
             let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
             #[cfg(target_os = "macos")]
             if let Some(main) = objc2::MainThreadMarker::new() {
+                // Whether there is a proxy, and whether it is given a name and a password.
+                let signs = w.web.through.as_ref().map(|t| t.sign_in.is_some());
                 let watcher = everglass_macos::Watcher {
                     before: Box::new(move |frame| _ = at_desk(n, |d| d.frame = frame)),
-                    failed: Box::new(move |url, why| unreachable(n, url, why_of(why))),
+                    failed: Box::new(move |url, why| match (why, signs) {
+                        (Trouble::SignIn(_), Some(true)) => {
+                            // Or it would count as loaded.
+                            at_desk(n, |d| d.stopped = true);
+                            tell(n, WebEvent::Failed(NOT_TAKEN.into()));
+                        }
+                        (Trouble::SignIn(_), Some(false)) => unreachable(n, url, Unreached::Other(WANTED.into())),
+                        (why, _) => unreachable(n, url, why_of(why)),
+                    }),
                     closed: Box::new(move || tell(n, WebEvent::Closed)),
                     wants: Box::new(move |w| {
                         let what = [(w.camera, WebAsk::Camera), (w.microphone, WebAsk::Microphone)];
@@ -1101,7 +1119,7 @@ mod real {
             #[cfg(target_os = "windows")]
             if let Some((t, (name, password))) = w.web.through.as_ref().and_then(|t| Some((t, t.sign_in.as_ref()?))) {
                 steer.sign_in(&t.host, t.port, name, password, move || {
-                    tell(n, WebEvent::Failed("The proxy doesn't take this name and password.".into()));
+                    tell(n, WebEvent::Failed(NOT_TAKEN.into()));
                 })?;
             }
             #[cfg(target_os = "linux")]

@@ -28,6 +28,8 @@ pub enum Trouble {
     Certificate,
     /// This computer has no network.
     Offline,
+    /// It wants a name and a password, or doesn't take the ones it got. Behind a proxy that is the proxy.
+    SignIn(String),
     /// Something else, in the system's words.
     Other(String),
 }
@@ -81,6 +83,7 @@ fn trouble(domain: &str, code: isize, words: impl FnOnce() -> String) -> Option<
         ("NSURLErrorDomain", -1001) => Some(Trouble::TimedOut),
         ("NSURLErrorDomain", -1204..=-1201) => Some(Trouble::Certificate),
         ("NSURLErrorDomain", -1009) => Some(Trouble::Offline),
+        ("NSURLErrorDomain", -1013) => Some(Trouble::SignIn(words())),
         _ => Some(Trouble::Other(words())),
     }
 }
@@ -286,6 +289,7 @@ mod tests {
         let why = |domain, code| trouble(domain, code, || "words".into());
         assert_eq!(why("NSURLErrorDomain", -1003), Some(Trouble::NoSuchName));
         assert_eq!(why("NSURLErrorDomain", -1202), Some(Trouble::Certificate));
+        assert_eq!(why("NSURLErrorDomain", -1013), Some(Trouble::SignIn("words".into())));
         assert_eq!(why("NSURLErrorDomain", -1200), Some(Trouble::Other("words".into())));
         assert_eq!(why("NSURLErrorDomain", -999), None);
         assert_eq!(why("WebKitErrorDomain", 102), None);
