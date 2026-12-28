@@ -15,15 +15,17 @@ shared = ["dep:ash", "dep:wgpu"]
 # The version wgpu has: the two share its types, so they move together.
 ash = { version = "0.38", default-features = false, optional = true }
 raw-window-handle = "0.6"
-rustix = { version = "1", features = ["event", "system"] }
+rustix = { version = "1", features = ["event", "fs", "system"] }
 # The versions winit has. They have to stay the same ones, as a surface of its is told from another by where it is in memory.
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 # The same as in everglass-window.
 wgpu = { version = "30", default-features = false, features = ["vulkan"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 wayland-backend = { version = "0.3", features = ["rwh_06"] }
+wayland-protocols = { version = "0.32", features = ["server"] }
 wayland-server = "0.31"
 
 # Not under the workspace's ban. Every use says why it is sound.

@@ -54,7 +54,7 @@ crates/everglass-paint   one drawing code for the processor and the graphics car
 crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen readers, sound
 crates/everglass-macos   `unsafe` for macOS: links, a box for a web view, asking for the microphone, shared pictures
 crates/everglass-windows `unsafe` for Windows: steering a web page, signing in to a proxy, shared pictures, the layouts of Windows 11
-crates/everglass-linux   `unsafe` for Linux: shared pictures, files dropped on Wayland
+crates/everglass-linux   `unsafe` for Linux: shared pictures, files dropped on Wayland and a window's shadow there
 crates/everglass-video   MP4 videos: H.264 pictures and AAC sound
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle

@@ -148,4 +148,4 @@ assert_eq!(s.asked(), [everglass::Does::Zoom]);
 - In full screen there are no buttons, and both sizes are zero.
 - Where Everglass draws the menu bar too, that is the title bar: it moves the window and has the buttons, and `env.title_end` is zero.
 - Resting on the button for maximizing asks Windows 11 for its layouts, as on any other window.
-- On Linux such a window has no shadow and no frame.
+- On Linux with Wayland Everglass draws a shadow around such a window, on desktops that can show one (`wp_viewporter`). It comes once the keyboard is in the window for the first time, and is away while the window is maximized or in full screen. A desktop that puts windows side by side may cut it off. With X11 there is none. There is no frame.

@@ -1,5 +1,5 @@
 //! Files dropped on the windows of an app on Wayland. winit doesn't tell of them, so a thread of its own listens on the
-//! connection that winit has: only there are the app's own windows known.
+//! connection that winit has: only there are the app's own windows known. It also finds the windows that a shadow can go around.
 
 use std::ffi::OsString;
 use std::io::{self, PipeReader, PipeWriter, Read};
@@ -12,12 +12,25 @@ use std::time::{Duration, Instant};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_backend::client::Backend;
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
+use wayland_client::protocol::wl_shm::WlShm;
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
+use wayland_client::protocol::wl_subsurface::WlSubsurface;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+
+use crate::shadow::{Means, Shadow, share};
 
 /// How files are named by the program they come from.
 const FILES: &str = "text/uri-list";
@@ -62,15 +75,20 @@ pub struct Drops {
 }
 
 impl Drops {
-    /// Tells from another thread what is held over the app's windows. None where the display isn't one of Wayland.
-    pub fn listen(display: impl HasDisplayHandle + Send + 'static, tell: impl Fn(Held) + Send + 'static) -> io::Result<Option<Self>> {
+    /// Tells from another thread what is held over the app's windows, and gives a shadow each time the keyboard comes to one
+    /// of them, where the desktop can show it. None where the display isn't one of Wayland.
+    pub fn listen(
+        display: impl HasDisplayHandle + Send + 'static,
+        tell: impl Fn(Held) + Send + 'static,
+        shadow: impl Fn(Shadow) + Send + 'static,
+    ) -> io::Result<Option<Self>> {
         if !matches!(display.display_handle().map(|h| h.as_raw()), Ok(RawDisplayHandle::Wayland(_))) {
             return Ok(None);
         }
         let (stopped, stop) = io::pipe()?;
         let work = move || {
             // It ends when the connection does. The window has the same one, and tells why.
-            let _ = follow(&display, stopped, tell);
+            let _ = follow(&display, stopped, Box::new(tell), Box::new(shadow));
         };
         let thread = std::thread::Builder::new().name("dropped files".into()).spawn(work)?;
         Ok(Some(Self { stop: Some(stop), thread: Some(thread) }))
@@ -89,17 +107,32 @@ impl Drop for Drops {
 type End = Result<(), Box<dyn std::error::Error>>;
 
 #[allow(unsafe_code)]
-fn follow(display: &impl HasDisplayHandle, stopped: PipeReader, tell: impl Fn(Held) + 'static) -> End {
+fn follow(display: &impl HasDisplayHandle, stopped: PipeReader, tell: Box<dyn Fn(Held) + Send>, shadow: Box<dyn Fn(Shadow) + Send>) -> End {
     let Ok(handle) = display.display_handle() else { return Ok(()) };
     let RawDisplayHandle::Wayland(raw) = handle.as_raw() else { return Ok(()) };
     // SAFETY: `handle` promises a valid `wl_display` for as long as it lives. It borrows from `display`, which the thread owns, so
-    // no one can close the connection before this function returns. `backend` and all that is made with it stay in here, and
-    // are dropped before `handle`, as they were made after it. libwayland lets several threads use one display, and all that is
-    // made here has a queue of its own.
+    // no one can close the connection before this function returns. `backend` and what owns a part of it stay in here, and are
+    // dropped before `handle`, as they were made after it. A `Shadow` goes to another thread, but its objects only know the
+    // backend weakly: without it they do nothing. libwayland lets several threads use one display, and all that is made here
+    // has a queue of its own.
     let backend = unsafe { Backend::from_foreign_display(raw.display.as_ptr().cast()) };
     let connection = Connection::from_backend(backend);
     let mut queue = connection.new_event_queue();
-    let mut here = Here { tell: Box::new(tell), stopped, connection, seats: Vec::new(), manager: None, offers: Vec::new(), over: None };
+    let mut here = Here {
+        tell,
+        shadow,
+        stopped,
+        connection,
+        seats: Vec::new(),
+        manager: None,
+        offers: Vec::new(),
+        over: None,
+        compositor: None,
+        below: None,
+        viewporter: None,
+        memory: None,
+        pictures: None,
+    };
     here.connection.display().get_registry(&queue.handle(), ());
     loop {
         queue.dispatch_pending(&mut here)?;
@@ -148,24 +181,42 @@ struct Offer {
     action: DndAction,
 }
 
-struct Here {
-    tell: Box<dyn Fn(Held)>,
+/// What is known on this connection.
+pub(crate) struct Here {
+    tell: Box<dyn Fn(Held) + Send>,
+    shadow: Box<dyn Fn(Shadow) + Send>,
     stopped: PipeReader,
     connection: Connection,
-    /// Each with what tells of drops there, once there is a manager.
-    seats: Vec<(WlSeat, Option<WlDataDevice>)>,
+    /// Each with what tells of drops there, once there is a manager, and its keyboard.
+    seats: Vec<(WlSeat, Option<WlDataDevice>, Option<WlKeyboard>)>,
     manager: Option<WlDataDeviceManager>,
     offers: Vec<Offer>,
     /// The files that are held: their offer, the window and where.
     over: Option<(WlDataOffer, usize, f64, f64)>,
+    // What a shadow needs.
+    compositor: Option<WlCompositor>,
+    below: Option<WlSubcompositor>,
+    viewporter: Option<WpViewporter>,
+    memory: Option<WlShm>,
+    /// The same ones for all windows.
+    pictures: Option<[WlBuffer; 8]>,
 }
 
 impl Here {
     fn listen(&mut self, queue: &QueueHandle<Self>) {
         let Some(m) = &self.manager else { return };
-        for (seat, device) in &mut self.seats {
+        for (seat, device, _) in &mut self.seats {
             device.get_or_insert_with(|| m.get_data_device(seat, queue, ()));
         }
+    }
+
+    /// What a shadow is made with. None when the desktop lacks some of it.
+    fn means(&mut self, queue: &QueueHandle<Self>) -> Option<Means> {
+        let (compositor, below, viewporter) = (self.compositor.clone()?, self.below.clone()?, self.viewporter.clone()?);
+        if self.pictures.is_none() {
+            self.pictures = share(self.memory.as_ref()?, queue).ok();
+        }
+        Some(Means { compositor, below, viewporter, pictures: self.pictures.clone()? })
     }
 
     /// Lets go of an offer.
@@ -227,12 +278,42 @@ fn plain(path: &[u8]) -> Option<PathBuf> {
 impl Dispatch<WlRegistry, ()> for Here {
     fn event(here: &mut Self, all: &WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
         let wl_registry::Event::Global { name, interface, version } = event else { return };
-        if interface == WlSeat::interface().name {
-            here.seats.push((all.bind(name, 1, queue, ()), None));
-        } else if interface == WlDataDeviceManager::interface().name {
-            here.manager = Some(all.bind(name, version.min(3), queue, ()));
+        match &interface {
+            i if i == WlSeat::interface().name => here.seats.push((all.bind(name, version.min(3), queue, ()), None, None)),
+            i if i == WlDataDeviceManager::interface().name => here.manager = Some(all.bind(name, version.min(3), queue, ())),
+            i if i == WlCompositor::interface().name => here.compositor = Some(all.bind(name, 1, queue, ())),
+            i if i == WlSubcompositor::interface().name => here.below = Some(all.bind(name, 1, queue, ())),
+            i if i == WpViewporter::interface().name => here.viewporter = Some(all.bind(name, 1, queue, ())),
+            i if i == WlShm::interface().name => here.memory = Some(all.bind(name, 1, queue, ())),
+            _ => return,
         }
         here.listen(queue);
+    }
+}
+
+impl Dispatch<WlSeat, ()> for Here {
+    fn event(here: &mut Self, seat: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+        let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
+        let Some((.., keyboard)) = here.seats.iter_mut().find(|s| s.0 == *seat) else { return };
+        if has.contains(Capability::Keyboard) {
+            keyboard.get_or_insert_with(|| seat.get_keyboard(queue, ()));
+        } else if let Some(k) = keyboard.take()
+            && k.version() >= 3
+        {
+            k.release();
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Here {
+    fn event(here: &mut Self, _: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+        // Only which window it comes to. What is typed is winit's.
+        if let wl_keyboard::Event::Enter { surface, .. } = event
+            && surface.is_alive()
+            && let Some(means) = here.means(queue)
+        {
+            (here.shadow)(Shadow::new(surface, means, queue.clone()));
+        }
     }
 }
 
@@ -303,8 +384,17 @@ impl Dispatch<WlDataOffer, ()> for Here {
     }
 }
 
-delegate_noop!(Here: ignore WlSeat);
 delegate_noop!(Here: ignore WlDataDeviceManager);
+delegate_noop!(Here: ignore WlCompositor);
+delegate_noop!(Here: ignore WlSubcompositor);
+delegate_noop!(Here: ignore WlSubsurface);
+delegate_noop!(Here: ignore WlSurface);
+delegate_noop!(Here: ignore WlRegion);
+delegate_noop!(Here: ignore WlShm);
+delegate_noop!(Here: ignore WlShmPool);
+delegate_noop!(Here: ignore WlBuffer);
+delegate_noop!(Here: ignore WpViewporter);
+delegate_noop!(Here: ignore WpViewport);
 
 #[cfg(test)]
 mod tests;

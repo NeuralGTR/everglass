@@ -81,6 +81,9 @@ enum Event {
     /// Files are held over a window, or were dropped on it.
     #[cfg(target_os = "linux")]
     Held(everglass_linux::Held),
+    /// A shadow for one of the windows.
+    #[cfg(target_os = "linux")]
+    Shadow(Box<everglass_linux::Shadow>),
     /// The mouse on the button for maximizing, which Windows takes for one of its own.
     #[cfg(target_os = "windows")]
     OnButton(WindowId, everglass_windows::OnButton),
@@ -212,9 +215,11 @@ fn start(
     still::listen(&proxy);
     #[cfg(target_os = "linux")]
     let drops = {
-        let to = proxy.clone();
+        let (to, shadows) = (proxy.clone(), proxy.clone());
         // No one is left to tell when the app is closing. Without it all else works.
-        everglass_linux::Drops::listen(events.owned_display_handle(), move |held| drop(to.send_event(Event::Held(held)))).ok().flatten()
+        let held = move |held| drop(to.send_event(Event::Held(held)));
+        let shadow = move |shadow| drop(shadows.send_event(Event::Shadow(Box::new(shadow))));
+        everglass_linux::Drops::listen(events.owned_display_handle(), held, shadow).ok().flatten()
     };
     let mut shell = Shell {
         name: name.to_owned(),
@@ -281,6 +286,9 @@ struct Open {
     webs: web::Webs,
     /// The desktop, seen through the window.
     backdrop: Option<backdrop::Backdrop>,
+    /// Where Everglass draws the window's buttons on Wayland, once the keyboard was in the window.
+    #[cfg(target_os = "linux")]
+    shadow: Option<everglass_linux::Shadow>,
     /// The layouts of Windows 11, where Everglass draws the window's buttons.
     #[cfg(target_os = "windows")]
     layouts: Option<everglass_windows::Layouts<Arc<Window>>>,
@@ -362,6 +370,16 @@ struct Shell {
     failed: Option<Error>,
 }
 
+/// Which window of Wayland it is: where its `wl_surface` is in memory.
+#[cfg(target_os = "linux")]
+fn number(window: &Window) -> Option<usize> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Wayland(h) => Some(h.surface.as_ptr() as usize),
+        _ => None,
+    }
+}
+
 /// For how long a window stays where it is before the app is told.
 const STAYS: Duration = Duration::from_millis(300);
 
@@ -423,6 +441,8 @@ impl Open {
             access,
             webs: web::Webs::default(),
             backdrop,
+            #[cfg(target_os = "linux")]
+            shadow: None,
             #[cfg(target_os = "windows")]
             layouts,
             window,
@@ -601,6 +621,16 @@ impl Open {
     fn dress(&mut self) {
         if let Some(b) = &mut self.backdrop {
             b.dress(self.app.env().theme.dark);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(s) = &mut self.shadow {
+            let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            let fills = self.window.is_maximized() || self.window.fullscreen().is_some();
+            if s.fit((!fills).then(|| (size.width.round() as i32, size.height.round() as i32))) {
+                // It waits for a frame, also when that looks like the last one.
+                self.shown.clear();
+                self.owed = true;
+            }
         }
         #[cfg(target_os = "windows")]
         if let Some(l) = &self.layouts {
@@ -963,13 +993,17 @@ impl Shell {
 
     /// Files over a window on Wayland. Where they are comes with them, so no one has to ask for that.
     #[cfg(target_os = "linux")]
+    fn shadow(&mut self, shadow: everglass_linux::Shadow) {
+        let Some(o) = self.open.iter_mut().find(|o| number(&o.window) == Some(shadow.surface())) else { return };
+        if o.shadow.is_none() && o.app.merged_title_bar() {
+            o.shadow = Some(shadow);
+            o.dress();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     fn held(&mut self, held: everglass_linux::Held) {
         use everglass_linux::Held;
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let number = |w: &Window| match w.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Wayland(h)) => Some(h.surface.as_ptr() as usize),
-            _ => None,
-        };
         let (Held::Over { surface, x, y } | Held::Dropped { surface, x, y, .. }) = held else {
             let over = self.over.take().and_then(|id| self.open.iter().position(|o| o.window.id() == id));
             return over.into_iter().for_each(|i| self.handle(i, Input::OverEnd));
@@ -1081,6 +1115,8 @@ impl ApplicationHandler<Event> for Shell {
             }
             #[cfg(target_os = "linux")]
             Event::Held(held) => self.held(held),
+            #[cfg(target_os = "linux")]
+            Event::Shadow(shadow) => self.shadow(*shadow),
             #[cfg(target_os = "windows")]
             Event::OnButton(window, what) => return self.on_button(events, window, what),
             Event::Opened(words) => {
@@ -1104,7 +1140,10 @@ impl ApplicationHandler<Event> for Shell {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // Before the windows go, however the app ended.
         #[cfg(target_os = "linux")]
-        self.drops.take();
+        {
+            self.open.iter_mut().for_each(|o| drop(o.shadow.take()));
+            self.drops.take();
+        }
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {

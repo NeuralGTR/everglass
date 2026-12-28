@@ -9,9 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use raw_window_handle::{DisplayHandle, HandleError};
 use wayland_client::protocol::{wl_compositor, wl_surface};
+use wayland_protocols::wp::viewporter::server::{wp_viewport as s_view, wp_viewporter as s_viewporter};
 use wayland_server::protocol::{
-    wl_compositor as s_compositor, wl_data_device as s_device, wl_data_device_manager as s_manager, wl_data_offer as s_offer,
-    wl_data_source as s_source, wl_seat as s_seat, wl_surface as s_surface,
+    wl_buffer as s_buffer, wl_compositor as s_compositor, wl_data_device as s_device, wl_data_device_manager as s_manager,
+    wl_data_offer as s_offer, wl_data_source as s_source, wl_keyboard as s_keyboard, wl_region as s_region, wl_seat as s_seat,
+    wl_shm as s_shm, wl_shm_pool as s_pool, wl_subcompositor as s_below, wl_subsurface as s_place, wl_surface as s_surface,
 };
 use wayland_server::{Client, DataInit, Display, DisplayHandle as Server, GlobalDispatch, New, Resource};
 
@@ -23,13 +25,19 @@ enum Do {
     Hold(&'static str, Vec<u8>),
     Leave,
     Drop,
+    /// The keyboard comes to the window.
+    Focus,
     /// The desktop ends.
     End,
 }
 
 #[derive(Default)]
 struct Desktop {
+    /// The window's. All others are of its shadow.
     surface: Option<s_surface::WlSurface>,
+    keyboard: Option<s_keyboard::WlKeyboard>,
+    /// What was asked for the shadow.
+    around: Arc<Mutex<Around>>,
     device: Option<s_device::WlDataDevice>,
     offer: Option<s_offer::WlDataOffer>,
     names: Vec<u8>,
@@ -37,6 +45,21 @@ struct Desktop {
     silent: bool,
     kept: Vec<OwnedFd>,
     asked: Arc<Mutex<Vec<&'static str>>>,
+}
+
+/// What the desktop knows of the shadow.
+#[derive(Default)]
+struct Around {
+    surfaces: usize,
+    gone: usize,
+    places: Vec<(i32, i32)>,
+    sizes: Vec<(i32, i32)>,
+    /// Pictures that were given, and taken away.
+    given: usize,
+    taken: usize,
+    pictures: usize,
+    /// How long the memory of the pictures is, in bytes.
+    long: u64,
 }
 
 macro_rules! global {
@@ -48,7 +71,12 @@ macro_rules! global {
         }
     )*};
 }
-global!(s_compositor::WlCompositor, s_seat::WlSeat, s_manager::WlDataDeviceManager);
+global!(s_compositor::WlCompositor, s_manager::WlDataDeviceManager, s_below::WlSubcompositor, s_shm::WlShm, s_viewporter::WpViewporter);
+impl GlobalDispatch<s_seat::WlSeat, ()> for Desktop {
+    fn bind(_: &mut Self, _: &Server, _: &Client, new: New<s_seat::WlSeat>, _: &(), init: &mut DataInit<'_, Self>) {
+        init.init(new, ()).capabilities(s_seat::Capability::Keyboard);
+    }
+}
 
 macro_rules! hears {
     ($t:ty, |$here:ident, $r:ident, $init:ident| $does:expr) => {
@@ -67,11 +95,55 @@ macro_rules! hears {
         }
     };
 }
-hears!(s_compositor::WlCompositor, |here, r, init| if let s_compositor::Request::CreateSurface { id } = r {
-    here.surface = Some(init.init(id, ()));
+hears!(s_compositor::WlCompositor, |here, r, init| match r {
+    s_compositor::Request::CreateSurface { id } => {
+        let new = init.init(id, ());
+        if here.surface.is_none() {
+            here.surface = Some(new);
+        } else {
+            here.around.lock().unwrap().surfaces += 1;
+        }
+    }
+    s_compositor::Request::CreateRegion { id } => drop(init.init(id, ())),
+    _ => {}
 });
-hears!(s_surface::WlSurface, |_here, _r, _init| ());
-hears!(s_seat::WlSeat, |_here, _r, _init| ());
+hears!(s_surface::WlSurface, |here, r, _init| match r {
+    s_surface::Request::Attach { buffer: Some(_), .. } => here.around.lock().unwrap().given += 1,
+    s_surface::Request::Attach { .. } => here.around.lock().unwrap().taken += 1,
+    s_surface::Request::Destroy => here.around.lock().unwrap().gone += 1,
+    _ => {}
+});
+hears!(s_seat::WlSeat, |here, r, init| if let s_seat::Request::GetKeyboard { id } = r {
+    here.keyboard = Some(init.init(id, ()));
+});
+hears!(s_keyboard::WlKeyboard, |_here, _r, _init| ());
+hears!(s_region::WlRegion, |_here, _r, _init| ());
+hears!(s_buffer::WlBuffer, |_here, _r, _init| ());
+hears!(s_shm::WlShm, |here, r, init| if let s_shm::Request::CreatePool { id, fd, .. } = r {
+    here.around.lock().unwrap().long = std::fs::File::from(fd).metadata().unwrap().len();
+    init.init(id, ());
+});
+hears!(s_pool::WlShmPool, |here, r, init| if let s_pool::Request::CreateBuffer { id, offset, width, height, stride, .. } = r {
+    // A desktop ends the connection, and with it the app, when it isn't so.
+    let mut a = here.around.lock().unwrap();
+    assert!(offset >= 0 && width > 0 && height > 0 && stride >= 4 * width);
+    assert!((offset + stride * height) as u64 <= a.long, "it ends within the memory");
+    a.pictures += 1;
+    init.init(id, ());
+});
+hears!(s_below::WlSubcompositor, |here, r, init| if let s_below::Request::GetSubsurface { id, parent, .. } = r {
+    assert_eq!(Some(&parent), here.surface.as_ref());
+    init.init(id, ());
+});
+hears!(s_place::WlSubsurface, |here, r, _init| if let s_place::Request::SetPosition { x, y } = r {
+    here.around.lock().unwrap().places.push((x, y));
+});
+hears!(s_viewporter::WpViewporter, |_here, r, init| if let s_viewporter::Request::GetViewport { id, .. } = r {
+    init.init(id, ());
+});
+hears!(s_view::WpViewport, |here, r, _init| if let s_view::Request::SetDestination { width, height } = r {
+    here.around.lock().unwrap().sizes.push((width, height));
+});
 hears!(s_source::WlDataSource, |_here, _r, _init| ());
 hears!(s_device::WlDataDevice, |_here, _r, _init| ());
 hears!(s_manager::WlDataDeviceManager, |here, r, init| match r {
@@ -108,6 +180,7 @@ impl Desktop {
             }
             Do::Leave => device.leave(),
             Do::Drop => device.drop(),
+            Do::Focus => self.keyboard.as_ref().unwrap().enter(1, self.surface.as_ref().unwrap(), Vec::new()),
             Do::End => {}
         }
     }
@@ -150,6 +223,8 @@ impl Dispatch<WlRegistry, Sender<wl_surface::WlSurface>> for App {
 struct Trial {
     desktop: Sender<Do>,
     told: Receiver<Held>,
+    shadows: Receiver<Shadow>,
+    around: Arc<Mutex<Around>>,
     asked: Arc<Mutex<Vec<&'static str>>>,
     /// The connection is no longer used.
     free: Arc<AtomicBool>,
@@ -162,7 +237,8 @@ fn trial(silent: bool) -> Trial {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let (desktop, orders) = channel();
     let asked = Arc::new(Mutex::new(Vec::new()));
-    let mut state = Desktop { silent, asked: asked.clone(), ..Desktop::default() };
+    let around = Arc::new(Mutex::new(Around::default()));
+    let mut state = Desktop { silent, asked: asked.clone(), around: around.clone(), ..Desktop::default() };
     let (ready, is_ready) = channel();
     std::thread::spawn(move || {
         let mut display = Display::<Desktop>::new().unwrap();
@@ -170,12 +246,15 @@ fn trial(silent: bool) -> Trial {
         server.create_global::<Desktop, s_compositor::WlCompositor, ()>(1, ());
         // The manager comes before the seat, as it may.
         server.create_global::<Desktop, s_manager::WlDataDeviceManager, ()>(3, ());
-        server.create_global::<Desktop, s_seat::WlSeat, ()>(1, ());
+        server.create_global::<Desktop, s_seat::WlSeat, ()>(3, ());
+        server.create_global::<Desktop, s_below::WlSubcompositor, ()>(1, ());
+        server.create_global::<Desktop, s_shm::WlShm, ()>(1, ());
+        server.create_global::<Desktop, s_viewporter::WpViewporter, ()>(1, ());
         server.insert_client(theirs, Arc::new(())).unwrap();
         let mut said = false;
         loop {
             display.dispatch_clients(&mut state).unwrap();
-            if state.device.is_some() && state.surface.is_some() && !std::mem::replace(&mut said, true) {
+            if state.device.is_some() && state.keyboard.is_some() && state.surface.is_some() && !std::mem::replace(&mut said, true) {
                 ready.send(()).unwrap();
             }
             match orders.recv_timeout(Duration::from_millis(2)) {
@@ -195,7 +274,9 @@ fn trial(silent: bool) -> Trial {
     connection.flush().unwrap();
     let free = Arc::new(AtomicBool::new(false));
     let (tell, told) = channel();
-    let drops = Drops::listen(Owner(connection.backend(), free.clone()), move |h| drop(tell.send(h))).unwrap().unwrap();
+    let (give, shadows) = channel();
+    let owner = Owner(connection.backend(), free.clone());
+    let drops = Drops::listen(owner, move |h| drop(tell.send(h)), move |s| drop(give.send(s))).unwrap().unwrap();
     // The window goes on reading, as winit does.
     let reads = connection.clone();
     std::thread::spawn(move || {
@@ -206,7 +287,7 @@ fn trial(silent: bool) -> Trial {
     });
     is_ready.recv_timeout(Duration::from_secs(10)).unwrap();
     let number = surface.id().as_ptr() as usize;
-    Trial { desktop, told, asked, free, drops: Some(drops), window: Some((connection, surface)), surface: number }
+    Trial { desktop, told, shadows, around, asked, free, drops: Some(drops), window: Some((connection, surface)), surface: number }
 }
 
 impl Trial {
@@ -319,4 +400,68 @@ fn only_files_of_this_computer_are_taken() {
     );
     assert_eq!(files(list.as_bytes()), [PathBuf::from("/a"), PathBuf::from("/b%")]);
     assert!(files(b"").is_empty());
+}
+
+impl Trial {
+    fn shadow(&self) -> Shadow {
+        self.desktop.send(Do::Focus).unwrap();
+        self.shadows.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+    /// Waits until the desktop knows it.
+    fn around(&self, known: impl Fn(&Around) -> bool) -> std::sync::MutexGuard<'_, Around> {
+        self.window.as_ref().unwrap().0.flush().unwrap();
+        for _ in 0..5000 {
+            let a = self.around.lock().unwrap();
+            if known(&a) {
+                return a;
+            }
+            drop(a);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the desktop never heard of it")
+    }
+}
+
+#[test]
+fn a_shadow_goes_around_the_window_that_the_keyboard_comes_to() {
+    let t = trial(false);
+    let mut s = t.shadow();
+    assert_eq!(s.surface(), t.surface);
+    assert!(s.fit(Some((400, 300))) && !s.fit(Some((400, 300))), "the same size asks for nothing");
+    {
+        let a = t.around(|a| a.given == 8 && a.sizes.len() == 8);
+        assert_eq!((a.surfaces, a.places[0], a.places[7]), (8, (-24, -24), (400, 300)));
+        assert_eq!(a.sizes[1], (400, 25), "along the top, and one pixel under the window");
+        assert_eq!(a.pictures, 8);
+    }
+    assert!(s.fit(Some((500, 200))));
+    assert_eq!(t.around(|a| a.sizes.len() == 16).given, 8, "it only moves");
+    // The window fills the screen, and no longer.
+    assert!(s.fit(None) && !s.fit(None));
+    assert_eq!(t.around(|a| a.taken == 8).surfaces, 8);
+    assert!(s.fit(Some((400, 300))));
+    assert_eq!(t.around(|a| a.given == 16).surfaces, 8);
+    // Another window has the same pictures.
+    let mut other = t.shadow();
+    assert!(other.fit(Some((10, 10))));
+    assert_eq!(t.around(|a| a.given == 24).pictures, 8);
+    drop((s, other));
+    drop(t.around(|a| a.gone == 16));
+}
+
+#[test]
+fn a_shadow_does_nothing_without_its_window_or_connection() {
+    let t = trial(false);
+    let (mut late, mut never) = (t.shadow(), t.shadow());
+    assert!(late.fit(Some((400, 300))));
+    drop(t.around(|a| a.given == 8));
+    t.window.as_ref().unwrap().1.destroy();
+    assert!(!late.fit(Some((500, 300))) && !never.fit(Some((400, 300))), "the window is closed");
+    drop((late, never));
+    let mut t = trial(false);
+    let mut s = t.shadow();
+    assert!(s.fit(Some((400, 300))));
+    t.drops.take();
+    assert!(t.free.load(Ordering::SeqCst), "a shadow doesn't hold the connection");
+    assert!(!s.fit(Some((500, 300))));
 }
