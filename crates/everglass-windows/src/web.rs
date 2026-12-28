@@ -17,6 +17,7 @@ use webview2_com::{
     ProfileGetBrowserExtensionsCompletedHandler, ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
     StateChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
+use windows::Win32::Foundation::ERROR_INVALID_STATE;
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 
 /// What the page is asked for in one go, and what then becomes of the answer.
@@ -53,6 +54,12 @@ pub enum Edit {
     PastePlain,
     Delete,
     SelectAll,
+}
+
+/// Whether a view wasn't made because the browser on the folder of its data still runs with other options. Microsoft names this
+/// error for that alone.
+pub fn in_use(why: &webview2_com::Error) -> bool {
+    matches!(why, webview2_com::Error::WindowsError(e) if e.code() == ERROR_INVALID_STATE.to_hresult())
 }
 
 /// Why a page can't be reached.

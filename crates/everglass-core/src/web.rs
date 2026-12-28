@@ -530,7 +530,8 @@ impl Web {
         self
     }
     /// Sends everything the page asks for through this proxy, also what is for this computer itself. Where that can't be, it
-    /// fails and loads nothing. Views with the same named profile go through the same one. Another proxy makes another view.
+    /// fails and loads nothing. Views with the same named profile go through the same one. Another proxy makes another view. On
+    /// Windows that one may wait up to ten seconds, until the profile's browser with the old proxy has ended.
     pub fn through(mut self, proxy: Through) -> Self {
         self.through = Some(proxy);
         self

@@ -50,6 +50,11 @@ mod none {
             false
         }
 
+        /// No view waits for its profile.
+        pub fn again(&self) -> Option<std::time::Instant> {
+            None
+        }
+
         /// Nothing was in front of the window.
         pub fn bared(&mut self) -> bool {
             false
@@ -676,8 +681,54 @@ mod real {
         shown: Vec<Shown>,
         /// Elements whose view can't be made, so that it isn't tried again and again.
         failed: Vec<u64>,
+        /// Elements whose view can't be made yet, as their profile is still in use with another proxy.
+        later: Vec<Later>,
         /// Where pages were seen when it was last asked.
         lay: Vec<Rect>,
+    }
+
+    /// Why there is no view.
+    struct Refused {
+        why: String,
+        /// The browser of its profile still runs with other options, as another proxy. It ends by itself once its views are gone,
+        /// also those of a program that was ended. Only Windows has that.
+        in_use: bool,
+    }
+
+    impl<T: Into<String>> From<T> for Refused {
+        fn from(why: T) -> Self {
+            Self { why: why.into(), in_use: false }
+        }
+    }
+
+    /// A view that is made later.
+    struct Later {
+        id: u64,
+        kind: Kind,
+        again: Again,
+        /// What the page is told once it is there.
+        waiting: VecDeque<WebDo>,
+    }
+
+    /// When something is tried again that didn't work since then.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct Again {
+        since: Instant,
+        pub(super) at: Instant,
+        step: Duration,
+    }
+
+    impl Again {
+        /// How long it is tried.
+        pub(super) const LONGEST: Duration = Duration::from_secs(10);
+
+        /// The next time after one that didn't work, or nothing when that was long enough. The first come quickly. Each leaves an
+        /// empty window behind in the app's own until that closes, so there are only few.
+        pub(super) fn after(before: Option<Self>, now: Instant) -> Option<Self> {
+            let since = before.map_or(now, |b| b.since);
+            let step = before.map_or(Duration::from_millis(100), |b| (b.step * 2).min(Duration::from_secs(1)));
+            (now.duration_since(since) < Self::LONGEST).then(|| Self { since, at: now + step, step })
+        }
     }
 
     thread_local! {
@@ -715,7 +766,7 @@ mod real {
         let mut shown = match Shown::new(&wanted, window, Some(what.opener)) {
             Ok(s) => s,
             Err(why) => {
-                tell(n, WebEvent::Failed(why));
+                tell(n, WebEvent::Failed(why.why));
                 return NewWindowResponse::Deny;
             }
         };
@@ -757,13 +808,16 @@ mod real {
     }
 
     impl Webs {
-        /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something.
+        /// Makes, moves and closes views as the app says, and tells it what happened in them. True when it was told something,
+        /// or when a view has to be tried again.
         pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>, now: f64) -> bool {
             #[cfg(target_os = "linux")]
             linux::turn(!self.shown.is_empty());
             let wanted = app.web_views();
             let zoom = app.env().zoom;
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
+            // What another view was to be told isn't for this one.
+            self.later.retain(|l| wanted.iter().any(|w| w.id == l.id && l.kind == kind(&w.web)));
             at_once(|| self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web))));
             let mut told = false;
             for w in &wanted {
@@ -772,23 +826,40 @@ mod real {
                 }
                 match self.shown.iter_mut().find(|s| s.id == w.id) {
                     Some(s) => s.become_like(w, zoom),
-                    None => match Shown::of(w, window) {
-                        Ok(mut s) => {
-                            // Placed first, so that the page finds itself in its size.
-                            s.become_like(w, zoom);
-                            self.shown.push(s);
+                    None => {
+                        let before = self.later.iter().position(|l| l.id == w.id);
+                        if before.is_some_and(|i| self.later[i].again.at > Instant::now()) {
+                            continue;
                         }
-                        Err(why) => {
-                            self.failed.push(w.id);
-                            app.web_told(w.id, WebEvent::Failed(why));
-                            told = true;
+                        let before = before.map(|i| self.later.remove(i));
+                        let again = before.as_ref().map(|l| l.again);
+                        let waiting = before.map(|l| l.waiting).unwrap_or_default();
+                        match Shown::of(w, window) {
+                            Ok(mut s) => {
+                                s.waiting = waiting;
+                                // Placed first, so that the page finds itself in its size.
+                                s.become_like(w, zoom);
+                                self.shown.push(s);
+                            }
+                            Err(no) => {
+                                match Again::after(again, Instant::now()).filter(|_| no.in_use) {
+                                    Some(again) => self.later.push(Later { id: w.id, kind: kind(&w.web), again, waiting }),
+                                    None => {
+                                        self.failed.push(w.id);
+                                        app.web_told(w.id, WebEvent::Failed(no.why));
+                                    }
+                                }
+                                told = true;
+                            }
                         }
-                    },
+                    }
                 }
             }
             for (id, what) in app.take_web() {
                 if let Some(s) = self.shown.iter_mut().find(|s| s.id == id) {
                     s.waiting.push_back(what);
+                } else if let Some(l) = self.later.iter_mut().find(|l| l.id == id) {
+                    l.waiting.push_back(what);
                 }
             }
             self.shown.iter_mut().for_each(Shown::go_on);
@@ -816,6 +887,11 @@ mod real {
             cfg!(target_os = "linux") && !self.shown.is_empty()
         }
 
+        /// When a view that couldn't be made yet is tried again.
+        pub fn again(&self) -> Option<Instant> {
+            self.later.iter().map(|l| l.again.at).min()
+        }
+
         /// Whether a page left a place since the last time, and what the window showed there is gone. X11 keeps nothing of
         /// what is behind a window, and doesn't say that it has to be drawn again.
         pub fn bared(&mut self) -> bool {
@@ -840,7 +916,7 @@ mod real {
         }
 
         /// The view that a page opened, or a new one.
-        fn of(w: &Wanted, window: &Arc<Window>) -> Result<Self, String> {
+        fn of(w: &Wanted, window: &Arc<Window>) -> Result<Self, Refused> {
             let Page::Opened(n) = w.web.page else { return Self::new(w, window, None) };
             let mine = |o: &Opened| o.within == window.id() && o.shown.n == n;
             let it = OPENED.with_borrow_mut(|all| all.iter().position(mine).map(|i| all.remove(i).shown));
@@ -850,7 +926,7 @@ mod real {
         }
 
         /// A new view, or the one for a window that a page opens.
-        fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, String> {
+        fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, Refused> {
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             // One that can't be kept is a throwaway one from here on.
@@ -893,12 +969,12 @@ mod real {
         }
 
         #[cfg(target_os = "macos")]
-        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, String> {
+        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, Refused> {
             Self::build(WebViewBuilder::new(), w, window, n, from)
         }
 
         #[cfg(not(target_os = "macos"))]
-        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, String> {
+        fn make(w: &Wanted, window: &Arc<Window>, n: u64, from: Option<NewWindowOpener>) -> Result<Self, Refused> {
             #[cfg(target_os = "linux")]
             linux::start(window)?;
             KEPT.with_borrow_mut(|kept| {
@@ -924,7 +1000,7 @@ mod real {
             window: &Arc<Window>,
             n: u64,
             from: Option<NewWindowOpener>,
-        ) -> Result<Self, String> {
+        ) -> Result<Self, Refused> {
             let opened = from.is_some();
             #[cfg(target_os = "windows")]
             let builder = match &from {
@@ -1030,7 +1106,13 @@ mod real {
             let view = builder.build_as_child(&room);
             #[cfg(not(target_os = "macos"))]
             let view = builder.build_as_child(window);
-            let view = view.map_err(|e| format!("The system's web view could not be started: {e}."))?;
+            let view = view.map_err(|e| {
+                #[cfg(target_os = "windows")]
+                let in_use = matches!(&e, wry::Error::WebView2Error(e) if everglass_windows::in_use(e));
+                #[cfg(not(target_os = "windows"))]
+                let in_use = false;
+                Refused { why: format!("The system's web view could not be started: {e}."), in_use }
+            })?;
             #[cfg(target_os = "macos")]
             if let Some(main) = objc2::MainThreadMarker::new() {
                 // Whether there is a proxy, and whether it is given a name and a password.
@@ -2471,6 +2553,23 @@ mod tests {
         for good in ["example.com", "localhost.example.com", "1.2.3.4.example.com", "notlocalhost"] {
             assert!(!past_proxy(&format!("http://{good}/")), "{good}");
         }
+    }
+
+    #[test]
+    fn a_profile_in_use_is_tried_again_for_a_limited_time() {
+        use std::time::{Duration, Instant};
+        let begun = Instant::now();
+        let mut now = begun;
+        let (mut last, mut tries) = (None, 1);
+        while let Some(again) = Again::after(last, now) {
+            assert!(again.at > now && again.at - now <= Duration::from_secs(1));
+            now = again.at;
+            (last, tries) = (Some(again), tries + 1);
+        }
+        assert!(now - begun >= Again::LONGEST && now - begun <= Again::LONGEST + Duration::from_secs(1));
+        assert!((10..20).contains(&tries), "{tries}");
+        // The first is soon.
+        assert_eq!(Again::after(None, begun).map(|a| a.at - begun), Some(Duration::from_millis(100)));
     }
 
     #[test]
