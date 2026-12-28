@@ -269,6 +269,10 @@ const LEAVING: Duration = Duration::from_secs(1);
 
 /// Hiding the app with its window, or after it.
 enum Dock {
+    /// The app was still hidden when it was asked to hide, as macOS hadn't shown it yet after it was asked to. Then macOS
+    /// does nothing, and shows it after all. So it is asked again once it is there, but not after this time: then it is
+    /// the user who shows it.
+    Crossing(Instant),
     /// The app is asked to hide with its window, and until then nothing says that they are back.
     Leaving(Instant),
     /// They are hidden.
@@ -496,7 +500,7 @@ impl Open {
     /// Hides the window, and with it the app when it has no other.
     fn hide(&mut self, only: bool) {
         self.hid = true;
-        self.coming = false;
+        let crossing = std::mem::take(&mut self.coming) && system::app_hidden();
         if self.window.is_visible().is_none() {
             // Wayland and phones can't, so it goes to the task bar where there is one, and is drawn as long as it is seen.
             return self.window.set_minimized(true);
@@ -504,7 +508,8 @@ impl Open {
         self.away = true;
         // A window that is hidden with its app comes back with a click in the Dock.
         if only && system::hide_app() {
-            self.dock.get_or_insert(Dock::Leaving(Instant::now() + LEAVING));
+            let until = Instant::now() + LEAVING;
+            self.dock.get_or_insert(if crossing { Dock::Crossing(until) } else { Dock::Leaving(until) });
         } else {
             self.window.set_visible(false);
         }
@@ -516,7 +521,11 @@ impl Open {
         let hidden = system::app_hidden;
         self.dock = match self.dock.take() {
             _ if !self.away => None,
-            Some(Dock::Leaving(at)) if at <= Instant::now() && hidden() => Some(Dock::Gone),
+            Some(Dock::Crossing(_)) if !hidden() => {
+                system::hide_app();
+                Some(Dock::Leaving(Instant::now() + LEAVING))
+            }
+            Some(Dock::Crossing(at) | Dock::Leaving(at)) if at <= Instant::now() && hidden() => Some(Dock::Gone),
             // The user was faster, or the system didn't hide it.
             Some(Dock::Leaving(at)) if at <= Instant::now() => {
                 self.back();
@@ -550,7 +559,7 @@ impl Open {
     /// was hidden: then it isn't back, and an app that waits for its work to end without a window would wait for ever. Gives
     /// whether it is there. Wayland and phones can't hide a window, so there it always is.
     fn seen(&mut self) -> bool {
-        let there = self.window.is_visible() != Some(false) && !matches!(self.dock, Some(Dock::Leaving(_)));
+        let there = self.window.is_visible() != Some(false) && !matches!(self.dock, Some(Dock::Crossing(_) | Dock::Leaving(_)));
         if there {
             self.back();
         }
@@ -923,7 +932,10 @@ impl Shell {
         }
         let timer = o.app.next_timer().map(|at| self.started + Duration::from_secs_f64(at.max(0.0)));
         let held = self.open.iter().any(|o| o.held).then(|| Instant::now() + HOLD);
-        let dock = self.open.first().and_then(|o| if let Some(Dock::Later(at) | Dock::Leaving(at)) = o.dock { Some(at) } else { None });
+        let dock = self
+            .open
+            .first()
+            .and_then(|o| if let Some(Dock::Later(at) | Dock::Crossing(at) | Dock::Leaving(at)) = o.dock { Some(at) } else { None });
         let pages = self.open.iter().any(|o| o.webs.busy()).then(|| Instant::now() + PAGES);
         let moved = self.open.iter().filter_map(|o| o.moved).min();
         let retries = self.open.iter_mut().filter_map(Open::wake);
