@@ -109,10 +109,9 @@ impl<A: App> Runtime<A> {
         while let Some(k) = at {
             let p = self.nodes[k].parent;
             if let Some(p) = p
-                && matches!(self.nodes[p].el.kind, Kind::List { .. })
-                && let Some(nth) = self.nodes[p].children.iter().position(|c| *c == k)
+                && let Some(r) = self.nodes[k].row
             {
-                row = Some((self.nodes[p].id, self.first_row(p) + nth));
+                row = Some((self.nodes[p].id, r));
                 break;
             }
             at = p;
@@ -217,10 +216,7 @@ impl<A: App> Runtime<A> {
 
     fn spot_of(&self, i: usize) -> Spot {
         let lines = self.nodes[i].parent.filter(|p| self.nodes[*p].el.lines.is_some());
-        match lines.and_then(|p| Some((p, self.nodes[p].children.iter().position(|c| *c == i)?))) {
-            Some((p, nth)) => (p, self.first_row(p) + nth),
-            None => (i, 0),
-        }
+        lines.zip(self.nodes[i].row).unwrap_or((i, 0))
     }
 
     /// Both ends of the selection, the one that comes first on screen first.

@@ -43,6 +43,7 @@
 - **A window that was hidden stays hidden for the app.** On X11 with a window manager, and now and then on macOS, `App::came_back` came right after `cx.hide()`, so an app that ends once its work is done without a window never did.
 - **`cx.hide_or_quit`** hides the window, or ends the app where that can't be, as on Wayland.
 - **Quitting from the Dock**, or by logging out, asks `App::leaving` as the menu does.
+- **Rows of a list that stay while they are out of sight**, `keep_rows`: a web page or a live view in one goes on instead of beginning anew when it comes back. The rows between aren't built.
 - **Scrolling to the middle**, at once or gliding: `cx.reveal_as` and `cx.reveal_row_as` with `Reveal`. Several reveals in one update are all done; before, only the last was.
 - **Text that takes the whole width** once it has a second line, `wrap_wide`.
 - **Text in a box that ends within a pixel**, as when 337 are shared by two columns, is no longer cut off at its last line.

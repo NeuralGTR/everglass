@@ -63,7 +63,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **A grid of letters**, `lines`: columns that hold whatever the font, colours, a cursor, and scrollback that can all be selected while only what is in sight is laid out.
 - **Editing code**, `code`: colours made for the lines in sight, numbers, filled lines, marks under words, indenting, undo, and `cx.select` and `on_select` for a search.
 - **Dragging things inside an app**, `carries` and `takes`: by pointer, finger, keyboard, screen reader and the step `carry`, with lists that scroll at their edge.
-- **Lists that can be steered**, `cx.reveal_row`, `follow_row` and `on_rows`, and the step `row`.
+- **Lists that can be steered**, `cx.reveal_row`, `follow_row`, `on_rows` and `keep_rows`, and the step `row`.
 - **Tables**, `ui::Table`, and **trees**, `ui::tree`. One row or several can be chosen, `ui::Chosen`.
 - **More layout**: `share`, `w_part`, `grid_of`, `margin`, and room on one side that follows the direction of reading.
 - **Fields for more than text**: `ui::number`, `ui::combo` that suggests while you type, `ui::DateField` with a calendar, `ui::time` and `ui::color`. Behind them, for any field: `on_commit` and `suggests`.

@@ -91,14 +91,12 @@ impl<A: App> Runtime<A> {
             if let Kind::List { count, .. } = n.el.kind {
                 a.set_size_of_set(count);
                 // The keyboard is on the list, and in it on the row that is chosen.
-                let rows = n.children.iter().filter(|c| !self.nodes[**c].el.layer);
-                if let Some(row) = n.el.follow.and_then(|r| rows.clone().nth(r.checked_sub(self.first_row(i))?)) {
+                if let Some(row) = n.el.follow.and_then(|r| n.children.iter().find(|c| self.nodes[**c].row == Some(r))) {
                     a.set_active_descendant(NodeId(self.nodes[*row].id));
                 }
             }
-            if let Some(p) = n.parent.filter(|p| matches!(self.nodes[*p].el.kind, Kind::List { .. })) {
-                let at = self.nodes[p].children.iter().position(|c| *c == i).unwrap_or_default();
-                a.set_position_in_set(self.first_row(p) + at);
+            if let Some(row) = n.row {
+                a.set_position_in_set(row);
             }
             let lands = info.takes && self.carry.as_ref().is_some_and(|c| c.held);
             if (info.pressable || info.carries || lands) && !info.disabled {

@@ -688,6 +688,7 @@ impl<M> More<M> {
         on_drop: None,
         on_rows: None,
         follow: None,
+        kept_rows: Vec::new(),
         focus: None,
         sorted: None,
         level: None,
@@ -802,6 +803,8 @@ pub struct More<M> {
     pub(crate) on_rows: Option<OnRows<M>>,
     /// The row of a list that is kept in sight.
     pub(crate) follow: Option<usize>,
+    /// The rows of a list that are built out of sight too.
+    pub(crate) kept_rows: Vec<usize>,
     pub(crate) focus: Option<bool>,
     pub(crate) sorted: Option<bool>,
     pub(crate) level: Option<usize>,
@@ -1940,6 +1943,13 @@ impl<M> El<M> {
         self.follow = row;
         self
     }
+    /// Rows of a [`list`], [`feed`] or [`lines`] that stay built while they are out of sight, by their numbers: one with a
+    /// [`web`] page or a [`live_view`] in it, which would end and begin anew. The rows between aren't built. Each one costs
+    /// as much as a row in sight, so name only those that need it.
+    pub fn keep_rows(mut self, rows: impl IntoIterator<Item = usize>) -> Self {
+        self.kept_rows = rows.into_iter().collect();
+        self
+    }
     /// Whether the keyboard can go to it. It can when there is something to press, type or set. Say yes for something that
     /// only has [`on_key`](Self::on_key), and no for the rows of something that handles the keys for all of them: a press on
     /// one then gives the keyboard to what it is in.
@@ -2236,6 +2246,7 @@ impl<M> El<M> {
                 on_drop,
                 on_rows,
                 follow: m.follow,
+                kept_rows: m.kept_rows,
                 focus: m.focus,
                 sorted: m.sorted,
                 level: m.level,

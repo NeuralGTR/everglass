@@ -149,7 +149,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Drawing of an app's own, and charts: lines, areas and bars over one scale, and the parts of a whole as a ring, `ui::pie`, each point named for screen readers and agents | tested without a window. No zooming into a chart |
 | Work on other threads that sends many messages and can be stopped, and messages that come every so often | works |
 | Scrolling, lists of any length with rows of any height, keyboard focus, springs | works |
-| Lists that go to a row and tell which ones are seen; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row or several can be chosen |
+| Lists that go to a row, tell which ones are seen, and keep rows out of sight that the app names, such as one with a web page; tables with a head that stays, sorting, other widths and any number of rows; trees. All with the arrow keys | tested without a window; not yet tried by hand. One row or several can be chosen |
 | What a terminal needs: lines of letters in columns, wide ones and other fonts too, any number of them, selected and copied; taking what is typed and pasted; knowing how many letters fit | tested without a window; not yet tried by hand |
 | Files and pictures pasted; files dropped, and shown where they would go while held | tested without a window; not yet tried by hand. On Wayland a program dragged files from another app into a real window |
 | Things carried from place to place in a window, with the pointer, the arrow keys, a screen reader or by an agent | tested without a window; not yet tried by hand, or with a finger. Nothing is dragged out to other apps |

@@ -91,6 +91,30 @@ assert!(s.find("label \"Row 40000\"").is_ok());
 
 A list needs a height: from `h`, `h_full` or `grow`.
 
+A row that is scrolled away ends, and is made anew when it comes back. What the app keeps itself, such as the words of a field, isn't touched by that. A web page or the picture of another program is: name its row in `keep_rows`, and it stays built, in its place, while the rows between aren't. `on_rows` still tells only the rows that can be seen. Each kept row costs as much as one in sight, so name only those that need it.
+
+```rust
+use everglass::prelude::*;
+
+struct Chat;
+
+impl App for Chat {
+    type Msg = ();
+    fn update(&mut self, _: (), _: &mut Cx<()>) {}
+    fn view(&self, _: &Env) -> El<()> {
+        let row = |i: usize| match i {
+            3 => web(Web::html("<p>A small app")).key("app").label("A small app").w_full().h(200.0),
+            _ => text(format!("Message {i}")),
+        };
+        feed(5_000, 24.0, row).keep_rows([3]).key("chat").w_full().h_full()
+    }
+}
+
+let mut s = everglass::test(Chat);
+s.scroll("#chat", 10_000.0).unwrap();
+assert!(s.find("#app").is_ok());
+```
+
 For code or a table that scrolls sideways, put a `col().w_content()` in the box with `scroll_x`. It is as wide as its widest line and never narrower than the box, so what fills the shorter lines reaches the end too. `no_wrap` keeps text from breaking.
 
 In a column that doesn't stretch it, text that goes on in a second line is as wide as its longest line, so a bubble around it leaves no empty room at the end. With `wrap_wide` it takes all the width it may have as soon as it needs a second line, as in CSS.

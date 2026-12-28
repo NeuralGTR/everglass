@@ -57,10 +57,10 @@ pub(crate) struct Node<M> {
     pub shown: Option<Rc<TextLayout>>,
     /// The text of a field.
     pub page: Option<Rc<Page>>,
-    /// The first row built, for lists.
-    first: usize,
-    /// How far down the first row built is.
-    above: f64,
+    /// Which row of a list it is.
+    pub row: Option<usize>,
+    /// How tall the rows above it are that aren't built.
+    skipped: f64,
     /// The element this is the open popup of.
     pub popup_of: Option<u64>,
     pub links: Vec<Link>,
@@ -992,10 +992,10 @@ impl<A: App> Runtime<A> {
         let n = &self.nodes[i];
         let Kind::List { .. } = n.el.kind else { return None };
         let sight = n.rect.intersect(n.clip);
-        let rows = n.children.iter().filter(|c| !self.nodes[**c].el.layer).enumerate();
-        let mut seen = rows.filter(|(_, c)| self.nodes[**c].rect.intersect(sight).height() > 0.5).map(|(k, _)| n.first + k);
+        let rows = n.children.iter().map(|c| &self.nodes[*c]);
+        let mut seen = rows.filter(|r| r.rect.intersect(sight).height() > 0.5).filter_map(|r| r.row);
         let first = seen.next()?;
-        Some((first, seen.last().unwrap_or(first)))
+        Some((first, seen.next_back().unwrap_or(first)))
     }
 
     /// Tells the app which rows can be seen, when that changed.
@@ -1329,8 +1329,10 @@ impl<A: App> Runtime<A> {
         }
         let text_scale = self.env.text_scale;
         let lines = el.lines.is_some();
-        // Only the rows in sight, and a few around them.
-        let (mut first, mut above, mut content) = (0, 0.0, 0.0);
+        // Only the rows in sight, a few around them, and those that the app keeps. With each comes how tall the rows above it
+        // are that aren't built.
+        let mut content = 0.0;
+        let mut numbers: Vec<(usize, f64)> = Vec::new();
         let rows: Vec<El<A::Msg>> = match &el.kind {
             Kind::List { count, row_height, row, fitted } => {
                 let tall = state.height.unwrap_or(self.env.size.height);
@@ -1342,7 +1344,8 @@ impl<A: App> Runtime<A> {
                 content = if *fitted { ((0..*count).map(each).sum::<f64>() - gap).max(0.0) } else { guess * *count as f64 };
                 let most = (content + pad(&el.style) - tall).max(0.0);
                 let scroll = if el.stick_to_end && !state.unstuck { most } else { state.scroll.min(most) };
-                let last = if *fitted {
+                let (first, last) = if *fitted {
+                    let (mut first, mut above) = (0, 0.0);
                     while first < *count && above + each(first) < scroll - 200.0 {
                         above += each(first);
                         first += 1;
@@ -1352,18 +1355,28 @@ impl<A: App> Runtime<A> {
                         y += each(last);
                         last += 1;
                     }
-                    last
+                    (first, last)
                 } else {
-                    first = ((scroll / guess) as usize).saturating_sub(3).min(*count);
-                    (((scroll + tall) / guess).ceil() as usize + 3).min(*count)
+                    let first = ((scroll / guess) as usize).saturating_sub(3).min(*count);
+                    (first, (((scroll + tall) / guess).ceil() as usize + 3).min(*count))
                 };
                 // Rows with selected text stay, so it can be copied. Lines are known without that.
                 let (first, last) = self.selected.as_ref().filter(|_| !lines).map_or((first, last), |s| s.widen(id, first, last, *count));
-                above = if *fitted { (0..first).map(each).sum() } else { guess * first as f64 };
+                let mut kept: Vec<usize> = el.kept_rows.iter().copied().filter(|r| r < count && !(first..last).contains(r)).collect();
+                kept.sort_unstable();
+                kept.dedup();
+                let (before, after) = kept.split_at(kept.partition_point(|r| *r < first));
+                let (mut next, mut skipped) = (0, 0.0);
+                for r in before.iter().copied().chain(first..last).chain(after.iter().copied()) {
+                    skipped += if *fitted { (next..r).map(each).sum() } else { guess * (r - next) as f64 };
+                    numbers.push((r, skipped));
+                    next = r + 1;
+                }
                 let (row, fitted, height) = (row.clone(), *fitted, *row_height);
                 let (line_look, source) = (&el.look, el.source);
-                (first..last)
-                    .map(|i| {
+                numbers
+                    .iter()
+                    .map(|&(i, _)| {
                         let mut r = row(i);
                         r.key.get_or_insert_with(|| i.to_string());
                         if lines {
@@ -1375,12 +1388,6 @@ impl<A: App> Runtime<A> {
             }
             _ => Vec::new(),
         };
-        // The first row may have been moved up for a selection.
-        if let Kind::List { row_height, fitted: false, .. } = &el.kind {
-            first = (above / f64::from(*row_height).max(1.0)).round() as usize;
-        } else if let Some(r) = rows.first().and_then(|r| r.key.as_ref()?.parse().ok()) {
-            first = r;
-        }
         let index = self.nodes.len();
         self.nodes.push(Node {
             id,
@@ -1398,8 +1405,8 @@ impl<A: App> Runtime<A> {
             shown: None,
             page: None,
             short: false,
-            first,
-            above,
+            row: None,
+            skipped: 0.0,
             popup_of: None,
             links: Vec::new(),
             composing,
@@ -1417,6 +1424,10 @@ impl<A: App> Runtime<A> {
         let kids: Vec<usize> =
             children.into_iter().chain(rows).enumerate().map(|(i, c)| self.build(c, Some(index), i, &here, stack)).collect();
         self.loose.extend(kids.iter().filter(|k| self.nodes[**k].el.anchor.is_some()).map(|k| self.nodes[*k].layout));
+        let rows = kids.len() - numbers.len();
+        for (k, (row, skipped)) in kids[rows..].iter().zip(numbers) {
+            (self.nodes[*k].row, self.nodes[*k].skipped) = (Some(row), skipped);
+        }
         self.nodes[index].children = kids;
         self.keep_layout(index);
         self.adopt_popup(index);
@@ -1491,6 +1502,10 @@ impl<A: App> Runtime<A> {
                 self.ids.insert(n.id, now);
             }
             n.whole = i == at.0;
+            if n.whole {
+                // The list it is in says it anew.
+                (n.row, n.skipped) = (None, 0.0);
+            }
             self.nodes.push(n);
         }
         Some(index)
@@ -1684,12 +1699,7 @@ impl<A: App> Runtime<A> {
     fn place(&mut self, i: usize, origin: Point, clip: Rect) {
         let Ok(l) = self.tree.layout(self.nodes[i].layout).copied() else { return };
         let mut local = Point::new(f64::from(l.location.x), f64::from(l.location.y));
-        if let Some(p) = self.nodes[i].parent
-            && matches!(self.nodes[p].el.kind, Kind::List { .. })
-            && !self.nodes[i].el.layer
-        {
-            local.y += self.nodes[p].above;
-        }
+        local.y += self.nodes[i].skipped;
         let size = Size::new(f64::from(l.size.width), f64::from(l.size.height));
         if let Some(anchor) = self.nodes[i].el.anchor {
             local = self.anchored(i, anchor, size) - origin.to_vec2();
@@ -1810,17 +1820,17 @@ impl<A: App> Runtime<A> {
     /// Remembers how tall the rows of a list turned out, and keeps what is in sight where it was.
     fn learn_rows(&mut self, i: usize, children: &[usize]) {
         let Kind::List { row_height, fitted: true, count, .. } = self.nodes[i].el.kind else { return };
-        let (first, gap) = (self.nodes[i].first, f64::from(self.nodes[i].el.style.gap.height.into_raw().value()));
-        let tall: Vec<f32> = children
+        let gap = f64::from(self.nodes[i].el.style.gap.height.into_raw().value());
+        let tall: Vec<(usize, f64, f32)> = children
             .iter()
-            .filter(|c| !self.nodes[**c].el.layer)
-            .filter_map(|c| Some(self.tree.layout(self.nodes[*c].layout).ok()?.size.height))
+            .map(|c| &self.nodes[*c])
+            .filter_map(|n| Some((n.row.filter(|r| *r < count)?, n.skipped, self.tree.layout(n.layout).ok()?.size.height)))
             .collect();
         let Some(s) = self.states.get_mut(&self.nodes[i].id) else { return };
-        let mut top = self.nodes[i].above;
+        // How tall those above it are that are built.
+        let mut built = 0.0;
         let mut changed = false;
-        for (k, h) in tall.into_iter().enumerate().take(count.saturating_sub(first)) {
-            let at = first + k;
+        for (at, skipped, h) in tall {
             if s.rows.len() <= at {
                 s.rows.resize(at + 1, -1.0);
             }
@@ -1828,12 +1838,12 @@ impl<A: App> Runtime<A> {
             let by = f64::from(h - was);
             if by.abs() > 0.25 {
                 changed = true;
-                if top + f64::from(was) <= s.scroll {
+                if skipped + built + f64::from(was) <= s.scroll {
                     s.scroll += by;
                 }
             }
             s.rows[at] = h;
-            top += f64::from(h) + gap;
+            built += f64::from(h) + gap;
         }
         if changed {
             self.dirty = true;
@@ -2149,10 +2159,6 @@ impl<A: App> Runtime<A> {
 
     pub(crate) fn can_focus(&self, id: u64) -> bool {
         self.index(id).is_some_and(|i| focusable(&self.nodes[i])) || self.link(id).is_some()
-    }
-
-    pub(crate) fn first_row(&self, list: usize) -> usize {
-        self.nodes[list].first
     }
 
     pub(crate) fn scroll_of(&self, i: usize) -> Option<(f64, f64)> {

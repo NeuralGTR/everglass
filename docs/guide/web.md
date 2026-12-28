@@ -53,7 +53,7 @@ s.click("button \"Back\"").unwrap();
 assert_eq!(s.pages(), [WebDo::Back]);
 ```
 
-Give it a key, so that it stays the same view while the screen around it changes. When it leaves the screen, the page is gone.
+Give it a key, so that it stays the same view while the screen around it changes. When it leaves the screen, the page is gone. In a row of a `list` or a `feed` that would be when the row is scrolled away: name the row in [`keep_rows`](layout.md#what-doesnt-fit), and the page stays, with what was done in it. While it is out of sight the system may let it rest, unless it has `Web::unseen`.
 
 `Web::url` shows an address that begins with `https://` or `http://`. `Web::html` shows HTML of the app's own. When the view gives another one, that is loaded. `cx.web(key, …)` goes to an address, back, forward, or loads again.
 
