@@ -60,6 +60,7 @@ $before = [Desk]::Classes()
 Until 'the button does not light up' { (& $color) -ne $plain }
 Start-Sleep 2
 "New windows while the mouse rests: $(($([Desk]::Classes()) -split ' ' | Where-Object { $before -split ' ' -notcontains $_ }) -join ' ')"
+if ((& $color) -eq $plain) { Fail 'the button goes dark while the mouse rests on it' }
 [Desk]::Move($at.X + 100, $at.Y - 60)
 Until 'the button stays lit after the mouse left' { (& $color) -eq $plain }
 [Desk]::Move($x, $y); Start-Sleep -Milliseconds 300
