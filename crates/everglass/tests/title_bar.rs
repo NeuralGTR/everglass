@@ -152,3 +152,27 @@ fn they_fit_every_window_and_language() {
         assert!(s.audit().is_empty(), "{how}: {:?}", s.audit());
     }
 }
+
+#[test]
+fn the_lines_of_the_signs_fill_whole_pixels() {
+    let mut s = everglass::test(Mail::default());
+    s.set("buttons").unwrap();
+    for scale in [1, 2] {
+        s.set(&format!("scale {scale}")).unwrap();
+        // How many lines a cut through the middle meets, from top to bottom.
+        for (name, lines) in [("Minimize", 1), ("Maximize", 2), ("Restore", 3)] {
+            s.set(if name == "Restore" { "maximized" } else { "no maximized" }).unwrap();
+            let r = s.find(&button(name)).unwrap().rect;
+            let ink = s.app().env().theme.text.to_rgba8().to_u8_array();
+            let p = s.picture();
+            let at = |x: f64, y: usize| {
+                let k = 4 * (y * usize::from(p.width) + (x * f64::from(scale)) as usize);
+                [p.rgba[k], p.rgba[k + 1], p.rgba[k + 2], p.rgba[k + 3]]
+            };
+            let (top, end) = ((r.y0 * f64::from(scale)) as usize, (r.y1 * f64::from(scale)) as usize);
+            let empty = at(r.x0 + 3.0, top + 3);
+            let cut: Vec<_> = (top..end).map(|y| at(r.center().x, y)).filter(|c| *c != empty).collect();
+            assert_eq!(cut, vec![ink; lines * scale as usize], "{name} at {scale}");
+        }
+    }
+}

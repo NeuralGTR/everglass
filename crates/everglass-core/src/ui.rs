@@ -528,8 +528,14 @@ pub(crate) fn menu_bar<M: Clone + 'static>(t: &Theme, menus: Vec<Menu<M>>) -> El
 pub(crate) fn window_buttons<M: 'static>(env: &Env, words: &WindowButtons, grows: bool, room: Size) -> El<M> {
     static SIGNS: OnceLock<[Icon; 4]> = OnceLock::new();
     let [small, large, back, close] = SIGNS.get_or_init(|| {
-        let paths = ["M7 12 H17", "M7 7 H17 V17 H7 Z", "M7 9.5 H14.5 V17 H7 Z M9.5 9.5 V7 H17 V14.5 H14.5", "M7 7 L17 17 M17 7 L7 17"];
-        paths.map(|p| Icon::lines(p, 24.0, 1.3).expect("a path of ours"))
+        // One wide and half a point in, straight lines fill whole pixels. What is slanted looks thinner, and is wider for that.
+        let paths = [
+            ("M7 12.5 H17", 1.0),
+            ("M7.5 7.5 H16.5 V16.5 H7.5 Z", 1.0),
+            ("M7.5 9.5 H14.5 V16.5 H7.5 Z M9.5 9.5 V7.5 H16.5 V14.5 H14.5", 1.0),
+            ("M7 7 L17 17 M17 7 L7 17", 1.3),
+        ];
+        paths.map(|(p, wide)| Icon::lines(p, 24.0, wide).expect("a path of ours"))
     });
     let t = &env.theme;
     let zoom = env.zoom as f32;
