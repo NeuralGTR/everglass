@@ -13,8 +13,9 @@ For AI agents and people changing this repository.
 - Every feature is for every platform. When one can't have it yet, say so in the README's table.
 - Say of another framework only what its own pages say, with the date, and never that it lacks something unless they say so.
 - Always keep the README and everything in `docs/` up to date, in the same change as the code. The README claims only what was checked.
-- No `unsafe`: the workspace forbids it. There are three exceptions, for calls that safe Rust can't make: `everglass-macos`; `everglass-windows` for what web pages need of WebView2; and what the next rule allows, which is all of `everglass-linux`. Keep them tiny, and say above each use why it is sound. Any other use needs the maintainer's yes first.
-- Allowed since 2026-12-25 by the maintainer, for the picture of another program from shared graphics memory and nothing else: IOSurface, Metal and the mach port in `everglass-macos`; the shared D3D handle in `everglass-windows`; the dmabuf through Vulkan in `everglass-linux`, which has nothing else in it. Check every size, format and handle before it is used. Plain pixels stay for where sharing isn't possible.
+- No `unsafe`: the workspace forbids it. There are three exceptions, for calls that safe Rust can't make: `everglass-macos`; `everglass-windows` for what web pages need of WebView2; and what the next two rules allow, which is all of `everglass-linux`. Keep them tiny, and say above each use why it is sound. Any other use needs the maintainer's yes first.
+- Allowed since 2026-12-25 by the maintainer, for the picture of another program from shared graphics memory and nothing else: IOSurface, Metal and the mach port in `everglass-macos`; the shared D3D handle in `everglass-windows`; the dmabuf through Vulkan in `everglass-linux`. Check every size, format and handle before it is used. Plain pixels stay for where sharing isn't possible.
+- Allowed since 2026-12-27 by the maintainer, and exactly these four calls: `from_foreign_display` in `everglass-linux`, for files dropped on Wayland and for a window's shadow there; `SetWindowSubclass`, `DefSubclassProc` and `RemoveWindowSubclass` in `everglass-windows`, for the layouts on the button for maximizing. Keep them small and tested. Any other use needs the maintainer's yes.
 - The repository is meant for the public: no names, paths, addresses, keys or private matters in files or commits, and no lines that advertise an AI product.
 - Write plainly, in short sentences, without em dashes.
 
@@ -52,8 +53,8 @@ crates/everglass-core    app, elements, layout, text, editing, input, motion, sc
 crates/everglass-paint   one drawing code for the processor and the graphics card
 crates/everglass-window  winit, wgpu, title bar, touch, clipboard, screen readers, sound
 crates/everglass-macos   `unsafe` for macOS: links, a box for a web view, asking for the microphone, shared pictures
-crates/everglass-windows `unsafe` for Windows: steering a web page, signing in to a proxy, shared pictures
-crates/everglass-linux   `unsafe` for Linux: shared pictures
+crates/everglass-windows `unsafe` for Windows: steering a web page, signing in to a proxy, shared pictures, the layouts of Windows 11
+crates/everglass-linux   `unsafe` for Linux: shared pictures, files dropped on Wayland
 crates/everglass-video   MP4 videos: H.264 pictures and AAC sound
 crates/everglass-agent   Session, steps, MCP
 crates/everglass-cli     the `everglass` command: new, dev, check, bundle
