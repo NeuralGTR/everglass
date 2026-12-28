@@ -469,6 +469,7 @@ impl Open {
     /// Hides the window, and with it the app when it has no other.
     fn hide(&mut self, only: bool) {
         self.hid = true;
+        self.coming = false;
         if self.window.is_visible().is_none() {
             // Wayland and phones can't, so it goes to the task bar where there is one, and is drawn as long as it is seen.
             return self.window.set_minimized(true);
@@ -504,6 +505,17 @@ impl Open {
         self.window.set_minimized(false);
         self.window.focus_window();
         self.coming = true;
+    }
+
+    /// The system says something that it only says of a window that can be seen. It may have been on its way when the window
+    /// was hidden: then it isn't back, and an app that waits for its work to end without a window would wait for ever. Gives
+    /// whether it is there. Wayland and phones can't hide a window, so there it always is.
+    fn seen(&mut self) -> bool {
+        let there = self.window.is_visible() != Some(false);
+        if there {
+            self.back();
+        }
+        there
     }
 
     /// It can be seen again, whoever brought it back.
@@ -1144,9 +1156,9 @@ impl ApplicationHandler<Event> for Shell {
                 if !covered {
                     o.owed = true;
                     o.shown.clear();
-                    // The system brought it back, as with a click in the Dock.
-                    o.back();
-                    if std::mem::take(&mut o.coming) {
+                    // The system may have brought it back, as with a click in the Dock.
+                    let coming = std::mem::take(&mut o.coming);
+                    if o.seen() && coming {
                         o.window.focus_window();
                     }
                 }
@@ -1155,7 +1167,7 @@ impl ApplicationHandler<Event> for Shell {
                 self.alt = false;
                 if yes {
                     o.coming = false;
-                    o.back();
+                    o.seen();
                     still::ask();
                     self.calm();
                 } else {

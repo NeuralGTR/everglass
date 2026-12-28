@@ -96,7 +96,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev weston xwayland libxkbcommon-x11-0 mesa-vulkan-drivers xvfb libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
+          sudo apt-get update -qq && sudo apt-get install -y libwebkit2gtk-4.1-dev weston xwayland libxkbcommon-x11-0 mesa-vulkan-drivers xvfb openbox libasound2-dev libasound2-plugins pulseaudio imagemagick dbus python3-dbus python3-gi
           cargo clippy -p browser --features web --all-targets --locked -- -D warnings
           cargo build -p browser --features web --bin pages --locked
           .github/scripts/cut.sh target/debug/pages
@@ -110,10 +110,11 @@ jobs:
           xvfb-run -a target/debug/asks
           xvfb-run -a target/debug/dialogs
           xvfb-run -a target/debug/links
-          cargo build -p gallery --bin windows --bin wayland --locked
+          cargo build -p gallery --bin windows --bin hidden --bin wayland --locked
           .github/scripts/wayland.sh target/debug/wayland
           xvfb-run -a target/debug/windows
           MERGED=1 xvfb-run -a target/debug/windows
+          xvfb-run -a bash -c 'openbox & sleep 1; target/debug/hidden'
           cargo build -p bench --locked
           xvfb-run -a dbus-run-session -- .github/scripts/still.sh target/debug/bench
           cargo clippy -p gallery --features location --all-targets --locked -- -D warnings
@@ -131,7 +132,7 @@ jobs:
         run: cargo run -p browser --bin pages --locked && cargo run -p browser --bin steer --locked && cargo run -p browser --bin through --locked && cargo run -p browser --bin reach --locked && cargo run -p browser --bin kept --locked && cargo run -p browser --bin extended --locked && cargo run -p browser --bin asks --locked && cargo run -p browser --bin dialogs --locked && cargo run -p browser --bin links --locked && cargo run -p gallery --bin windows --locked
       - if: runner.os != 'Linux'
         shell: bash
-        run: MERGED=1 target/debug/windows
+        run: MERGED=1 target/debug/windows && cargo run -p gallery --bin hidden --locked
       - if: runner.os != 'Linux'
         shell: bash
         run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench

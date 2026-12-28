@@ -40,6 +40,7 @@
 - **Dashed borders**, `dashed`.
 - **Fields**: `focus_border`, for the field or a box around it, and `placeholder_color`.
 - **A notification that was pressed** sends a message, `cx.notify_then`, and the step `notification`.
+- **A window that was hidden stays hidden for the app.** On X11 with a window manager `App::came_back` came right after `cx.hide()`, so an app that ends once its work is done without a window never did.
 - **`cx.hide_or_quit`** hides the window, or ends the app where that can't be, as on Wayland.
 - **Quitting from the Dock**, or by logging out, asks `App::leaving` as the menu does.
 - **Scrolling to the middle**, at once or gliding: `cx.reveal_as` and `cx.reveal_row_as` with `Reveal`. Several reveals in one update are all done; before, only the last was.
