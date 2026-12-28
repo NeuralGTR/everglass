@@ -149,7 +149,7 @@ After `cx.hide()` messages, timers, menus and the tray go on, and nothing is dra
 
 Wayland can neither hide a window nor bring one to the front: there `cx.hide()` minimizes it, and the user brings it back. `cx.hide_or_quit()` ends the app there instead, which is what most users expect of a window they closed. The view finds `env.hides`.
 
-`App::came_back` tells the app that the window is back, whoever brought it. What the system still says of a window that was just hidden, such as that it has the keyboard, doesn't count. On Wayland it does, as no one can tell there whether a window can be seen: after `cx.hide()` the message comes with the next time the window gets the keyboard.
+`App::came_back` tells the app that the window is back, whoever brought it. What the system still says of a window that was just hidden, such as that it has the keyboard, doesn't count. macOS takes a moment to hide an app, so there the message comes a second after `cx.hide()` at the earliest, unless the app calls `cx.show()`. On Wayland it does, as no one can tell there whether a window can be seen: after `cx.hide()` the message comes with the next time the window gets the keyboard.
 
 An app that calls `cx.hide()` in `App::start` begins without a window.
 

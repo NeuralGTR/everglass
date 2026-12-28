@@ -5,7 +5,9 @@ use everglass::prelude::*;
 
 /// So long the window is seen, in seconds.
 const SEEN: [f64; 8] = [0.001, 0.003, 0.006, 0.012, 0.025, 0.05, 0.1, 0.3];
-const ROUNDS: usize = 4 * SEEN.len();
+const ROUNDS: usize = 3 * SEEN.len();
+/// So long it is hidden: longer than macOS may take for it.
+const AWAY: f64 = 1.4;
 
 #[derive(Default)]
 struct Hidden {
@@ -33,7 +35,7 @@ impl App for Hidden {
             Msg::Hide => {
                 self.hidden = true;
                 cx.hide();
-                cx.after(0.3, Msg::Look);
+                cx.after(AWAY, Msg::Look);
             }
             Msg::Back => self.hidden = false,
             Msg::Look if self.round > ROUNDS => {
