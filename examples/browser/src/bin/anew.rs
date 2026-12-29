@@ -1,6 +1,6 @@
 //! Opens a page of a kept profile through a proxy, then through another one, and is ended the hard way. Then it starts anew
 //! with two others, several times. Each page has to come, and each proxy has to be asked for its own page only. On Windows a
-//! profile's browser keeps its proxy until it has ended, and on macOS a closed page could still ask for something through the
+//! profile's browser keeps its proxy until it has ended, and elsewhere a closed page could still ask for something through the
 //! new one, so there a view has to wait. At last two views of one profile want two proxies at once on Windows, which never works
 //! and has to be said. Ends with an error otherwise. CI runs it on each system.
 
