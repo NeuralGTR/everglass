@@ -49,10 +49,10 @@ impl Room {
     }
 
     /// Leaves its page for an empty one, before both are dropped. The system may hold on to a web view for a while after that, and
-    /// the page would go on asking for things.
+    /// the page would go on asking for things. That takes a moment: what is given says when the page is gone.
     #[allow(unsafe_code)]
-    pub fn empty(&self) {
-        let (Some(page), Some(url)) = (self.page(), NSURL::URLWithString(&NSString::from_str("about:blank"))) else { return };
+    pub fn empty(&self) -> Option<Leaving> {
+        let (page, url) = (self.page()?, NSURL::URLWithString(&NSString::from_str("about:blank"))?);
         // SAFETY: On the main thread, where web views are, and nothing is a delegate that both may have. Without this WebKit would
         // wait for ever for an answer from the one that goes now.
         unsafe {
@@ -61,15 +61,12 @@ impl Room {
         }
         // SAFETY: As above, with a request that lives until the call is over.
         unsafe { page.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+        Some(Leaving(page))
     }
 
     /// Whether a web view in it is loading. It also ends when the page can't be reached.
-    #[allow(unsafe_code)]
     pub fn loading(&self) -> bool {
-        self.page().is_some_and(|v| {
-            // SAFETY: This only reads a property, on the main thread, where views are.
-            unsafe { v.isLoading() }
-        })
+        self.page().is_some_and(|v| loads(&v))
     }
 
     /// Whether the keyboard is on something in it.
@@ -83,6 +80,22 @@ impl Room {
         if let Some(w) = self.view.window() {
             w.makeFirstResponder(Some(&self.around));
         }
+    }
+}
+
+#[allow(unsafe_code)]
+fn loads(page: &WKWebView) -> bool {
+    // SAFETY: This only reads a property, on the main thread, where views are: a web view can't be sent to another.
+    unsafe { page.isLoading() }
+}
+
+/// A web view that is on its way to an empty page. It is kept until then, or no one could tell.
+pub struct Leaving(Retained<WKWebView>);
+
+impl Leaving {
+    /// The page it had is gone, and asks for nothing any more.
+    pub fn gone(&self) -> bool {
+        !loads(&self.0)
     }
 }
 
