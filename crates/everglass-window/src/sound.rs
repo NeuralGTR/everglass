@@ -92,6 +92,8 @@ struct Mix {
     voices: Vec<Voice>,
     /// How loud a key plays, where that isn't as it is.
     volumes: HashMap<String, f32>,
+    /// Trial: live sound that the echo canceller isn't told of.
+    unheard: Vec<f32>,
     /// For so many moments there was nothing to play.
     quiet: usize,
 }
@@ -105,7 +107,8 @@ impl Mix {
         for v in self.voices.iter_mut().filter(|v| !v.paused) {
             let volume = self.volumes.get(&v.key).copied().unwrap_or(1.0);
             if let Some((_, live)) = &v.live {
-                any |= live.mix(out, channels, rate, volume, now);
+                self.unheard.resize(out.len(), 0.0);
+                any |= live.mix(&mut self.unheard, channels, rate, volume, now);
                 continue;
             }
             for moment in out.chunks_mut(channels) {
@@ -384,8 +387,10 @@ impl Desk {
                 let over = mix.fill(&mut room, channels, rate, born.elapsed().as_secs_f64());
                 // Long enough for the last sound to come out.
                 let done = mix.quiet > rate as usize;
+                let unheard = std::mem::take(&mut mix.unheard);
                 drop(mix);
                 crate::echo::lock(&played).keep(&room, channels, rate);
+                room.iter_mut().zip(&unheard).for_each(|(o, s)| *o += s);
                 out.iter_mut().zip(&room).for_each(|(o, s)| *o = T::from_sample(*s));
                 let any = !over.is_empty();
                 over.into_iter().for_each(|id| drop(tell.send((id, SoundTold::Played))));
@@ -501,7 +506,7 @@ mod tests {
         let voices = voices.into_iter();
         let voices =
             voices.map(|(k, s)| Voice { key: k.into(), paused: false, pieces: s.into_iter().map(&mut piece).collect(), live: None });
-        Mix { voices: voices.collect(), volumes: HashMap::new(), quiet: 0 }
+        Mix { voices: voices.collect(), volumes: HashMap::new(), unheard: Vec::new(), quiet: 0 }
     }
 
     #[test]
