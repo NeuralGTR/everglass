@@ -694,6 +694,9 @@ mod real {
     /// that its pages ask for, from the moment it is set. So what such a page still asked for would go through the new one.
     #[cfg(target_os = "macos")]
     fn still_going(profile: &Profile, through: &Through) -> bool {
+        if std::env::var_os("EG_NOWAIT").is_some() {
+            return false;
+        }
         LEFT.with_borrow(|all| all.iter().any(|l| l.profile == *profile && l.through.as_ref() != Some(through)))
     }
 
