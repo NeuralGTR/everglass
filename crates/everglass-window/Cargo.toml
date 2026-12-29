@@ -74,7 +74,7 @@ features = ["default-rt", "proxy"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 everglass-windows.workspace = true
-windows = { version = "0.62", default-features = false, features = ["std", "UI_ViewManagement"] }
+windows = { version = "0.101", default-features = false, features = ["std", "UI_ViewManagement"] }
 # The system's dictionary.
 spellkit = "0.5"
 
