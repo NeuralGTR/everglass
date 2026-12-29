@@ -22,6 +22,7 @@ mod image;
 mod input;
 mod language;
 mod live;
+mod live_sound;
 #[cfg(feature = "languages")]
 pub mod local;
 mod located;
@@ -64,6 +65,7 @@ pub use kurbo;
 pub use kurbo::{Point, Rect, Size, Vec2};
 pub use language::{choose_language, reads_right_to_left};
 pub use live::{Button, Feed, Frame, Live, LiveEvent, Order};
+pub use live_sound::{LiveSound, SoundFeed};
 pub use located::Located;
 pub use menu::{AppMenu, Does, FileAsk, FileKind, Item, Menu, Place, TextMenu, Tray, Window, WindowButtons};
 pub use motion::Spring;

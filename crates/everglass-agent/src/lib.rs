@@ -15,8 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use everglass_core::{
-    Change, Does, Drive, Env, Finding, Heard, Image, Input, Item, Key, Located, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted, Point,
-    Role, Size, Sound, SoundDo, SoundTold, SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
+    Change, Does, Drive, Env, Finding, Heard, Image, Input, Item, Key, LiveSound, Located, Menu, Mods, NodeInfo, Notice, PaintMode, Pasted,
+    Point, Role, Size, Sound, SoundDo, SoundTold, SpellAsk, Vec2, WebAsk, WebDo, WebEvent, WebView, WheelUnit, spelled_words,
 };
 pub use everglass_paint::Picture;
 pub use mcp::serve;
@@ -52,6 +52,8 @@ pub struct Session {
     /// What the app played, and with which key.
     played: Vec<(String, Sound)>,
     playing: Vec<Playing>,
+    /// What is fed while it plays. Nothing of it is kept.
+    fed: Vec<(u64, String, LiveSound)>,
     /// The keys of what is held.
     held: Vec<String>,
     listening: Vec<(u64, String)>,
@@ -103,6 +105,7 @@ impl Session {
             microphone: true,
             played: Vec::new(),
             playing: Vec::new(),
+            fed: Vec::new(),
             held: Vec::new(),
             listening: Vec::new(),
             sounded: 0.0,
@@ -184,7 +187,7 @@ impl Session {
     }
 
     /// Everything the app played, with the key of each. Nothing is ever heard without a window. A piece is over once the
-    /// app's clock went on for as long as it is, as with [`wait`](Self::wait).
+    /// app's clock went on for as long as it is, as with [`wait`](Self::wait). What is played live is not in it.
     pub fn played(&self) -> &[(String, Sound)] {
         &self.played
     }
@@ -225,7 +228,7 @@ impl Session {
         let now = self.app().now();
         let mut by = (now - std::mem::replace(&mut self.sounded, now)).max(0.0);
         loop {
-            self.held.retain(|k| self.playing.iter().any(|p| p.key == *k));
+            self.held.retain(|k| self.playing.iter().any(|p| p.key == *k) || self.fed.iter().any(|f| f.1 == *k));
             let mut keys: Vec<String> = self.held.clone();
             let mut over = Vec::new();
             let mut spent: Vec<(String, f64)> = Vec::new();
@@ -246,6 +249,15 @@ impl Session {
                     over.push(p.id);
                 }
             }
+            for (id, key, live) in &self.fed {
+                if !self.held.contains(key) {
+                    live.pass(by);
+                }
+                if live.is_over() {
+                    over.push(*id);
+                }
+            }
+            self.fed.retain(|f| !over.contains(&f.0));
             by = 0.0;
             self.playing.retain(|p| !over.contains(&p.id));
             for id in &over {
@@ -261,6 +273,7 @@ impl Session {
                         self.playing.push(Playing { id, key: key.clone(), left: sound.seconds().max(1e-6) });
                         self.played.push((key, sound));
                     }
+                    SoundDo::PlayLive(id, key, live) => self.fed.push((id, key, live)),
                     SoundDo::Listen(id, key, _) => {
                         let heard = if self.microphone { Heard::Started } else { Heard::Refused };
                         if self.microphone {
@@ -270,6 +283,7 @@ impl Session {
                     }
                     SoundDo::Stop(key) => {
                         self.playing.retain(|p| p.key != key);
+                        self.fed.retain(|f| f.1 != key);
                         self.listening.retain(|l| l.1 != key);
                     }
                     SoundDo::Pause(key, yes) => {
