@@ -381,7 +381,11 @@ impl Desk {
             move |out: &mut [T], _: &_| {
                 room.resize(out.len(), 0.0);
                 let mut mix = lock(&mix);
-                let over = mix.fill(&mut room, channels, rate, born.elapsed().as_secs_f64());
+                let t = born.elapsed().as_secs_f64();
+                let w: Vec<String> = mix.voices.iter().filter_map(|v| v.live.as_ref()).map(|l| format!("{:.3}", l.1.waiting())).collect();
+                let over = mix.fill(&mut room, channels, rate, t);
+                let z = room.chunks(channels).filter(|m| m[0] == 0.0).count();
+                eprintln!("CB {t:.4} takes {} zero {z} waits {w:?}", out.len() / channels);
                 // Long enough for the last sound to come out.
                 let done = mix.quiet > rate as usize;
                 drop(mix);

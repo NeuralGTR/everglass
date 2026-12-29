@@ -35,7 +35,7 @@ impl App for Sounds {
         cx.after(45.0, Msg::Late);
     }
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
-        println!("{:.2} {m:?}", cx.now());
+        if let Msg::Echo(Heard::Sound(s)) = &m { println!("LOUD {} {:.2} {:.4}", self.round, cx.now(), s.loudness()); } else { println!("{:.2} {m:?}", cx.now()); }
         match m {
             Msg::Begin => {
                 // Other than any device is likely to be, so that it has to be changed for it.

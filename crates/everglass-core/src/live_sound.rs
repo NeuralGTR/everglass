@@ -175,7 +175,8 @@ impl LiveSound {
             }
             // A loudspeaker that takes a lot at once needs more than that.
             let takes = (out.len() / channels.max(1)) as f64 / f64::from(rate.max(1));
-            let enough = ENOUGH.max(takes + 0.02).min(LONGEST * 0.8);
+            let least = std::env::var("EG_ENOUGH").ok().and_then(|v| v.parse().ok()).unwrap_or(ENOUGH);
+            let enough = f64::max(least, takes + 0.02).min(LONGEST * 0.8);
             line.flows = waits >= enough || line.ended || now - line.seen_at >= LATE;
             if !line.flows {
                 return true;
