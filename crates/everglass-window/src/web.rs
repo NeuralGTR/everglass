@@ -668,11 +668,41 @@ mod real {
             #[cfg(target_os = "linux")]
             linux::forget(self.n);
             #[cfg(target_os = "macos")]
-            self.room.empty();
+            if let Some(page) = self.room.empty().filter(|_| self.kind.0 != Profile::Throwaway) {
+                let left = Left { profile: self.kind.0.clone(), through: self.kind.4.clone(), page, since: Instant::now() };
+                LEFT.with_borrow_mut(|all| all.push(left));
+            }
             // What waits there is answered as it goes, once the desks are free.
             let desk = DESKS.with_borrow_mut(|d| d.remove(&self.n));
             drop(desk);
         }
+    }
+
+    /// A page that was closed and may not be gone yet.
+    #[cfg(target_os = "macos")]
+    struct Left {
+        profile: Profile,
+        through: Option<Through>,
+        page: everglass_macos::Leaving,
+        since: Instant,
+    }
+
+    #[cfg(target_os = "macos")]
+    thread_local!(static LEFT: RefCell<Vec<Left>> = RefCell::default());
+
+    /// Whether a page of this profile that had another proxy, or none, is still going. A profile on macOS has one proxy for all
+    /// that its pages ask for, from the moment it is set. So what such a page still asked for would go through the new one.
+    #[cfg(target_os = "macos")]
+    fn still_going(profile: &Profile, through: &Through) -> bool {
+        LEFT.with_borrow(|all| all.iter().any(|l| l.profile == *profile && l.through.as_ref() != Some(through)))
+    }
+
+    /// Lets go of the pages that are gone, and of one that hangs. That is long after a view gave up waiting for it.
+    #[cfg(target_os = "macos")]
+    fn let_go() {
+        let gone = |l: &mut Left| l.page.gone() || l.since.elapsed() > Again::LONGEST * 6;
+        let gone: Vec<_> = LEFT.with_borrow_mut(|all| all.extract_if(.., gone).collect());
+        drop(gone);
     }
 
     /// The web views of a window.
@@ -690,8 +720,8 @@ mod real {
     /// Why there is no view.
     struct Refused {
         why: String,
-        /// The browser of its profile still runs with other options, as another proxy. It ends by itself once its views are gone,
-        /// also those of a program that was ended. Only Windows has that.
+        /// Its profile is still in use with another proxy, which ends by itself. On Windows the browser with it still runs, also
+        /// that of a program that was ended. On macOS a page that was closed isn't gone yet.
         in_use: bool,
     }
 
@@ -722,11 +752,15 @@ mod real {
         /// How long it is tried.
         pub(super) const LONGEST: Duration = Duration::from_secs(10);
 
-        /// The next time after one that didn't work, or nothing when that was long enough. The first come quickly. Each leaves an
-        /// empty window behind in the app's own until that closes, so there are only few.
+        /// The first step and the longest. On Windows each try leaves an empty window behind in the app's own until that closes, so
+        /// there are only few. On macOS a try only looks whether a page is gone.
+        const STEPS: [Duration; 2] =
+            if cfg!(target_os = "macos") { [Duration::from_millis(30); 2] } else { [Duration::from_millis(100), Duration::from_secs(1)] };
+
+        /// The next time after one that didn't work, or nothing when that was long enough. The first come quickly.
         pub(super) fn after(before: Option<Self>, now: Instant) -> Option<Self> {
             let since = before.map_or(now, |b| b.since);
-            let step = before.map_or(Duration::from_millis(100), |b| (b.step * 2).min(Duration::from_secs(1)));
+            let step = before.map_or(Self::STEPS[0], |b| (b.step * 2).min(Self::STEPS[1]));
             (now.duration_since(since) < Self::LONGEST).then(|| Self { since, at: now + step, step })
         }
     }
@@ -819,6 +853,8 @@ mod real {
             // What another view was to be told isn't for this one.
             self.later.retain(|l| wanted.iter().any(|w| w.id == l.id && l.kind == kind(&w.web)));
             at_once(|| self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web))));
+            #[cfg(target_os = "macos")]
+            let_go();
             let mut told = false;
             for w in &wanted {
                 if self.failed.contains(&w.id) {
@@ -927,6 +963,11 @@ mod real {
 
         /// A new view, or the one for a window that a page opens.
         fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, Refused> {
+            #[cfg(target_os = "macos")]
+            if let Some(through) = w.web.through.as_ref().filter(|t| from.is_none() && still_going(&w.web.profile, t)) {
+                let why = format!("A page of this profile that didn't go through {}:{} is still open.", through.host, through.port);
+                return Err(Refused { why, in_use: true });
+            }
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             // One that can't be kept is a throwaway one from here on.
@@ -2567,9 +2608,10 @@ mod tests {
             (last, tries) = (Some(again), tries + 1);
         }
         assert!(now - begun >= Again::LONGEST && now - begun <= Again::LONGEST + Duration::from_secs(1));
-        assert!((10..20).contains(&tries), "{tries}");
+        let few = if cfg!(target_os = "macos") { 300..400 } else { 10..20 };
+        assert!(few.contains(&tries), "{tries}");
         // The first is soon.
-        assert_eq!(Again::after(None, begun).map(|a| a.at - begun), Some(Duration::from_millis(100)));
+        assert!(Again::after(None, begun).is_some_and(|a| a.at - begun <= Duration::from_millis(100)));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Opens a page of a kept profile through a proxy, then through another one, and is ended the hard way. Then it starts anew
 //! with two others, several times. Each page has to come, and each proxy has to be asked for its own page only. On Windows a
-//! profile's browser keeps its proxy until it has ended, so there a view has to wait for that. At last two views of one profile
-//! want two proxies at once there, which never works and has to be said. Ends with an error otherwise. CI runs it on each system.
+//! profile's browser keeps its proxy until it has ended, and on macOS a closed page could still ask for something through the
+//! new one, so there a view has to wait. At last two views of one profile want two proxies at once on Windows, which never works
+//! and has to be said. Ends with an error otherwise. CI runs it on each system.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -46,7 +47,7 @@ fn stands_in(mut c: TcpStream, asked: &Asked) -> Option<()> {
     let path = at.strip_prefix("http://site.test")?.trim_start_matches(":80").to_owned();
     let page = path.trim_start_matches("/page-").trim_end_matches("/still").to_owned();
     asked.lock().unwrap_or_else(|e| e.into_inner()).push(path);
-    let body = format!("<title>Page {page}</title><script>setInterval(() => fetch('/page-{page}/still'), 50)</script>");
+    let body = format!("<title>Page {page}</title><script>setInterval(() => fetch('/page-{page}/still'), 10)</script>");
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n";
     c.write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).ok()
 }

@@ -238,6 +238,8 @@ On macOS some of the calls that close the ways around are Apple's own and not in
 
 On Windows a profile has one browser, which keeps the proxy it was started with until it ends. That takes a moment after its last page is closed, or after the app was ended. A view that comes with another proxy in that time waits for it, up to ten seconds; what the app tells it meanwhile is kept. After that `WebEvent::Failed` comes, as when another view still uses the profile with the old proxy. A page is never loaded with the old proxy, without one, or in another profile. [`anew.rs`](../../examples/browser/src/bin/anew.rs) changes the proxy and ends the app again and again, and fails when a page doesn't come or asks the wrong proxy. CI runs it.
 
+On macOS a profile has one proxy for all its pages, from the moment it is set. A view that comes with another one waits in the same way until the closed pages with the old one are gone, which can take a second or two. Views of one profile that are open at once should have the same proxy there.
+
 [`examples/browser/src/bin/through.rs`](../../examples/browser/src/bin/through.rs) opens a page that tries each of these ways, for a name that leads to this computer and for its numbers, and fails when anything arrives past the proxy. CI runs it. [`links.rs`](../../examples/browser/src/bin/links.rs) presses links, forms and scripts that lead to this computer, where the app refuses to go there, and fails when even a connection arrives. What they don't try: HTTP/3 to a real website, and names being looked up ahead without anything being asked of them. The system is told not to do the second.
 
 ## Files of the app's own

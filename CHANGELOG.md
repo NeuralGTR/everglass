@@ -30,6 +30,7 @@
 - **A web page's `alert`, `confirm` and `prompt`** show nothing, and a page can't keep itself from being left. On Windows they stopped the whole app until someone answered, also where no one saw the page.
 - **Notifications on Linux** show `<`, `>` and `&` as they are written, on every desktop.
 - **Links to a mail address**, `mailto:`, open the user's mail program. Before, only web addresses were opened, and that is still all else that is. `opens_outside` says whether an address is.
+- **Another proxy for a profile** on macOS: a page that was just closed could send a last request through the new proxy. The new view now waits until it is gone.
 - **Another proxy for a profile** on Windows no longer fails when the browser with the old one is still ending, as after an app that was ended starts anew. The view waits for it, up to ten seconds.
 - **Web pages through a proxy** with a name and a password, `Web::through`, on macOS 14 and later, Windows and Linux. Ways around it are closed, and tried in CI. When the proxy doesn't take the password, the app is told so in the same words on each system. On macOS a press on a link connected to this computer before the app was asked; now it doesn't. See [the guide](docs/guide/web.md#through-a-proxy).
 - **Cookies for a web page**: `WebDo::Cookies` puts them into the profile of a view, and `WebDo::Clear` clears that. Their values are left out of `Debug`. See [the guide](docs/guide/web.md#cookies).

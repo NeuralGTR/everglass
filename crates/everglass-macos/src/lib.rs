@@ -30,7 +30,7 @@ pub use page::Tap;
 #[cfg(feature = "web")]
 mod room;
 #[cfg(feature = "web")]
-pub use room::{Edit, Room};
+pub use room::{Edit, Leaving, Room};
 #[cfg(feature = "web")]
 mod store;
 #[cfg(feature = "web")]
