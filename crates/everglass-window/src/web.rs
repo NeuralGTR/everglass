@@ -617,8 +617,8 @@ mod real {
         /// The extensions know of it for as long as it is there.
         #[cfg(target_os = "macos")]
         _opened: Option<everglass_macos::Opened>,
-        /// Dropped before the box it is in.
-        view: WebView,
+        /// Dropped before the box it is in. On Linux it stays a moment longer, until its page is gone.
+        view: Rc<WebView>,
         #[cfg(target_os = "macos")]
         room: everglass_macos::Room,
         /// The extensions of its profile, when it was made for some.
@@ -668,11 +668,49 @@ mod real {
             #[cfg(target_os = "linux")]
             linux::forget(self.n);
             #[cfg(target_os = "macos")]
-            self.room.empty();
+            let page = self.room.empty();
             // What waits there is answered as it goes, once the desks are free.
             let desk = DESKS.with_borrow_mut(|d| d.remove(&self.n));
             drop(desk);
+            #[cfg(target_os = "linux")]
+            let page = (self.kind.0 != Profile::Throwaway).then(|| linux::Leaving::new(&self.view, self.around));
+            #[cfg(not(windows))]
+            if let Some(page) = page.filter(|_| self.kind.0 != Profile::Throwaway) {
+                let left = Left { profile: self.kind.0.clone(), through: self.kind.4.clone(), page, since: Instant::now() };
+                LEFT.with_borrow_mut(|all| all.push(left));
+            }
         }
+    }
+
+    /// A page that was closed and may not be gone yet.
+    #[cfg(not(windows))]
+    struct Left {
+        profile: Profile,
+        through: Option<Through>,
+        #[cfg(target_os = "macos")]
+        page: everglass_macos::Leaving,
+        #[cfg(target_os = "linux")]
+        page: linux::Leaving,
+        since: Instant,
+    }
+
+    #[cfg(not(windows))]
+    thread_local!(static LEFT: RefCell<Vec<Left>> = RefCell::default());
+
+    /// Whether a page of this profile that had another proxy, or none, is still going. But for Windows, a profile has one
+    /// proxy for all that its pages ask for, from the moment it is set. So what such a page still asked for would go through the new
+    /// one.
+    #[cfg(not(windows))]
+    fn still_going(profile: &Profile, through: &Through) -> bool {
+        LEFT.with_borrow(|all| all.iter().any(|l| l.profile == *profile && l.through.as_ref() != Some(through)))
+    }
+
+    /// Lets go of the pages that are gone, and of one that hangs. That is long after a view gave up waiting for it.
+    #[cfg(not(windows))]
+    fn let_go() {
+        let gone = |l: &mut Left| l.page.gone() || l.since.elapsed() > Again::LONGEST * 6;
+        let gone: Vec<_> = LEFT.with_borrow_mut(|all| all.extract_if(.., gone).collect());
+        drop(gone);
     }
 
     /// The web views of a window.
@@ -685,13 +723,16 @@ mod real {
         later: Vec<Later>,
         /// Where pages were seen when it was last asked.
         lay: Vec<Rect>,
+        /// The number of its window in X11.
+        #[cfg(target_os = "linux")]
+        around: Option<u32>,
     }
 
     /// Why there is no view.
     struct Refused {
         why: String,
-        /// The browser of its profile still runs with other options, as another proxy. It ends by itself once its views are gone,
-        /// also those of a program that was ended. Only Windows has that.
+        /// Its profile is still in use with another proxy, which ends by itself. On Windows the browser with it still runs, also
+        /// that of a program that was ended. Elsewhere a page that was closed isn't gone yet.
         in_use: bool,
     }
 
@@ -722,11 +763,15 @@ mod real {
         /// How long it is tried.
         pub(super) const LONGEST: Duration = Duration::from_secs(10);
 
-        /// The next time after one that didn't work, or nothing when that was long enough. The first come quickly. Each leaves an
-        /// empty window behind in the app's own until that closes, so there are only few.
+        /// The first step and the longest. On Windows each try leaves an empty window behind in the app's own until that closes, so
+        /// there are only few. Elsewhere a try only looks whether a page is gone.
+        const STEPS: [Duration; 2] =
+            if cfg!(windows) { [Duration::from_millis(100), Duration::from_secs(1)] } else { [Duration::from_millis(30); 2] };
+
+        /// The next time after one that didn't work, or nothing when that was long enough. The first come quickly.
         pub(super) fn after(before: Option<Self>, now: Instant) -> Option<Self> {
             let since = before.map_or(now, |b| b.since);
-            let step = before.map_or(Duration::from_millis(100), |b| (b.step * 2).min(Duration::from_secs(1)));
+            let step = before.map_or(Self::STEPS[0], |b| (b.step * 2).min(Self::STEPS[1]));
             (now.duration_since(since) < Self::LONGEST).then(|| Self { since, at: now + step, step })
         }
     }
@@ -774,11 +819,11 @@ mod real {
         shown.page = wanted.web.page.clone();
         shown.become_like(&wanted, app_zoom(n));
         #[cfg(target_os = "macos")]
-        let webview = objc2::rc::Retained::into_super(wry::WebViewExtMacOS::webview(&shown.view));
+        let webview = objc2::rc::Retained::into_super(wry::WebViewExtMacOS::webview(&*shown.view));
         #[cfg(target_os = "linux")]
-        let webview = wry::WebViewExtUnix::webview(&shown.view);
+        let webview = wry::WebViewExtUnix::webview(&*shown.view);
         #[cfg(target_os = "windows")]
-        let webview = wry::WebViewExtWindows::webview(&shown.view);
+        let webview = wry::WebViewExtWindows::webview(&*shown.view);
         tell(n, WebEvent::Window { id: shown.n, url });
         OPENED.with_borrow_mut(|o| o.push(Opened { within: window.id(), since: Instant::now(), by: n, shown }));
         NewWindowResponse::Create { webview }
@@ -812,13 +857,18 @@ mod real {
         /// or when a view has to be tried again.
         pub fn follow(&mut self, app: &mut dyn Drive, window: &Arc<Window>, now: f64) -> bool {
             #[cfg(target_os = "linux")]
-            linux::turn(!self.shown.is_empty());
+            {
+                self.around = Some(linux::number(window));
+                linux::turn(!self.shown.is_empty() || LEFT.with_borrow(|l| !l.is_empty()));
+            }
             let wanted = app.web_views();
             let zoom = app.env().zoom;
             self.failed.retain(|id| wanted.iter().any(|w| w.id == *id));
             // What another view was to be told isn't for this one.
             self.later.retain(|l| wanted.iter().any(|w| w.id == l.id && l.kind == kind(&w.web)));
             at_once(|| self.shown.retain(|s| wanted.iter().any(|w| w.id == s.id && s.is(&w.web))));
+            #[cfg(not(windows))]
+            let_go();
             let mut told = false;
             for w in &wanted {
                 if self.failed.contains(&w.id) {
@@ -884,7 +934,10 @@ mod real {
 
         /// Whether the pages need a look every few milliseconds: on Linux they have a loop of their own.
         pub fn busy(&self) -> bool {
-            cfg!(target_os = "linux") && !self.shown.is_empty()
+            #[cfg(target_os = "linux")]
+            return !self.shown.is_empty() || LEFT.with_borrow(|l| !l.is_empty());
+            #[cfg(not(target_os = "linux"))]
+            false
         }
 
         /// When a view that couldn't be made yet is tried again.
@@ -903,6 +956,16 @@ mod real {
                 linux::settle();
             }
             left && cfg!(target_os = "linux")
+        }
+    }
+
+    /// A page that is on its way out must not outlive the window it is in.
+    #[cfg(target_os = "linux")]
+    impl Drop for Webs {
+        fn drop(&mut self) {
+            let windows: Vec<u32> = self.shown.iter().map(|s| s.around).chain(self.around).collect();
+            self.shown.clear();
+            LEFT.with_borrow_mut(|all| all.iter_mut().filter(|l| windows.contains(&l.page.around)).for_each(|l| l.page.close()));
         }
     }
 
@@ -927,6 +990,11 @@ mod real {
 
         /// A new view, or the one for a window that a page opens.
         fn new(w: &Wanted, window: &Arc<Window>, from: Option<NewWindowOpener>) -> Result<Self, Refused> {
+            #[cfg(not(windows))]
+            if let Some(through) = w.web.through.as_ref().filter(|t| from.is_none() && still_going(&w.web.profile, t)) {
+                let why = format!("A page of this profile that didn't go through {}:{} is still open.", through.host, through.port);
+                return Err(Refused { why, in_use: true });
+            }
             thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
             let n = NEXT.replace(NEXT.get() + 1);
             // One that can't be kept is a throwaway one from here on.
@@ -1211,7 +1279,7 @@ mod real {
                 n,
                 #[cfg(target_os = "macos")]
                 _opened: extensions.as_ref().zip(objc2::MainThreadMarker::new()).and_then(|(all, main)| all.open(main, &room)),
-                view,
+                view: Rc::new(view),
                 #[cfg(target_os = "macos")]
                 room,
                 #[cfg(target_os = "macos")]
@@ -1343,7 +1411,7 @@ mod real {
         #[cfg(target_os = "linux")]
         fn put(&self, place: Rect, seen: Rect) {
             use gtk::prelude::WidgetExt;
-            let page = wry::WebViewExtUnix::webview(&self.view);
+            let page = wry::WebViewExtUnix::webview(&*self.view);
             // GTK lays the page out again when it is shown, in the size it asks for.
             page.set_size_request(place.width() as i32, place.height() as i32);
             // Beside the window it can't flash up while it is made ready.
@@ -1451,7 +1519,7 @@ mod real {
 
         #[cfg(target_os = "linux")]
         fn steered(&self, what: WebDo) -> Result<(), String> {
-            linux::steer(&wry::WebViewExtUnix::webview(&self.view), self.n, what)
+            linux::steer(&wry::WebViewExtUnix::webview(&*self.view), self.n, what)
         }
 
         #[cfg(target_os = "windows")]
@@ -1740,12 +1808,12 @@ mod real {
 
         #[cfg(target_os = "linux")]
         fn cookie(&self, c: &Cookie, then: impl Fn(bool) + 'static) {
-            linux::cookie(&wry::WebViewExtUnix::webview(&self.view), c, &site(c), then);
+            linux::cookie(&wry::WebViewExtUnix::webview(&*self.view), c, &site(c), then);
         }
 
         #[cfg(target_os = "linux")]
         fn clear(&self, then: impl Fn(Result<(), String>) + Send + 'static) -> Result<(), String> {
-            linux::clear(&wry::WebViewExtUnix::webview(&self.view), then)
+            linux::clear(&wry::WebViewExtUnix::webview(&*self.view), then)
         }
 
         #[cfg(target_os = "windows")]
@@ -2476,6 +2544,34 @@ mod real {
             Image::from_rgba(wide as u32, high as u32, pixels).ok_or_else(|| "The picture is empty.".into())
         }
 
+        /// A view that no one sees any more, on its way to an empty page. A view that is destroyed only tells its page to end, and no
+        /// one hears when that is done. So it is kept until its page is gone.
+        pub struct Leaving {
+            view: Option<Rc<wry::WebView>>,
+            since: std::time::Instant,
+            pub around: u32,
+        }
+
+        impl Leaving {
+            pub fn new(view: &Rc<wry::WebView>, around: u32) -> Self {
+                _ = view.set_visible(false);
+                wry::WebViewExtUnix::webview(&**view).load_uri("about:blank");
+                Self { view: Some(view.clone()), since: std::time::Instant::now(), around }
+            }
+
+            /// Lets go of the view before its page is gone, as when its window closes.
+            pub fn close(&mut self) {
+                (self.view, self.since) = (None, std::time::Instant::now());
+            }
+
+            /// The page it had is gone, and asks for nothing any more. Without its view, some time has to do.
+            pub fn gone(&self) -> bool {
+                let Some(view) = &self.view else { return self.since.elapsed().as_secs() >= 2 };
+                let page = wry::WebViewExtUnix::webview(&**view);
+                !page.is_loading() && page.uri().is_some_and(|u| u == "about:blank")
+            }
+        }
+
         /// Waits until X11 has done all that GTK has asked for.
         pub fn settle() {
             if let Some(d) = gtk::gdk::Display::default() {
@@ -2567,9 +2663,10 @@ mod tests {
             (last, tries) = (Some(again), tries + 1);
         }
         assert!(now - begun >= Again::LONGEST && now - begun <= Again::LONGEST + Duration::from_secs(1));
-        assert!((10..20).contains(&tries), "{tries}");
+        let few = if cfg!(windows) { 10..20 } else { 300..400 };
+        assert!(few.contains(&tries), "{tries}");
         // The first is soon.
-        assert_eq!(Again::after(None, begun).map(|a| a.at - begun), Some(Duration::from_millis(100)));
+        assert!(Again::after(None, begun).is_some_and(|a| a.at - begun <= Duration::from_millis(100)));
     }
 
     #[test]
