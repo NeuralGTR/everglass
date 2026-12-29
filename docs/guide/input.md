@@ -121,6 +121,6 @@ assert!(s.find("label \"Saved\"").is_ok() && s.find("label \"Closed\"").is_ok())
 
 `on_double_press` is for two presses close after each other, such as giving a chat another name. The first does what `on_press` says, the second only this. There is nothing like it by touch and with the keyboard, so give another way too.
 
-The menu of a text also has items for a link: opening its address and copying it, when it begins with `https://` or `http://`. On macOS it shows the selected words in the system's dictionary. Their words are in `App::text_menu`.
+The menu of a text also has items for a link: opening its address and copying it, when it is one that a link opens: `https://`, `http://` or `mailto:`. On macOS it shows the selected words in the system's dictionary. Their words are in `App::text_menu`.
 
 `on_press_with` is `on_press` for what depends on the keys that are held. `ui::Table` uses it to choose several rows, which the app keeps in a `ui::Chosen`.

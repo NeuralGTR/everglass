@@ -69,6 +69,8 @@ impl App for Post {
             Span::new("the page").link("https://example.com/a?b=c"),
             Span::new(" or "),
             Span::new("the file").link("file:notes.txt"),
+            Span::new(" or "),
+            Span::new("the mail").link("mailto:someone@example.com"),
         ];
         let field = input(self.words.clone()).key("field").label("Field").size(300.0, 30.0).on_input(Msg::Words).spelled();
         let secret = input("hunter two").key("secret").label("Secret").size(300.0, 30.0).secret().on_input(Msg::Words);
@@ -163,6 +165,9 @@ fn a_link_has_a_menu_for_its_address() {
     s.step("right-click link \"the page\"").unwrap();
     s.click("menu-item \"Open link\"").unwrap();
     assert_eq!(s.opened(), ["https://example.com/a?b=c"]);
+    s.step("right-click link \"the mail\"").unwrap();
+    s.click("menu-item \"Open link\"").unwrap();
+    assert_eq!(s.opened()[1..], ["mailto:someone@example.com"]);
     // What only means something to the app has none, and neither do the words beside a link.
     s.step("right-click link \"the file\"").unwrap();
     assert!(s.find("menu-item \"Copy link\"").is_err() && s.find("menu-item \"Copy\"").is_ok(), "{}", s.look());

@@ -33,6 +33,8 @@ s.click("link \"the manual\"").unwrap();
 assert_eq!(s.opened(), ["https://example.com/manual"]);
 ```
 
+A link opens a web address in the user's browser and a `mailto:` in their mail program, and so does `cx.open`. Nothing else is opened, no file and no other program: `everglass::opens_outside` says whether an address is. A `mailto:` may fill in `to`, `cc`, `bcc`, `subject` and `body`; with anything else, such as a file to attach, it is refused. With `on_link` the app gets the address instead.
+
 ## The line under a link
 
 A link has a line under it in the colour of its letters. `underline_color` gives the line another, and `hover_underline_color` one for while the pointer is over the link:

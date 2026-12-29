@@ -7,6 +7,7 @@
 #![warn(missing_docs)]
 
 mod a11y;
+mod address;
 mod app;
 mod audit;
 mod carry;
@@ -49,6 +50,7 @@ mod web;
 mod words;
 
 pub use accesskit;
+pub use address::opens_outside;
 pub use app::{App, Cx, Env, FontUse, Fonts, Notice, Proxy, Reveal, SizeClass, Work};
 pub use audit::{Finding, Rule};
 pub use carry::Carried;

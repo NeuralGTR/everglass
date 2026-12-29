@@ -242,7 +242,7 @@ impl<A: App> Runtime<A> {
     pub(crate) fn text_menu_at(&mut self, at: Point) {
         self.refresh();
         let Some(hit) = self.hit(at) else { return };
-        self.menu_for = MenuFor { link: self.web_link_at(at), words: None };
+        self.menu_for = MenuFor { link: self.outside_link_at(at), words: None };
         let field = |n: &Node<A::Msg>| matches!(n.el.kind, Kind::Input { .. } | Kind::Code { .. }) && !n.disabled;
         let i = match () {
             () if field(&self.nodes[hit]) => {
@@ -277,11 +277,10 @@ impl<A: App> Runtime<A> {
         self.toggle_popup(self.nodes[i].id, Some(at));
     }
 
-    /// The link here and its address. One that isn't the web's says nothing outside of the app.
-    fn web_link_at(&self, at: Point) -> Option<(u64, String)> {
+    /// The link here and its address. One that isn't opened outside of the app says nothing there.
+    fn outside_link_at(&self, at: Point) -> Option<(u64, String)> {
         let (i, link) = self.link(self.link_at(at)?)?;
-        let web = ["https://", "http://"].iter().any(|s| link.url.starts_with(s));
-        (web && self.up(i, |n| n.disabled).is_none()).then(|| (link.id, link.url.clone()))
+        (crate::opens_outside(&link.url) && self.up(i, |n| n.disabled).is_none()).then(|| (link.id, link.url.clone()))
     }
 
     /// The selected words in one line, for the system's dictionary. Nothing secret.

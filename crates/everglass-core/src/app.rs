@@ -686,7 +686,8 @@ impl<M: Send + 'static> Cx<M> {
     pub fn copy_image(&mut self, image: &Image) {
         self.effects.push(Effect::CopyImage(image.clone()));
     }
-    /// Opens a web address in the user's browser.
+    /// Opens a web address in the user's browser, or a `mailto:` in their mail program. Nothing else is opened:
+    /// [`opens_outside`](crate::opens_outside) says what is.
     pub fn open(&mut self, url: impl Into<String>) {
         self.effects.push(Effect::Open(url.into()));
     }

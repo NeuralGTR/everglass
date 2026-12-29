@@ -75,10 +75,9 @@ impl Clipboard {
     }
 }
 
-/// Opens a web address in the user's browser. Anything else is refused: a link must not be able to start a program.
+/// Opens a web address in the user's browser, or a `mailto:` in their mail program. Anything else is refused.
 pub(crate) fn open(url: &str) {
-    let web = url.starts_with("https://") || url.starts_with("http://");
-    if !web || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !everglass_core::opens_outside(url) {
         return;
     }
     #[cfg(target_os = "macos")]
