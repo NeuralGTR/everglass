@@ -7,6 +7,11 @@ jobs:
   why:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        swap: [0, 1]
+        n: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -16,4 +21,5 @@ jobs:
           pactl load-module module-null-sink sink_name=none
           pactl set-default-sink none
           pactl set-default-source none.monitor
-          for e in 0.08 0.2 0.35; do echo "ENOUGH $e"; EG_ENOUGH=$e EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds 2>&1 || true; done
+          if [ ${{ matrix.swap }} = 1 ]; then export EG_SWAP=1; fi
+          for e in $(seq 12); do echo "TRY swap${{ matrix.swap }} ${{ matrix.n }}.$e"; EVERGLASS_MICROPHONE=1 xvfb-run -a target/debug/sounds 2>&1 || true; done

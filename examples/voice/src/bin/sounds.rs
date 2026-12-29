@@ -88,7 +88,7 @@ impl App for Sounds {
                 }
             }
             // This microphone hears what is played, and here that is noise.
-            Msg::Echo(Heard::Started) if self.round == 2 => cx.play("noise", noise(), |_| Msg::Noise),
+            Msg::Echo(Heard::Started) if self.round == if std::env::var_os("EG_SWAP").is_some() { 1 } else { 2 } => cx.play("noise", noise(), |_| Msg::Noise),
             Msg::Echo(Heard::Started) => {
                 let (live, feed) = LiveSound::new();
                 cx.play_live("noise", &live);
@@ -137,6 +137,8 @@ fn give(feed: &SoundFeed, sound: &Sound) {
     let begin = std::time::Instant::now();
     for (n, piece) in (0_u32..).zip(sound.samples().chunks(sound.rate() as usize / 50)) {
         std::thread::sleep((begin + std::time::Duration::from_millis(20) * n).saturating_duration_since(std::time::Instant::now()));
+        let late = begin.elapsed().as_secs_f64() - f64::from(n) * 0.02;
+        if late > 0.015 { eprintln!("LATE {n} {late:.4}"); }
         if !feed.push(sound.rate(), 1, piece) {
             return;
         }
