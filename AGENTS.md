@@ -43,7 +43,7 @@ rustup update stable && cargo update && cargo update --dry-run --verbose
 
 The last command lists what has a newer version that `Cargo.toml` doesn't allow yet: raise it there, and fix what broke. Look at the versions in `.github/workflows` too. Then do everything under "Checking a change". Never take a beta. Write below what has to wait, and why.
 
-Last check: 2026-12-22. Rust 1.100.1. Waiting: wgpu 31, until a vello_gpu uses it; generic-array and the wesl crates, which other packages hold back.
+Last check: 2026-12-29. Rust 1.101.0. Waiting: wgpu 31, until a vello_gpu uses it; windows 0.101, until webview2-com, wry and wgpu do, whose types we share; generic-array, target-lexicon and the wesl crates, which other packages hold back.
 
 ## Layout
 

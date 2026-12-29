@@ -37,7 +37,7 @@ global-hotkey = "0.11"
 notify-rust = "4"
 # The desktop's own file window, over D-Bus on Linux, so nothing has to be installed to build.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
-tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 url = { version = "2.5", optional = true }
 
 # Shows web pages in the system's web view.
