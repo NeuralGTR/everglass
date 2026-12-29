@@ -126,7 +126,7 @@ Without the feature `sound` it is over at once, and `push` gives false.
 
 `cx.converse` is `cx.listen` for an app that speaks while it listens. What the app plays is taken out of what it hears, and so is steady noise. Without headphones it would hear itself otherwise, and take its own words for the user's.
 
-It learns the room from what is played, so the first second or two of speech can still come through quietly. It only knows what the app itself plays: music from another app stays in. For music, or anything that has to be kept as it sounds, use `cx.listen`.
+It learns the room from what is played, so the first second or two of speech can still come through quietly. Later a single syllable still does now and then, at about a seventh of its loudness or less. It only knows what the app itself plays: music from another app stays in. For music, or anything that has to be kept as it sounds, use `cx.listen`.
 
 It works at every rate that has whole hundredths of a second, which are the usual ones. With any other microphone the app gets `Failed`.
 
