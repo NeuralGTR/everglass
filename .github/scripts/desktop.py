@@ -1,10 +1,12 @@
 """Stands in for the part of a Linux desktop that shares its settings, shows notifications and knows where it is.
 
-USR1 asks for less motion. With the word `no` its user doesn't want to say where they are.
+USR1 asks for less motion. With the word `no` its user doesn't want to say where they are, and its
+notifications read no markup.
 """
 
 import signal
 import sys
+import xml.etree.ElementTree as xml
 
 import dbus
 import dbus.mainloop.glib
@@ -87,20 +89,27 @@ class Session(dbus.service.Object):
 
 
 class Notices(dbus.service.Object):
-    """Its user presses what says so."""
+    """Its user presses what says so, once it is shown as it was written."""
 
     last = 0
 
     @dbus.service.method(SHOWS, in_signature="susssasa{sv}i", out_signature="u")
     def Notify(self, app, replaces, icon, title, body, actions, hints, timeout):
         self.last += 1
-        if body == "Press here" and "default" in actions:
+        if self.reads_markup():
+            read = xml.fromstring(f"<body>{body}</body>")
+            assert len(read) == 0, "it has markup"
+            body = read.text
+        if (title, body) == ("The <second> & last", "Press <b>here</b> & now &lt;") and "default" in actions:
             GLib.timeout_add(300, self.ActionInvoked, dbus.UInt32(self.last), "default")
         return self.last
 
     @dbus.service.method(SHOWS, out_signature="as")
     def GetCapabilities(self):
-        return ["body", "actions"]
+        return ["body", "actions"] + ["body-markup"] * self.reads_markup()
+
+    def reads_markup(self):
+        return "no" not in sys.argv
 
     @dbus.service.method(SHOWS, out_signature="ssss")
     def GetServerInformation(self):

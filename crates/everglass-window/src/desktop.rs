@@ -281,7 +281,15 @@ mod real {
         // Some systems take their time, and all of them until the user does something.
         std::thread::spawn(move || {
             let mut notice = notify_rust::Notification::new();
-            notice.appname(&app).summary(&n.title).body(&n.body);
+            #[cfg(target_os = "linux")]
+            let body = {
+                // One that doesn't answer is taken for one that reads markup.
+                let markup = notify_rust::get_capabilities().map_or(true, |all| all.iter().any(|c| c == "body-markup"));
+                super::as_written(&n.body, markup)
+            };
+            #[cfg(not(target_os = "linux"))]
+            let body = n.body;
+            notice.appname(&app).summary(&n.title).body(&body);
             // macOS and Windows make no sound unless one is named. On Linux the system decides, unless it is told not to.
             #[cfg(not(target_os = "linux"))]
             if !n.quiet {
@@ -306,6 +314,21 @@ mod real {
             }
         });
     }
+}
+
+/// The words of a notification for a Linux desktop, so that it shows them as they are written. Its specification has markup
+/// in the body alone, and only where the desktop says that it reads it. The title is always plain.
+#[cfg(any(target_os = "linux", test))]
+fn as_written(body: &str, markup: bool) -> String {
+    if markup { body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") } else { body.to_owned() }
+}
+
+#[cfg(test)]
+#[test]
+fn a_notification_shows_what_is_written() {
+    let body = "a < b && c > d, <i>so</i> &lt;";
+    assert_eq!(as_written(body, true), "a &lt; b &amp;&amp; c &gt; d, &lt;i&gt;so&lt;/i&gt; &amp;lt;");
+    assert_eq!(as_written(body, false), body);
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

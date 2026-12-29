@@ -139,7 +139,7 @@ While something with `glass` lies over the sidebar, or the sidebar itself fades 
 
 ## Notifications
 
-`cx.notify` shows one of the system's, with its usual sound. `cx.notify_then` also sends a message when it is pressed. `cx.notify_as` takes a `Notice`, which can be `quiet()`: it is shown without a sound. On Linux the system decides whether the others make one.
+`cx.notify` shows one of the system's, with its usual sound. `cx.notify_then` also sends a message when it is pressed. `cx.notify_as` takes a `Notice`, which can be `quiet()`: it is shown without a sound. On Linux the system decides whether the others make one. Title and body are plain text on every system.
 
 ## Without a window
 

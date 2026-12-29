@@ -14,7 +14,8 @@ impl App for Notices {
     type Msg = Msg;
     fn start(&mut self, cx: &mut Cx<Msg>) {
         cx.notify_then("The first", "Not this one", Msg::Pressed(1));
-        cx.notify_then("The second", "Press here", Msg::Pressed(2));
+        // The desktop shows both as they are written, also one that reads markup.
+        cx.notify_then("The <second> & last", "Press <b>here</b> & now &lt;", Msg::Pressed(2));
         cx.after(40.0, Msg::Late);
     }
     fn update(&mut self, m: Msg, _: &mut Cx<Msg>) {
