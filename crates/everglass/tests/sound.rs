@@ -7,6 +7,7 @@ use everglass::prelude::*;
 struct Talks {
     log: Vec<String>,
     heard: Vec<Sound>,
+    page: Option<LiveSound>,
 }
 
 #[derive(Clone)]
@@ -18,6 +19,8 @@ enum Msg {
     Converse,
     Heard(Heard),
     Stop(&'static str),
+    Live(&'static str),
+    HoldLive(bool),
 }
 
 fn tone(seconds: f64) -> Sound {
@@ -36,6 +39,8 @@ impl App for Talks {
             Msg::Heard(Heard::Sound(s)) => self.heard.push(s),
             Msg::Heard(h) => self.log.push(format!("{h:?}")),
             Msg::Stop(key) => cx.stop(key),
+            Msg::Live(key) => self.page.iter().for_each(|p| cx.play_live(key, p)),
+            Msg::HoldLive(yes) => cx.pause("page", yes),
         }
     }
     fn view(&self, env: &Env) -> El<Msg> {
@@ -49,6 +54,11 @@ impl App for Talks {
             .child(b("Converse", Msg::Converse))
             .child(b("Stop voice", Msg::Stop("voice")))
             .child(b("Stop mic", Msg::Stop("mic")))
+            .child(b("Live", Msg::Live("page")))
+            .child(b("Live as voice", Msg::Live("voice")))
+            .child(b("Hold live", Msg::HoldLive(true)))
+            .child(b("Live on", Msg::HoldLive(false)))
+            .child(b("Stop live", Msg::Stop("page")))
             .child(text(self.log.join(", ")).key("log"))
             .child(text(format!("{:.2}", Sound::join(&self.heard).seconds())).key("heard"))
     }
@@ -140,4 +150,80 @@ fn an_app_that_talks_hears_the_user_too() {
     assert_eq!(s.find("#heard").unwrap().name, "0.50");
     press(&mut s, &["Stop mic"]);
     assert!(s.hear("mic", &tone(0.5)).is_err());
+}
+
+fn with_page() -> (Session, LiveSound, SoundFeed) {
+    let (page, feed) = LiveSound::new();
+    (everglass::test(Talks { page: Some(page.clone()), ..Talks::default() }), page, feed)
+}
+
+#[test]
+fn what_is_fed_plays_until_it_is_stopped_and_nothing_of_it_is_kept() {
+    let (mut s, page, feed) = with_page();
+    press(&mut s, &["Live", "Live"]);
+    let other = feed.clone();
+    assert!(std::thread::spawn(move || other.push(8000, 1, &[0.5; 1600])).join().unwrap());
+    let look = s.look();
+    assert_eq!(look.matches("the app plays a sound: page").count(), 1, "{look}");
+    s.wait(0.1);
+    assert!((page.waiting() - 0.1).abs() < 0.02, "it goes on with the app's clock: {}", page.waiting());
+    s.wait(1.0);
+    assert_eq!(page.waiting(), 0.0);
+    assert!(s.look().contains("the app plays a sound: page"), "more may come");
+    press(&mut s, &["Stop live"]);
+    assert!(!feed.push(8000, 1, &[0.5; 80]) && page.waiting() == 0.0);
+    assert!(!s.look().contains("the app plays"));
+    press(&mut s, &["Live"]);
+    assert!(feed.push(8000, 1, &[0.5; 80]), "it can be played again");
+    assert!(s.played().is_empty() && log(&mut s).is_empty());
+}
+
+#[test]
+fn a_live_sound_is_over_with_its_feed() {
+    let (mut s, _, feed) = with_page();
+    press(&mut s, &["Live"]);
+    feed.push(8000, 1, &[0.5; 1600]);
+    drop(feed);
+    s.wait(0.1);
+    assert!(s.look().contains("the app plays a sound: page"), "what is left is still played");
+    s.wait(0.2);
+    assert!(!s.look().contains("the app plays"));
+}
+
+#[test]
+fn a_live_sound_is_held_and_goes_on() {
+    let (mut s, page, feed) = with_page();
+    press(&mut s, &["Live"]);
+    feed.push(8000, 1, &[0.5; 1600]);
+    press(&mut s, &["Hold live"]);
+    let waits = page.waiting();
+    s.wait(1.0);
+    assert!(s.look().contains("the app plays a sound, held: page"));
+    assert_eq!(page.waiting(), waits);
+    for _ in 0..100 {
+        assert!(feed.push(8000, 1, &[0.5; 160]));
+    }
+    assert_eq!(page.waiting(), 0.5, "no more than half a second waits");
+    press(&mut s, &["Live on"]);
+    s.wait(1.0);
+    assert_eq!(page.waiting(), 0.0);
+}
+
+#[test]
+fn a_key_has_pieces_or_a_live_sound_and_that_has_one_key() {
+    let (mut s, page, feed) = with_page();
+    press(&mut s, &["Live"]);
+    press(&mut s, &["Hold live"]);
+    feed.push(8000, 1, &[0.5; 1600]);
+    press(&mut s, &["Live as voice"]);
+    let look = s.look();
+    assert!(look.contains("the app plays a sound: voice") && !look.contains(": page"), "{look}");
+    assert!(page.waiting() > 0.0, "it goes on under the other key");
+    press(&mut s, &["One"]);
+    assert!(!feed.push(8000, 1, &[0.5; 80]), "the piece took its place");
+    s.wait(1.1);
+    assert!(log(&mut s).starts_with("one Ok(())"));
+    press(&mut s, &["Two", "Live as voice"]);
+    s.wait(1.0);
+    assert!(!log(&mut s).contains("two"), "and it took the place of a piece");
 }

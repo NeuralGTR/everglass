@@ -71,7 +71,7 @@ Put in this order on 2026-12-22 after a look at Rune, GPUI and the others: first
 - **Several windows**: `cx.part`, `cx.in_window`, `cx.window`, `App::key_in`, `App::menus_in` and `App::placed`.
 - **The picture of another program**, `live_view`, from plain pixels, with a `screen` example.
 - **Video**, `video`, for MP4 files, with a `player` example.
-- **Sound**, `cx.play`, `cx.pause`, `cx.listen`, and `cx.converse`, which takes the echo out, with a `voice` example, and the step `hear`.
+- **Sound**, `cx.play`, `cx.play_live` for what is made while it plays, `cx.pause`, `cx.listen`, and `cx.converse`, which takes the echo out, with a `voice` example, and the step `hear`.
 - **A drawing in a line of text**, `Span::drawn`, for a formula in a sentence.
 - **Drawing of an app's own**, `canvas`, and **charts** on it, `ui::chart`: lines, areas and bars, where each point is said and shown when rested on.
 - **Work that goes on**: `cx.work` sends many messages and can be stopped, `cx.every` comes back until it is stopped, `cx.after_quiet` waits for a pause. The step `until` waits for what they bring.

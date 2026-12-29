@@ -1,5 +1,7 @@
-//! Plays silence on the real loudspeaker, in two pieces, and says whether it was told of their ends in time. With
-//! `EVERGLASS_MICROPHONE` set it listens for a moment too, plays noise and checks that its echo is taken out, and the system may ask whether it is allowed.
+//! Plays silence on the real loudspeaker, in two pieces, and says whether it was told of their ends in time. Then it plays
+//! silence that is fed from another thread. With
+//! `EVERGLASS_MICROPHONE` set it listens for a moment too, plays noise, fed and in one piece, and checks that its echo is
+//! taken out, and the system may ask whether it is allowed.
 
 use everglass::prelude::*;
 
@@ -7,15 +9,17 @@ struct Sounds {
     listens: bool,
     over: Vec<f64>,
     heard: f64,
-    /// How loud the noise it played came back: as it is, and with the echo taken out.
-    loud: [f32; 2],
-    clear: bool,
+    /// How loud the noise it played came back: as it is, with the echo taken out, and the same for noise in one piece.
+    loud: [f32; 3],
+    round: usize,
 }
 
 #[derive(Clone, Debug)]
 enum Msg {
     Begin,
     Played(Result<(), String>),
+    Fed(f64),
+    Stopped(bool),
     Heard(Heard),
     Echo(Heard),
     Noise,
@@ -28,7 +32,7 @@ impl App for Sounds {
     type Msg = Msg;
     fn start(&mut self, cx: &mut Cx<Msg>) {
         cx.after(0.5, Msg::Begin);
-        cx.after(30.0, Msg::Late);
+        cx.after(45.0, Msg::Late);
     }
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         println!("{:.2} {m:?}", cx.now());
@@ -44,12 +48,34 @@ impl App for Sounds {
                 if let [a, b] = self.over[..] {
                     let apart = b - a;
                     assert!((apart - LONG).abs() < 0.2, "the second piece took {apart:.2} seconds");
-                    if self.listens {
-                        cx.listen("ear", Msg::Heard);
-                    } else {
-                        println!("Sound works.");
-                        cx.quit();
-                    }
+                    let (live, feed) = LiveSound::new();
+                    cx.play_live("live", &live);
+                    let silence = Sound::new(22050, 1, vec![0.0; 22050 * 2]);
+                    cx.work("feeding", move |tell| {
+                        // More than may wait: a loudspeaker that takes nothing would leave half a second.
+                        give(&feed, &silence);
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        tell.send(Msg::Fed(live.waiting()));
+                        // The app stops it, and whoever feeds is told.
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        while feed.push(22050, 1, &[0.0; 441]) && std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        tell.send(Msg::Stopped(!feed.push(22050, 1, &[0.0; 441])));
+                    });
+                }
+            }
+            Msg::Fed(waits) => {
+                assert!(waits < 0.4, "{waits:.2} seconds of what was fed still wait");
+                cx.stop("live");
+            }
+            Msg::Stopped(told) => {
+                assert!(told, "whoever feeds wasn't told that no one plays it");
+                if self.listens {
+                    cx.listen("ear", Msg::Heard);
+                } else {
+                    println!("Sound works.");
+                    cx.quit();
                 }
             }
             Msg::Heard(Heard::Started) => {}
@@ -62,29 +88,34 @@ impl App for Sounds {
                 }
             }
             // This microphone hears what is played, and here that is noise.
-            Msg::Echo(Heard::Started) => cx.play("noise", noise(), |_| Msg::Noise),
+            Msg::Echo(Heard::Started) if self.round == 2 => cx.play("noise", noise(), |_| Msg::Noise),
+            Msg::Echo(Heard::Started) => {
+                let (live, feed) = LiveSound::new();
+                cx.play_live("noise", &live);
+                std::thread::spawn(move || give(&feed, &noise()));
+            }
             Msg::Noise => {}
             Msg::Echo(Heard::Sound(s)) => {
                 self.heard += s.seconds();
                 // Learning the room comes first.
                 if self.heard > 4.0 {
-                    let loud = &mut self.loud[usize::from(self.clear)];
+                    let loud = &mut self.loud[self.round];
                     *loud = loud.max(s.loudness());
                 }
                 if self.heard > 5.0 {
                     cx.stop("echo");
                     cx.stop("noise");
                     self.heard = 0.0;
-                    if self.clear {
-                        let [echo, left] = self.loud;
-                        println!("The echo was {echo:.4}, and {left:.4} of it is left.");
-                        if echo < 0.01 || left > echo / 10.0 {
+                    if self.round == 2 {
+                        let [echo, left, whole] = self.loud;
+                        println!("The echo was {echo:.4}, and {left:.4} of it is left, in one piece {whole:.4}.");
+                        if echo < 0.01 || left.max(whole) > echo / 10.0 {
                             fail("the echo is not taken out");
                         }
                         println!("Sound and the microphone work.");
                         cx.quit();
                     } else {
-                        self.clear = true;
+                        self.round += 1;
                         cx.converse("echo", Msg::Echo);
                     }
                 }
@@ -93,11 +124,22 @@ impl App for Sounds {
             Msg::Echo(Heard::Refused) => fail("the microphone is not allowed"),
             Msg::Played(Err(why)) | Msg::Heard(Heard::Failed(why)) => fail(&why),
             Msg::Heard(Heard::Refused) => fail("the microphone is not allowed"),
-            Msg::Late => fail("nothing more came for 30 seconds"),
+            Msg::Late => fail("it isn't done after 45 seconds"),
         }
     }
     fn view(&self, _: &Env) -> El<Msg> {
         col().p(20.0).child(text("Playing silence"))
+    }
+}
+
+/// Feeds it in pieces of 20 ms, as fast as they are heard, until no one plays it any more.
+fn give(feed: &SoundFeed, sound: &Sound) {
+    let begin = std::time::Instant::now();
+    for (n, piece) in (0_u32..).zip(sound.samples().chunks(sound.rate() as usize / 50)) {
+        std::thread::sleep((begin + std::time::Duration::from_millis(20) * n).saturating_duration_since(std::time::Instant::now()));
+        if !feed.push(sound.rate(), 1, piece) {
+            return;
+        }
     }
 }
 
@@ -119,5 +161,5 @@ fn fail(why: &str) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listens = std::env::var_os("EVERGLASS_MICROPHONE").is_some();
-    everglass::run("Sounds", Sounds { listens, over: Vec::new(), heard: 0.0, loud: [0.0; 2], clear: false })
+    everglass::run("Sounds", Sounds { listens, over: Vec::new(), heard: 0.0, loud: [0.0; 3], round: 0 })
 }

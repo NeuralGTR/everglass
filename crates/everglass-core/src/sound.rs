@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::app::{App, Cx, Later};
+use crate::live_sound::{LiveSound, Playing};
 use crate::runtime::Runtime;
 
 /// A piece of sound: how loud it is at each moment, from -1 to 1. Cheap to clone.
@@ -173,6 +174,8 @@ pub enum Heard {
 pub enum SoundDo {
     /// Play this after what the same key still has to play.
     Play(u64, String, Sound),
+    /// Play what this is fed. Tell that it was played once [`LiveSound::is_over`].
+    PlayLive(u64, String, LiveSound),
     /// Hold what this key plays, or go on.
     Pause(String, bool),
     /// How loud this key plays from now on, from 0 to 1, until it is stopped.
@@ -210,6 +213,7 @@ type Then<M> = Box<dyn FnOnce(Result<(), String>) -> M>;
 
 pub(crate) enum Ask<M> {
     Play(String, Sound, Then<M>),
+    PlayLive(String, LiveSound),
     Pause(String, bool),
     Listen(String, bool, Hears<M>),
 }
@@ -219,6 +223,7 @@ impl<M: 'static> Ask<M> {
     pub fn map<N>(self, key: impl Fn(String) -> String, f: impl Fn(M) -> N + 'static) -> Ask<N> {
         match self {
             Ask::Play(k, sound, then) => Ask::Play(key(k), sound, Box::new(move |r| f(then(r)))),
+            Ask::PlayLive(k, live) => Ask::PlayLive(key(k), live),
             Ask::Pause(k, yes) => Ask::Pause(key(k), yes),
             Ask::Listen(k, clear, heard) => Ask::Listen(key(k), clear, Box::new(move |h| f(heard(h)))),
         }
@@ -230,6 +235,8 @@ enum Live<M> {
     Listens(Hears<M>),
     /// A piece of a video's sound.
     Video,
+    /// What is fed while it plays.
+    Fed(Playing),
 }
 
 /// What plays and listens, and who is told.
@@ -303,11 +310,24 @@ impl<M> Sounds<M> {
         self.next += 1;
         match ask {
             Ask::Play(key, sound, then) => {
-                if self.live.iter().any(|l| l.1 == key && matches!(l.2, Live::Listens(_))) {
+                if self.live.iter().any(|l| l.1 == key && matches!(l.2, Live::Listens(_) | Live::Fed(_))) {
                     self.stop(&key);
                 }
                 self.live.push((id, key.clone(), Live::Plays(then)));
                 self.todo.push(SoundDo::Play(id, key, sound));
+            }
+            Ask::PlayLive(key, live) => {
+                let plays = |l: &&(u64, String, Live<M>)| matches!(&l.2, Live::Fed(p) if p.plays(&live));
+                let before = self.live.iter().find(plays).map(|l| l.1.clone());
+                if before.as_ref() == Some(&key) {
+                    return;
+                }
+                // First, so that what waits is kept when it only gets another key.
+                let playing = live.clone().begin();
+                before.iter().for_each(|k| self.stop(k));
+                self.stop(&key);
+                self.live.push((id, key.clone(), Live::Fed(playing)));
+                self.todo.push(SoundDo::PlayLive(id, key, live));
             }
             Ask::Pause(key, yes) => self.hold(&key, yes),
             Ask::Listen(key, clear, hears) => {
@@ -327,6 +347,12 @@ impl<M> Sounds<M> {
                 self.paused.retain(|k| *k != key);
             }
             self.videos.push((id, told));
+            return None;
+        }
+        if matches!(self.live[at].2, Live::Fed(_)) {
+            // The app has nothing to be told: whoever feeds it knows.
+            let (_, key, _) = self.live.remove(at);
+            self.paused.retain(|k| *k != key);
             return None;
         }
         let heard = match (told, &self.live[at].2) {
@@ -372,6 +398,17 @@ impl<M: Send + 'static> Cx<M> {
     /// It needs the `sound` feature. Without a window nothing is heard, and a piece takes as long as it is on the app's clock.
     pub fn play(&mut self, key: impl Into<String>, sound: Sound, then: impl FnOnce(Result<(), String>) -> M + 'static) {
         self.later.push(Later::Sound(Ask::Play(key.into(), sound, Box::new(then))));
+    }
+
+    /// Plays what a [`SoundFeed`](crate::SoundFeed) is fed from any thread, such as the sound of another program, until
+    /// [`stop`](Self::stop) or until the last clone of the feed is gone. It begins once a little waits, and so again after it
+    /// ran dry. What played with this key before is cut off. One sound plays under one key: with another it goes on there.
+    /// While it is held, the newest half second is kept.
+    ///
+    /// Nothing comes back to the app. Without a loudspeaker it is silent, and is heard once there is one. It needs the `sound`
+    /// feature: without it, it is over at once.
+    pub fn play_live(&mut self, key: impl Into<String>, live: &LiveSound) {
+        self.later.push(Later::Sound(Ask::PlayLive(key.into(), live.clone())));
     }
 
     /// Holds what plays with this key, or lets it go on where it was.

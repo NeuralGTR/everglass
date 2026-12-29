@@ -58,6 +58,57 @@ assert_eq!(s.played()[0].1.seconds(), 0.5);
 
 A `Sound` is made from samples with `new` or `from_i16`, or from a WAV file that isn't compressed with `wav`. For MP3 and the like, bring a decoder.
 
+## Sound that is made while it plays
+
+`cx.play_live` plays what another thread or another program goes on making, such as the sound of a page or a call. `LiveSound::new` gives the sound, which the app keeps and plays, and its `SoundFeed`, which goes to whoever makes it:
+
+```rust
+use everglass::prelude::*;
+
+struct Call {
+    voice: LiveSound,
+}
+
+#[derive(Clone)]
+enum Msg {
+    HangUp,
+}
+
+impl App for Call {
+    type Msg = Msg;
+    fn start(&mut self, cx: &mut Cx<Msg>) {
+        cx.play_live("call", &self.voice);
+    }
+    fn update(&mut self, _: Msg, cx: &mut Cx<Msg>) {
+        cx.stop("call");
+    }
+    fn view(&self, env: &Env) -> El<Msg> {
+        ui::button(&env.theme, "Hang up", Msg::HangUp)
+    }
+}
+
+let (voice, feed) = LiveSound::new();
+let mut s = everglass::test(Call { voice });
+// From any thread, in pieces as they come: the rate, the channels and the samples.
+let made = std::thread::spawn(move || {
+    assert!(feed.push(48000, 2, &[0.0; 1920]));
+    feed
+});
+let feed = made.join().unwrap();
+assert!(s.look().contains("the app plays a sound: call"));
+s.click("button \"Hang up\"").unwrap();
+assert!(!feed.push(48000, 2, &[0.0; 1920]), "no one plays it any more");
+```
+
+- `push` never waits for the loudspeaker, and nothing goes through the app's own thread. It gives false when the app has stopped the sound or let go of it. The rate and the channels may change from one piece to the next.
+- At most half a second waits. When more comes, the oldest goes. `LiveSound::waiting` says how much it is, which is also how late the sound is. `SoundFeed::clear` drops it.
+- It begins once 80 ms wait, or more for a loudspeaker that takes much at once, and so again after it ran dry. When nothing more comes for a tenth of a second, what is there is played.
+- It ends with `cx.stop`, or when the last clone of the feed is gone and the rest was played. `cx.pause` holds it: the newest half second is kept meanwhile.
+- While nothing is fed the loudspeaker may close. The next piece opens it again. When there is none, `push` still gives true, nothing is heard, and the sound is played once there is one.
+- A key has pieces from `cx.play` or a live sound, not both: the later one takes its place.
+
+Without the feature `sound` it is over at once, and `push` gives false.
+
 ## Listening
 
 `cx.listen` turns the microphone on until `cx.stop` with the same key. The system asks the user the first time, and not before you call it. What comes is a `Heard`:
@@ -87,7 +138,7 @@ Without a window no real microphone or loudspeaker is used. A piece is over when
 
 - `s.hear("voice", &sound)`, or the step `hear voice = hello.wav`, lets the app hear something.
 - `s.microphone(false)` is a user who says no.
-- `s.played()` has all that was played.
+- `s.played()` has all that was played with `cx.play`. Of a live sound nothing is kept. It is used up as the app's clock goes on.
 - `look` says which keys play and which listen.
 
 ## Systems
@@ -96,7 +147,7 @@ Without a window no real microphone or loudspeaker is used. A piece is over when
 |---|---|
 | macOS | works. Playing was tried on a real loudspeaker. The microphone is only compiled and tested without a window |
 | Windows | only compiled, but for being told that there is no loudspeaker |
-| Linux | works: CI plays, listens and takes out the echo through PulseAudio, with devices that no one hears. It uses ALSA, which PipeWire and PulseAudio stand in for. Building needs `libasound2-dev` |
+| Linux | works: CI plays, also what is fed, listens and takes out the echo through PulseAudio, with devices that no one hears. It uses ALSA, which PipeWire and PulseAudio stand in for. Building needs `libasound2-dev` |
 | iOS, Android | playing is only compiled. Listening gives `Failed` |
 
 On macOS a packaged app has to say why it listens, or macOS would end it. Everglass gives `Failed` before that happens. Write the reason in the app's `Cargo.toml`, and `everglass bundle` puts it where the system looks:
