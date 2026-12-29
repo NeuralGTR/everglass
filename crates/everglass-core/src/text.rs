@@ -10,7 +10,7 @@ use peniko::Color;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{FontUse, Fonts};
-use crate::el::{Cut, Look, Span};
+use crate::el::{Cut, Look, Span, links};
 use crate::page::Page;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,6 +22,10 @@ pub(crate) struct Ink {
     pub behind: Option<[u8; 4]>,
     /// The line under it.
     pub wavy: Option<[u8; 4]>,
+    /// The colour of the straight line under it, when it isn't that of the letters.
+    pub line: Option<[u8; 4]>,
+    /// The same while the pointer is over its link, and which link of the text that is.
+    pub lit: Option<([u8; 4], usize)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -91,7 +95,7 @@ fn bytes_of(c: Color) -> [u8; 4] {
 }
 
 pub(crate) fn ink(c: Color) -> Ink {
-    Ink { color: bytes_of(c), chip: None, behind: None, wavy: None }
+    Ink { color: bytes_of(c), chip: None, behind: None, wavy: None, line: None, lit: None }
 }
 
 /// Everything needed to lay out a piece of text, apart from how wide it may be.
@@ -144,7 +148,7 @@ impl Ask<'_> {
                 s.bold,
                 s.italic,
                 s.mono,
-                s.underline,
+                (s.underline, s.underline_color.map(bytes_of), s.hover_underline_color.map(bytes_of)),
                 s.strike,
                 s.color.map(bytes_of),
                 s.chip.map(|c| (bytes_of(c.fill), c.edge.map(bytes_of), [c.radius, c.pad.0, c.pad.1, c.size].map(f32::to_bits))),
@@ -153,6 +157,9 @@ impl Ask<'_> {
                 s.in_line().map(|d| ([d.size.width, d.size.height, d.depth].map(f64::to_bits), d.nth)),
             )
                 .hash(&mut h);
+        }
+        if self.spans.iter().any(|s| s.hover_underline_color.is_some()) {
+            links(&self.spans).hash(&mut h);
         }
         let l = self.look;
         (
@@ -394,6 +401,7 @@ impl TextEngine {
         b.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         let mut at = 0;
         let mut chips = Vec::new();
+        let links = links(&ask.spans);
         for (nth, s) in ask.spans.iter().enumerate() {
             let range = at..at + s.text.len();
             at = range.end;
@@ -428,10 +436,12 @@ impl TextEngine {
                 b.push(StyleProperty::Strikethrough(true), range.clone());
             }
             let color = s.color.or(s.link.as_ref().map(|_| ask.link));
+            let line = s.underline_color.map(bytes_of);
+            let lit = s.hover_underline_color.map(bytes_of).zip(links[nth]);
             if let Some(chip) = s.chip {
                 let like = InkChip { fill: bytes_of(chip.fill), edge: chip.edge.map(bytes_of), radius: chip.radius, pad: chip.pad };
                 let wavy = s.wavy.map(bytes_of);
-                b.push(StyleProperty::Brush(Ink { chip: Some(like), wavy, ..ink(color.unwrap_or(ask.color)) }), range.clone());
+                b.push(StyleProperty::Brush(Ink { chip: Some(like), wavy, line, lit, ..ink(color.unwrap_or(ask.color)) }), range.clone());
                 b.push(StyleProperty::FontSize(ask.look.size * ask.scale * chip.size), range.clone());
                 // The box needs room on both sides: the letter before it and its own last one take more.
                 chips.push((range.start, chip.pad.0));
@@ -440,9 +450,9 @@ impl TextEngine {
                 if let Some(before) = all[..range.start].chars().next_back().filter(|c| *c != '\n') {
                     b.push(StyleProperty::LetterSpacing(chip.pad.0 + spacing), range.start - before.len_utf8()..range.start);
                 }
-            } else if color.is_some() || s.behind.is_some() || s.wavy.is_some() {
+            } else if color.is_some() || line.is_some() || s.behind.is_some() || s.wavy.is_some() {
                 let (behind, wavy) = (s.behind.map(bytes_of), s.wavy.map(bytes_of));
-                b.push(StyleProperty::Brush(Ink { behind, wavy, ..ink(color.unwrap_or(ask.color)) }), range);
+                b.push(StyleProperty::Brush(Ink { behind, wavy, line, lit, ..ink(color.unwrap_or(ask.color)) }), range);
             }
         }
         for piece in Self::pieces(all) {
@@ -605,7 +615,7 @@ mod tests {
         let ask = Ask { spans: spans.into(), look: &look, color: Color::BLACK, scale: 1.0, link: Color::BLACK, right: false };
         for width in (90..400).step_by(3) {
             let layout = engine.layout(&ask, Some(width as f32));
-            let words = crate::draw::Words { layout: layout.clone(), light: None, at: kurbo::Point::ZERO };
+            let words = crate::draw::Words { layout: layout.clone(), light: None, link: None, at: kurbo::Point::ZERO };
             let chips = words.chips();
             assert_eq!(chips.len(), 4, "at {width}");
             for (b, like) in &chips {

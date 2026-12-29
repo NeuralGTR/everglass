@@ -22,6 +22,7 @@ Asked for on 2026-12-24 by people who move a big desktop app to Everglass. It co
 - [ ] **The buttons and popups of extensions**.
 - [ ] **The boxes of a web page**, `alert`, `confirm` and `prompt`, shown by the app.
 - [x] **`hover_color`** and **`group_hover_color`**, the colour of texts and icons while the pointer is over them, beside `hover_fill`; figures of one width, `even_figures`.
+- [x] **`underline_color`** and **`hover_underline_color`**, for the line under a link in a text.
 - [x] **Drawing in the place of the title bar** on Windows and Linux.
 - [x] The layouts of Windows 11 on its button for maximizing.
 - [x] A shadow for such windows on Wayland.

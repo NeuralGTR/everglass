@@ -33,6 +33,22 @@ s.click("link \"the manual\"").unwrap();
 assert_eq!(s.opened(), ["https://example.com/manual"]);
 ```
 
+## The line under a link
+
+A link has a line under it in the colour of its letters. `underline_color` gives the line another, and `hover_underline_color` one for while the pointer is over the link:
+
+```rust
+use everglass::prelude::*;
+
+fn sentence(env: &Env) -> El<()> {
+    let t = env.theme;
+    let link = |s: Span| s.link("https://example.com/manual").color(t.text).underline_color(t.muted).hover_underline_color(t.text);
+    rich(vec![Span::new("Read "), link(Span::new("the ")), link(Span::new("manual").bold()), Span::new(".")])
+}
+```
+
+Parts with one address, one after the other, are one link and change as one, on all its lines. Give the colours to each part. Another link to the same address stays as it is, and the size of the text never changes.
+
 ## A drawing in a sentence
 
 `Span::drawn` puts a drawing in the line, such as a formula or a small picture. It breaks into lines with the words. Give it a size, how much of it is below the line that letters stand on, and a label. The label is what is read out, copied and found:

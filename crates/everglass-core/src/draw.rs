@@ -66,6 +66,8 @@ pub struct Words {
     pub(crate) layout: Rc<TextLayout>,
     /// What shines on its letters.
     pub light: Option<Light>,
+    /// Which of its links the pointer is over.
+    pub(crate) link: Option<usize>,
     /// Where the text begins.
     pub at: Point,
 }
@@ -73,7 +75,7 @@ pub struct Words {
 impl PartialEq for Words {
     fn eq(&self, o: &Self) -> bool {
         // Layouts are kept from frame to frame, so the same text is the same layout.
-        Rc::ptr_eq(&self.layout, &o.layout) && self.at == o.at && self.light == o.light
+        Rc::ptr_eq(&self.layout, &o.layout) && self.at == o.at && self.light == o.light && self.link == o.link
     }
 }
 
@@ -336,16 +338,19 @@ impl Words {
                 glyphs: &glyphs,
             });
             let m = run.font_metrics();
-            let mut rule = |offset: f32, size: f32| {
+            let mut rule = |offset: f32, size: f32, color: Color| {
                 let x = o.x + f64::from(g.offset());
                 let y = o.y + f64::from(g.baseline() - offset);
                 line(Rect::new(x, y, x + f64::from(g.advance()), y + f64::from(size.max(1.0))), color);
             };
             if style.underline.is_some() {
-                rule(m.underline_offset, m.underline_size);
+                let ink = &style.brush;
+                let lit = ink.lit.filter(|(_, link)| self.link == Some(*link)).map(|(c, _)| c);
+                let own = lit.or(ink.line).map(|[r, g, b, a]| Color::from_rgba8(r, g, b, a));
+                rule(m.underline_offset, m.underline_size, own.unwrap_or(color));
             }
             if style.strikethrough.is_some() {
-                rule(m.strikethrough_offset, m.strikethrough_size);
+                rule(m.strikethrough_offset, m.strikethrough_size, color);
             }
         }
     }

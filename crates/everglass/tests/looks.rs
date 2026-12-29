@@ -1,9 +1,9 @@
-//! What a text looks like under the pointer, figures that stand in columns, code at the start of a line, and a drawer over a
+//! What a text and a link in it look like under the pointer, figures that stand in columns, code at the start of a line, and a drawer over a
 //! dimmed page.
 
 use everglass::agent::Session;
 use everglass::prelude::*;
-use everglass::{FontUse, Rect, Rule};
+use everglass::{FontUse, Input, Point, Rect, Rule};
 
 struct Shows(fn(&Env) -> El<()>);
 
@@ -229,4 +229,73 @@ fn the_desktop_shows_through_a_sidebar_and_nowhere_else() {
     assert_eq!(at(&mut s, "#side")[3], 255);
     s.key("escape").unwrap();
     assert!(at(&mut s, "#side")[3] < 130);
+}
+
+/// For each line of a text of so many lines, whether something green and something blue is in it.
+fn green_and_blue(s: &mut Session, key: &str, lines: usize) -> Vec<(bool, bool)> {
+    let r = s.find(key).unwrap().rect;
+    let p = s.picture();
+    let tall = r.height() / lines as f64;
+    let mut out = vec![(false, false); lines];
+    for y in r.y0 as usize..r.y1 as usize {
+        for x in r.x0 as usize..r.x1 as usize {
+            let [red, green, blue] = [0, 1, 2].map(|k| i32::from(p.rgba[(y * p.width as usize + x) * 4 + k]));
+            let line = &mut out[(((y as f64 - r.y0) / tall) as usize).min(lines - 1)];
+            line.0 |= green > red.max(blue) + 25;
+            line.1 |= blue > red.max(green) + 25;
+        }
+    }
+    out
+}
+
+#[test]
+fn the_line_under_a_link_changes_under_the_pointer() {
+    const REST: (bool, bool) = (true, false);
+    const LIT: (bool, bool) = (false, true);
+    let mut s = everglass::test(Shows(|_| {
+        let link = |s: Span| s.link("https://example.com").color(RED).underline_color(GREEN).hover_underline_color(BLUE);
+        // The first is on three lines and in three parts. The other leads to the same place.
+        let first = [Span::new("one\n").bold(), Span::new("two\n").mono().chip(Color::WHITE, Color::WHITE), Span::new("three")].map(link);
+        let words = first.into_iter().chain([Span::new("\nplain\n"), link(Span::new("other"))]).collect();
+        let words = rich(words).key("words").font_size(20.0).color(RED);
+        let off = rich(vec![link(Span::new("off"))]).key("off").font_size(20.0).disabled(true);
+        let long = col().key("long").h(60.0).w(200.0).scroll().child(rich(vec![link(Span::new("away"))]).key("away").font_size(20.0));
+        col().align(Align::Start).p(20.0).gap(20.0).child(words).child(off).child(long.child(col().h(400.0).shrink(0.0)))
+    }));
+    let r = s.find("#words").unwrap().rect;
+    let on = |line: f64| Point::new(r.x0 + 6.0, r.y0 + r.height() / 5.0 * (line + 0.5));
+    let plain = vec![REST, REST, REST, (false, false), REST];
+    assert_eq!(green_and_blue(&mut s, "#words", 5), plain);
+    for line in [0.0, 1.0, 2.0] {
+        s.app().handle(Input::Move(on(line)));
+        assert_eq!(green_and_blue(&mut s, "#words", 5), [LIT, LIT, LIT, (false, false), REST], "all of it from line {line}");
+        assert_eq!(s.find("#words").unwrap().rect, r, "nothing moves");
+    }
+    s.app().handle(Input::Move(on(4.0)));
+    assert_eq!(green_and_blue(&mut s, "#words", 5), [REST, REST, REST, (false, false), LIT], "only the other");
+    s.app().handle(Input::Move(on(3.0)));
+    assert_eq!(green_and_blue(&mut s, "#words", 5), plain, "beside the links");
+    s.app().handle(Input::Move(on(0.0)));
+    assert_ne!(green_and_blue(&mut s, "#words", 5), plain);
+    s.app().handle(Input::Leave);
+    assert_eq!(green_and_blue(&mut s, "#words", 5), plain, "the pointer left the window");
+    s.step("key Tab").unwrap();
+    assert_eq!(green_and_blue(&mut s, "#words", 5).iter().filter(|l| l.0).count(), 4, "the keyboard doesn't change it");
+
+    s.step("hover #off").unwrap();
+    assert_eq!(green_and_blue(&mut s, "#off", 1), [REST]);
+
+    let away = s.find("#away").unwrap().rect;
+    s.app().handle(Input::Move(Point::new(away.x0 + 6.0, away.center().y)));
+    assert_eq!(green_and_blue(&mut s, "#away", 1), [LIT]);
+    // Far enough that the pointer is no longer on it, and it is still in sight.
+    s.step("scroll #long 16").unwrap();
+    let now = s.find("#away").unwrap().rect;
+    assert!(now.y0 < away.y0, "it scrolled");
+    let p = s.picture();
+    let blue = |y: usize| {
+        (away.x0 as usize..away.x1 as usize)
+            .any(|x| p.rgba[(y * p.width as usize + x) * 4 + 2] > 160 && p.rgba[(y * p.width as usize + x) * 4] < 60)
+    };
+    assert!(!(away.y0 as usize..away.y1 as usize).any(blue), "it scrolled away under the pointer");
 }

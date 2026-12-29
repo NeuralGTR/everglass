@@ -53,6 +53,10 @@ pub struct Span {
     pub mono: bool,
     /// With a line under it.
     pub underline: bool,
+    /// The colour of the line under it, instead of that of its letters.
+    pub underline_color: Option<Color>,
+    /// The same while the pointer is over the link it is in.
+    pub hover_underline_color: Option<Color>,
     /// With a line through it.
     pub strike: bool,
     /// Its colour, instead of that of the text around it.
@@ -159,6 +163,8 @@ impl Span {
             italic: false,
             mono: false,
             underline: false,
+            underline_color: None,
+            hover_underline_color: None,
             strike: false,
             color: None,
             chip: None,
@@ -214,6 +220,17 @@ impl Span {
         self.underline = true;
         self
     }
+    /// The line under it in this colour, when it has one: a link always does.
+    pub fn underline_color(mut self, c: Color) -> Self {
+        self.underline_color = Some(c);
+        self
+    }
+    /// The line under a [`link`](Self::link) in this colour while the pointer is over that link, on all its lines. Parts with one
+    /// address, one after the other, are one link, so give it to each of them.
+    pub fn hover_underline_color(mut self, c: Color) -> Self {
+        self.hover_underline_color = Some(c);
+        self
+    }
     /// With a line through it.
     pub fn strike(mut self) -> Self {
         self.strike = true;
@@ -248,6 +265,22 @@ impl Span {
         self.link = Some(url.into());
         self
     }
+}
+
+/// Which link each span is in, counted from the first. Parts of one link that look different are still one link.
+pub(crate) fn links(spans: &[Span]) -> Vec<Option<usize>> {
+    let (mut last, mut count) = (None, 0);
+    let each = spans.iter().map(|s| {
+        if s.text.is_empty() {
+            return None;
+        }
+        if s.link.is_some() && s.link.as_ref() != last {
+            count += 1;
+        }
+        last = s.link.as_ref();
+        last.map(|_| count - 1)
+    });
+    each.collect()
 }
 
 /// What an element is.

@@ -506,7 +506,7 @@ pub struct Runtime<A: App> {
     pub(crate) tip: Option<Tip>,
     pub(crate) selected: Option<Selected>,
     /// The link that is being pressed.
-    link_down: Option<u64>,
+    pub(crate) link_down: Option<u64>,
     inspect: bool,
     /// The field whose suggestions are shown.
     pub(crate) suggesting: Option<u64>,
@@ -2630,6 +2630,8 @@ impl<A: App> Runtime<A> {
     }
 
     fn moved(&mut self, at: Point) {
+        let link = |s: &Self| s.hover.and_then(|id| s.index(id)).and_then(|i| s.link_over(&s.nodes[i]));
+        let was = link(self);
         self.pointer = Some(at);
         if self.carry_to(at) {
             return;
@@ -2641,6 +2643,8 @@ impl<A: App> Runtime<A> {
             self.retarget();
             self.hover_changed();
         }
+        // From one link of a text to the next.
+        self.redraw |= link(self) != was;
         self.tell_points();
         self.drag(at, Phase::Move);
         self.extend_selection(at);
@@ -2891,7 +2895,7 @@ impl<A: App> Runtime<A> {
                 fill_with(c, Rect::new(b.x0, b.y0, b.x1, b.y1) + origin.to_vec2(), 2.0, theme.selection);
             }
             let layout = lit.map_or_else(|| layout.clone(), |c| self.text_in(n, c));
-            let words = Words { layout, light: None, at: origin };
+            let words = Words { layout, light: None, link: self.link_over(n), at: origin };
             let words = match n.el.shimmer.filter(|_| !self.env.reduced_motion) {
                 Some((light, each)) => words.lit(light, (self.now / each).rem_euclid(1.0)),
                 None => words,
@@ -2938,7 +2942,7 @@ impl<A: App> Runtime<A> {
                     _ => page,
                 };
                 for (layout, at) in page.between(sight) {
-                    Words { layout: layout.clone(), light: None, at: origin + at.to_vec2() }.paint(c);
+                    Words { layout: layout.clone(), light: None, link: None, at: origin + at.to_vec2() }.paint(c);
                 }
             }
             if let Some(e) = edit {
@@ -3036,7 +3040,7 @@ impl<A: App> Runtime<A> {
         let x = rect.x0.min(self.env.size.width - size.width - 4.0).max(4.0);
         let label = Rect::from_origin_size((x, y), size);
         fill_with(c, label, 6.0, Color::from_rgba8(25, 20, 30, 245));
-        c.push(Op::Words(Words { layout, light: None, at: label.origin() + Vec2::new(8.0, 6.0) }));
+        c.push(Op::Words(Words { layout, light: None, link: None, at: label.origin() + Vec2::new(8.0, 6.0) }));
     }
 
     /// A press while inspecting copies where the element was made.

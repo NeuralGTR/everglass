@@ -2,6 +2,7 @@
 
 ## Not yet published
 
+- **The line under a link** can have a colour of its own, `Span::underline_color`, and another while the pointer is over the link, `Span::hover_underline_color`. `Span` has two new fields for them.
 - **Texts and icons that change their colour under the pointer**, `hover_color` and `group_hover_color`. The audit checks their contrast then, too.
 - **Figures that are all as wide**, `even_figures`, for columns of numbers.
 - **Drawing in the place of the title bar** on Windows and Linux too, with `App::merged_title_bar`, which did nothing there before. Everglass draws the window's buttons; `Env::title_end` says what they cover, `Env::maximized` how the window is, and `App::window_buttons` has their names. Windows 11 is asked for its layouts on the button for maximizing, and on Wayland the window has a shadow. See [the guide](docs/guide/windows.md#in-the-place-of-the-title-bar).

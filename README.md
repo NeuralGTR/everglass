@@ -144,6 +144,7 @@ See [docs/agents.md](docs/agents.md) for the steps, the tools and how elements a
 | Two presses close after each other, `on_double_press` | tested without a window; not yet tried by hand. Not by touch or with the keyboard |
 | An app's own colours and fonts, code chips in text | works |
 | Texts and icons in another colour under the pointer, `hover_color`, and figures that are all as wide, `even_figures` | tested without a window; not yet tried by hand |
+| The line under a link in a colour of its own, and in another under the pointer, `hover_underline_color` | tested without a window; not yet tried by hand |
 | Buttons, switches, sliders, tabs, menus, selects, tooltips, dialogs, toasts, splitters | works |
 | Fields for numbers, dates with a calendar, and choices found while typing | tested without a window; not yet tried by hand |
 | Drawing of an app's own, and charts: lines, areas and bars over one scale, and the parts of a whole as a ring, `ui::pie`, each point named for screen readers and agents | tested without a window. No zooming into a chart |

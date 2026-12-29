@@ -10,7 +10,7 @@ use parley::{Affinity, Cursor, Selection};
 use crate::app::{App, Effect};
 use crate::el::Cut;
 use crate::el::Kind;
-use crate::runtime::{Drive, NodeInfo, Runtime, pressable};
+use crate::runtime::{Drive, Node, NodeInfo, Runtime, pressable};
 
 /// A place in the text of the screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -341,12 +341,11 @@ impl<A: App> Runtime<A> {
             let o = self.text_origin(i).to_vec2();
             let mut links: Vec<Link> = Vec::new();
             let mut at = 0;
-            for (k, s) in spans.iter().enumerate() {
+            for ((k, s), nth) in spans.iter().enumerate().zip(crate::el::links(spans)) {
                 let bytes = at..at + s.text.len();
                 at = bytes.end;
-                let Some(url) = s.link.clone().filter(|_| !s.text.is_empty()) else { continue };
-                // Parts of one link that look different are still one link.
-                if let Some(l) = links.last_mut().filter(|l| l.url == url && l.bytes.end == bytes.start) {
+                let (Some(url), Some(nth)) = (s.link.clone(), nth) else { continue };
+                if let Some(l) = links.get_mut(nth) {
                     l.bytes.end = bytes.end;
                     l.words.push_str(&crate::el::said(std::slice::from_ref(s)));
                     continue;
@@ -371,6 +370,17 @@ impl<A: App> Runtime<A> {
     pub(crate) fn link_at(&self, p: Point) -> Option<u64> {
         let i = self.hit(p)?;
         self.nodes[i].links.iter().find(|l| l.boxes.iter().any(|b| b.contains(p))).map(|l| l.id)
+    }
+
+    /// Which link of this text the pointer is over, when one of them looks different then.
+    pub(crate) fn link_over(&self, n: &Node<A::Msg>) -> Option<usize> {
+        if n.links.is_empty() || n.disabled || self.hover != Some(n.id) || self.pressed.is_some() {
+            return None;
+        }
+        let Kind::Text(spans) = &n.el.kind else { return None };
+        let (at, _) = (self.pointer?, spans.iter().find(|s| s.hover_underline_color.is_some())?);
+        let link = n.links.iter().position(|l| l.boxes.iter().any(|b| b.contains(at)))?;
+        self.link_down.is_none_or(|id| id == n.links[link].id).then_some(link)
     }
 
     pub(crate) fn follow_link(&mut self, id: u64) {
