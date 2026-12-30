@@ -113,7 +113,7 @@ for (name, make, move) in all where only == nil || name == only {
     move?(w); let z = w.standardWindowButton(.closeButton)!; let r = w.convertToScreen(z.convert(z.bounds, to: nil))
     let p = CGPoint(x: r.midX, y: screen - r.minY - 2); var closed = false
     let c = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { _ in closed = true }
-    post(.mouseMoved, p); spin(0.2); post(.leftMouseDown, p); spin(0.05); post(.leftMouseUp, p); spin(0.6)
+    DispatchQueue.global().async { post(.mouseMoved, p); usleep(200_000); post(.leftMouseDown, p); usleep(80_000); post(.leftMouseUp, p) }; spin(1.2)
     print("closed by a press at its lower edge:", closed); NotificationCenter.default.removeObserver(c)
   }
   w.orderOut(nil); spin(0.2)

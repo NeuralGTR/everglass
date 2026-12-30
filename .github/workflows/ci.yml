@@ -7,7 +7,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: swiftc -swift-version 5 trial/bar.swift -o bar && ./bar
+      - run: swiftc -swift-version 5 trial/bar.swift -o bar
+      - run: |
+          for n in "unified, moved 64" "unified, moved 100" "unified, box 64" "unified, box and buttons 64" "unified, box and buttons 100" "plain, box and buttons 64" "right accessory, frame" "right accessory, pinned" "left accessory, pinned" "unified, right accessory, frame" "unified, right accessory, pinned" "unified, right accessory, pinned, not adjusted" "unified"; do
+            ./bar "$n" & p=$!; (sleep 50; kill -9 $p) 2>/dev/null & wait $p || echo "ended $?"
+          done
       - if: always()
         run: |
           cat > ask.swift <<'S'
