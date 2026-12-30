@@ -78,6 +78,7 @@ impl Locator {
         if matches!(known, Ok(Access::DeniedByUser | Access::DeniedBySystem)) {
             return then(Located::Refused);
         }
+        eprintln!("known {known:?}");
         // Windows wants to be asked on the thread of the window. Its answers may be waited for on any other.
         let may = (known != Ok(Access::Allowed)).then(Geolocator::RequestAccessAsync);
         std::thread::spawn(move || {
@@ -89,7 +90,7 @@ impl Locator {
                     return Ok(Located::Refused);
                 }
                 // One that is up to an hour old will do.
-                let found = Geolocator::new()?.GetGeopositionAsyncWithAgeAndTimeout(seconds(3600), seconds(10))?.join()?;
+                let found = Geolocator::new()?.GetGeopositionAsyncWithAgeAndTimeout(seconds(if std::env::var_os("EG_FRESH").is_some() { 0 } else { 3600 }), seconds(10))?.join()?;
                 let at = found.Coordinate()?.Point()?.Position()?;
                 Ok(Located::Found { latitude: at.Latitude, longitude: at.Longitude })
             };
