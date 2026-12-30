@@ -416,6 +416,9 @@ impl Page {
     /// Goes on once the page takes a press or a key. The browser drops them without a word while a page has drawn nothing, until
     /// about half a second after it came. This never holds one back for more than two seconds.
     fn once_heard(&self, then: impl FnOnce() + 'static) {
+        if std::env::var_os("EG_OLD").is_some() {
+            return then();
+        }
         let script = "const end = performance.now() + 2000;
             while (performance.now() < end && !performance.getEntriesByType('paint').length) {
                 const came = performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
