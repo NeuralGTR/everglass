@@ -413,6 +413,19 @@ impl Page {
         ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }))
     }
 
+    /// Goes on once the page takes a press or a key. The browser drops them without a word while a page has drawn nothing, until
+    /// about half a second after it came. This never holds one back for more than two seconds.
+    fn once_heard(&self, then: impl FnOnce() + 'static) {
+        let script = "const end = performance.now() + 2000;
+            while (performance.now() < end && !performance.getEntriesByType('paint').length) {
+                const came = performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
+                if (came > 0 && performance.now() - came > 800) break;
+                await new Promise(r => setTimeout(r, 20));
+            }";
+        // A page that can't say so, or that goes to another meanwhile, is pressed all the same.
+        self.run(script, move |_| then());
+    }
+
     /// Presses here, as often as said, as a mouse would.
     pub fn press(&self, x: f64, y: f64, clicks: u32, then: impl FnOnce(Result<(), String>) + 'static) {
         let mouse = |kind: &str, held: u32, count: u32| {
@@ -422,7 +435,8 @@ impl Page {
         let over = ("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y }));
         let mut all = vec![Self::awake(), over];
         all.extend((1..=clicks.clamp(1, 3)).flat_map(|k| [mouse("mousePressed", 1, k), mouse("mouseReleased", 0, k)]));
-        self.all(all.into_iter(), Box::new(then));
+        let own = self.other();
+        self.once_heard(move || own.all(all.into_iter(), Box::new(then)));
     }
 
     /// Writes this where the caret is.
@@ -451,7 +465,8 @@ impl Page {
         let about = |kind: &str, text: &str| json!({ "type": kind, "key": name, "code": name, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number, "text": text });
         let down = about(if writes.is_empty() { "rawKeyDown" } else { "keyDown" }, writes);
         let all = vec![Self::awake(), ("Input.dispatchKeyEvent", down), ("Input.dispatchKeyEvent", about("keyUp", ""))];
-        self.all(all.into_iter(), Box::new(then));
+        let own = self.other();
+        self.once_heard(move || own.all(all.into_iter(), Box::new(then)));
     }
 
     /// Copies, pastes and so on.

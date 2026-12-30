@@ -88,7 +88,6 @@ struct Anew {
 enum Msg {
     Page(usize, WebEvent),
     Window(WebEvent),
-    Press,
     Late,
 }
 
@@ -117,11 +116,9 @@ impl App for Anew {
                 }
                 _ => {}
             },
-            // Windows doesn't hear a press right after the page has loaded.
-            Msg::Page(0, WebEvent::Loaded) if self.opens => cx.after(1.0, Msg::Press),
-            Msg::Press if self.window.is_none() => {
+            // Nothing is to be seen in this page. It has to hear a press at once all the same.
+            Msg::Page(0, WebEvent::Loaded) if self.opens && self.window.is_none() => {
                 cx.web("page", WebDo::Press { x: 30.0, y: 30.0, clicks: 1 });
-                cx.after(1.0, Msg::Press);
             }
             Msg::Page(0, WebEvent::Window { id, .. }) => self.window = Some(id),
             Msg::Window(WebEvent::Closed) => self.second = Some(Instant::now()),
@@ -136,7 +133,7 @@ impl App for Anew {
             }
             Msg::Page(which, WebEvent::Failed(why)) => wrong(format!("Page {}: {why}", self.first + which)),
             Msg::Page(which, WebEvent::Unreachable { why, .. }) => wrong(format!("Page {}: {why:?}", self.first + which)),
-            Msg::Page(..) | Msg::Window(_) | Msg::Press => {}
+            Msg::Page(..) | Msg::Window(_) => {}
         }
     }
 
