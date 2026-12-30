@@ -27,6 +27,7 @@
 - **Long lists whose rows have buttons that wait for the pointer** are read out, pressed and tried in tests in a time that grows with their length, not with its square.
 - **A press that an agent makes in a web page on Linux** counts as a person's for all that needs one, such as asking to send notifications.
 - **A browser extension with a background** no longer runs in a profile that goes through a proxy on macOS. Its background could reach this computer and its network past the proxy.
+- **Scrolling stays smooth beside a language model** or another program that gives the graphics card long work. Where only a part of a window changed, such as a column that is scrolled, frames waited behind that work, up to a tenth of a second and more. See [how fast it is](docs/speed.md#beside-a-program-that-keeps-the-graphics-card-busy).
 - **What moves costs the graphics card less.** The part that changed is drawn on its own and put in its place, instead of drawing on all of the window. Things that change far apart are drawn apart, not with all that is between them.
 - **A computer without a graphics card** gets its windows drawn by the processor. On Windows a whole frame took over a second there, and closing a window waited for the last ones.
 - **A web page's `alert`, `confirm` and `prompt`** show nothing, and a page can't keep itself from being left. On Windows they stopped the whole app until someone answered, also where no one saw the page.

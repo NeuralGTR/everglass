@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use everglass_core::{Drawing, Image, Rect};
@@ -39,13 +40,16 @@ impl Part {
             })
             .collect();
         let all: f64 = parts.iter().map(|p| f64::from(p.room.0) * f64::from(p.room.1)).sum();
-        (all < 0.6 * f64::from(width) * f64::from(height)).then_some(parts)
+        (all < MUCH * f64::from(width) * f64::from(height)).then_some(parts)
     }
 
     fn rect(&self) -> Rect {
         Rect::from_origin_size((f64::from(self.at.0), f64::from(self.at.1)), (f64::from(self.room.0), f64::from(self.room.1)))
     }
 }
+
+/// So much of the window takes the card as long as all of it: what is saved goes into putting it in its place.
+const MUCH: f64 = 0.4;
 
 /// What the window shows, kept while things move in it, so that only what changed has to be drawn.
 struct Kept {
@@ -63,12 +67,59 @@ const SOON: Duration = Duration::from_millis(100);
 /// What is kept takes as much memory as the window. It goes after this long without anything that moves.
 const FORGET: Duration = Duration::from_secs(2);
 
+/// A frame that the card isn't done with after this long is late. Alone, one takes a few milliseconds.
+const LATE: Duration = Duration::from_millis(8);
+/// How long the other way of drawing is kept before this one is tried again.
+const STAYS: Duration = Duration::from_secs(10);
+/// The first frames after a change wait for those before them, which says nothing about the new way.
+const SETTLES: Duration = Duration::from_millis(500);
+
+/// Whether a small change is drawn on its own or with all of the window.
+///
+/// Alone, the small part is less work. But it is copied twice on its way to the window, and beside a program that gives the card
+/// long work, such as a language model, each copy waits until a piece of that is done. All of the window, drawn in one go, hardly
+/// waits. So when frames come late one way, the other is taken for a while.
+#[derive(Default)]
+struct Pace {
+    whole: bool,
+    /// How many frames in a row were late.
+    late: u32,
+    /// It stays as it is until then.
+    until: Option<Instant>,
+    /// No frame is watched before that.
+    settled: Option<Instant>,
+    /// The frame that is watched: when it was handed over, and whether the card is done with it.
+    sent: Option<(Instant, Arc<AtomicBool>)>,
+}
+
+impl Pace {
+    /// Says whether all of the window is to be drawn now.
+    fn whole(&mut self, now: Instant) -> bool {
+        if let Some((at, done)) = &self.sent {
+            if done.load(Ordering::Relaxed) {
+                (self.sent, self.late) = (None, 0);
+            } else if now.saturating_duration_since(*at) >= LATE {
+                (self.sent, self.late) = (None, self.late + 1);
+            }
+        }
+        let over = self.until.is_none_or(|t| t <= now);
+        // Where all of it comes late too, it was no help.
+        if self.late >= 2 && (self.whole || over) {
+            *self = Self { whole: !self.whole, until: Some(now + STAYS), settled: Some(now + SETTLES), ..Self::default() };
+        } else if self.whole && over {
+            *self = Self::default();
+        }
+        self.whole
+    }
+}
+
 /// Draws an app onto a texture.
 pub(crate) struct Painter {
     device: wgpu::Device,
     queue: wgpu::Queue,
     by: By,
     kept: Option<Kept>,
+    pace: Pace,
     /// When the last frame was drawn.
     last: Option<Instant>,
 }
@@ -200,7 +251,7 @@ impl Painter {
             let resources = everglass_paint::vello_cpu::Resources::new();
             By::Processor(Box::new(Processor { pixels: Vec::new(), size: (0, 0), blue_first, good: false, texture: None, resources }))
         };
-        let mut new = Self { device, queue, by, kept: None, last: None };
+        let mut new = Self { device, queue, by, kept: None, pace: Pace::default(), last: None };
         new.resize(width, height);
         new
     }
@@ -222,11 +273,24 @@ impl Painter {
         if now < until {
             return Some(until);
         }
+        self.forget();
+        None
+    }
+
+    fn forget(&mut self) {
         self.kept = None;
         if let By::Card(c) = &mut self.by {
             c.small.clear();
         }
-        None
+    }
+
+    /// Watches how long the card takes for what was handed over last, unless it still watches another frame.
+    fn watch(&mut self, now: Instant) {
+        if self.pace.sent.is_none() && self.pace.settled.is_none_or(|t| t <= now) {
+            let done = Arc::new(AtomicBool::new(false));
+            self.pace.sent = Some((now, done.clone()));
+            self.queue.on_submitted_work_done(move || done.store(true, Ordering::Relaxed));
+        }
     }
 
     /// The window's picture is kept from now on.
@@ -253,6 +317,16 @@ impl Painter {
         if matches!(self.by, By::Processor(_)) {
             return self.draw(drawing, scale, onto, parts);
         }
+        if parts.is_some() && moves {
+            // Only this tells what the card has done since.
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            if self.pace.whole(now) {
+                self.forget();
+                self.draw(drawing, scale, onto, None)?;
+                self.watch(now);
+                return Ok(());
+            }
+        }
         if parts.is_some() && moves && self.kept.is_none() {
             self.kept = Some(self.keep(onto, now));
         }
@@ -274,6 +348,9 @@ impl Painter {
         }
         kept.whole = parts.is_none();
         self.kept = Some(kept);
+        if parts.is_some() && moves {
+            self.watch(now);
+        }
         Ok(())
     }
 
@@ -751,8 +828,48 @@ mod tests {
         }
     }
 
+    /// Two late frames in a row change the way, for a while. Where the other one is late as well, it goes back.
+    #[test]
+    fn frames_that_come_late_are_drawn_another_way() {
+        let begin = Instant::now();
+        let at = |ms: u64| begin + Duration::from_millis(ms);
+        let sent = |p: &mut Pace, ms: u64, done: bool| p.sent = Some((at(ms), Arc::new(AtomicBool::new(done))));
+        let mut p = Pace::default();
+        assert!(!p.whole(at(0)));
+        // One late frame can be anything.
+        sent(&mut p, 0, false);
+        assert!(!p.whole(at(16)));
+        sent(&mut p, 16, true);
+        assert!(!p.whole(at(32)));
+        // Too soon to tell.
+        sent(&mut p, 32, false);
+        assert!(!p.whole(at(36)) && p.sent.is_some());
+        assert!(!p.whole(at(48)));
+        sent(&mut p, 48, false);
+        assert!(p.whole(at(64)));
+        // What was handed over before is still on its way.
+        assert_eq!(p.settled, Some(at(64) + SETTLES));
+        // It stays so while that comes in time, and then tries the first way again.
+        sent(&mut p, 64, true);
+        assert!(p.whole(at(80)) && p.whole(at(10_000)));
+        assert!(!p.whole(at(10_100)));
+        for ms in [10_100, 10_116] {
+            sent(&mut p, ms, false);
+            p.whole(at(ms + 16));
+        }
+        assert!(p.whole);
+        // All of the window is late as well: back, and no other try for a while.
+        for ms in [10_132, 10_148, 10_164, 10_180] {
+            sent(&mut p, ms, false);
+            p.whole(at(ms + 16));
+        }
+        assert!(!p.whole);
+        sent(&mut p, 20_200, false);
+        assert!(p.whole(at(20_216)));
+    }
+
     /// The window shows the same as when all of it were drawn each time: with two things that change far apart, a whole frame here
-    /// and there, two of them in a row, and after a rest.
+    /// and there, two of them in a row, after a rest, and while the card is late.
     #[test]
     fn the_window_shows_every_frame_as_it_is() {
         let Ok(adapter) = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())) else {
@@ -772,6 +889,9 @@ mod tests {
                 now += Duration::from_millis(16);
                 if [9, 17, 18, 19, 27].contains(&k) {
                     app.set_env(Env { dark: !app.env().dark, ..app.env().clone() });
+                }
+                if k == 30 || k == 33 {
+                    painter.pace = Pace { whole: k == 30, until: Some(now + STAYS), ..Pace::default() };
                 }
                 if k == 24 {
                     now += FORGET;
@@ -835,6 +955,105 @@ mod tests {
                 mean(&done),
             );
         }
+    }
+
+    /// Settings: a list at the side and a long page beside it.
+    struct Settings(f32);
+    impl App for Settings {
+        type Msg = ();
+        fn update(&mut self, _: (), _: &mut Cx<()>) {}
+        fn view(&self, env: &Env) -> El<()> {
+            let t = &env.theme;
+            let side = (0..14).map(|i| row().h(32.0).fixed().px(10.0).radius(8.0).child(text(format!("Part {i}")).font_size(13.0)));
+            let side = col().w(220.0).fixed().p(12.0).gap(4.0).fill(t.raised).children(side);
+            let cards = (0..60).map(|i| {
+                let words = text("What this does, and what it costs, in a sentence or two that go on to the next line of the card.");
+                let head = row().gap(12.0).child(text(format!("A setting, {i}")).bold().grow());
+                let head = head.child(row().size(36.0, 20.0).radius(10.0).fill(t.accent).shadow(1.0, 4.0, Color::BLACK.with_alpha(0.2)));
+                let card = col().fixed().p(16.0).gap(6.0).radius(12.0).border(1.0, t.border).fill(t.raised);
+                card.child(head).child(words.font_size(13.0).color(t.muted))
+            });
+            let page = col().w(self.0).fixed().scroll().p(24.0).gap(12.0).children(cards);
+            row().w_full().h_full().align(everglass_core::Align::Stretch).fill(t.background).child(side).child(page)
+        }
+    }
+
+    /// How long frames of a page that is scrolled wait, 120 a second, with as many on their way at once as a window has. Another
+    /// program can give the card work meanwhile. `BESIDE=8x1` is eight seconds with one on its way.
+    #[test]
+    #[ignore = "it measures, and needs a graphics card and a release build"]
+    fn the_wait_of_a_scrolled_frame() {
+        use everglass_core::{Input, Point, Vec2, WheelUnit};
+        use std::sync::mpsc::{channel, sync_channel};
+        let asked = std::env::var("BESIDE").unwrap_or_else(|_| "8x2".into());
+        let (seconds, flight) = asked.split_once('x').map(|(s, f)| (s.parse::<f64>().unwrap(), f.parse::<usize>().unwrap())).unwrap();
+        // How wide the page is, of 1280, and whether all of the window is drawn even when only a part changes.
+        let part = std::env::var("PART").ok().map(|p| p.parse::<f32>().unwrap());
+        let all = std::env::var_os("ALL").is_some();
+        let adapter = pollster::block_on(crate::shared::instance().request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (width, height) = (2560, 1600);
+        let env = Env { size: everglass_core::Size::new(1280.0, 800.0), scale: 2.0, ..Env::default() };
+        let mut app = Runtime::new(Settings(part.unwrap_or(1060.0)), env, Fonts::Bundled);
+        let mut painter = Painter::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, width, height, true).unwrap();
+        let windows: Vec<_> = (0..=flight).map(|_| canvas(&painter, width, height)).collect();
+        // Each of these is a place in the queue; a frame gives its own back once the card is done with it.
+        let (free, place) = sync_channel(flight);
+        (0..flight).for_each(|_| free.send(()).unwrap());
+        let (submitted, waits) = channel::<(wgpu::SubmissionIndex, Instant)>();
+        let device = painter.device.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut done = Vec::new();
+            for (index, since) in waits {
+                device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None }).unwrap();
+                done.push(since.elapsed().as_secs_f64() * 1000.0);
+                let _ = free.send(());
+            }
+            done
+        });
+        let (mut app_took, mut handing, mut held) = (Vec::new(), Vec::new(), Vec::new());
+        let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+        let mut old = app.paint(PaintMode::Screen);
+        let begin = Instant::now();
+        let (mut k, mut down, mut still) = (0_u64, 1.0, 0);
+        while begin.elapsed().as_secs_f64() < seconds {
+            // The next time the screen shows something.
+            k = (begin.elapsed().as_secs_f64() * 120.0) as u64 + 1;
+            std::thread::sleep((begin + Duration::from_secs_f64(k as f64 / 120.0)).saturating_duration_since(Instant::now()));
+            let start = Instant::now();
+            place.recv().unwrap();
+            held.push(ms(start));
+            let start = Instant::now();
+            app.handle(Input::Wheel { at: Point::new(400.0, 400.0), by: Vec2::new(0.0, 14.0 * down), unit: WheelUnit::Pixels });
+            app.tick(k as f64 / 120.0);
+            let new = app.paint(PaintMode::Screen);
+            if new == old {
+                down = -down;
+                still += 1;
+            }
+            app_took.push(ms(start));
+            let start = Instant::now();
+            painter.show(&new, (!all).then_some(&old), 2.0, &windows[handing.len() % windows.len()], start).unwrap();
+            submitted.send((painter.queue.submit([]), start)).unwrap();
+            handing.push(ms(start));
+            old = new;
+        }
+        drop(submitted);
+        let done = watcher.join().unwrap();
+        // Only at the ends of the page is a frame like the one before.
+        assert!(still < 2 + handing.len() / 50, "{still} of {} didn't scroll", handing.len());
+        let line = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            format!("{:.1} / {:.1} / {:.1}", v[v.len() / 2], v[v.len() * 95 / 100], v[v.len() - 1])
+        };
+        println!(
+            "{flight} on their way: {:.0} of {k} frames, {:.0} a second. Middle / 95 of 100 / most, in ms: until done {}, held up {}, app {}, handing over {}",
+            done.len(),
+            done.len() as f64 / seconds,
+            line(done),
+            line(held),
+            line(app_took),
+            line(handing),
+        );
     }
 
     struct Shows(everglass_core::Live);
@@ -1044,6 +1263,8 @@ mod tests {
         assert_eq!(parts(&[[16.0, 32.0, 90.0, 40.0], [960.0, 784.0, 2000.0, 1000.0]]), Some(vec![small, corner]));
         assert_eq!(parts(&[[1008.0, 0.0, 1100.0, 10.0]]), Some(vec![]));
         assert_eq!(parts(&[[-16.0, -16.0, 1000.0, 700.0]]), None);
+        assert!(parts(&[[0.0, 0.0, 380.0, 700.0]]).is_some());
+        assert_eq!(parts(&[[0.0, 0.0, 500.0, 700.0]]), None);
         assert_eq!(parts(&[[0.0, 0.0, 1000.0, 300.0], [0.0, 400.0, 1000.0, 700.0]]), None);
     }
 

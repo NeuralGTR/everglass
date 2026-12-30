@@ -73,6 +73,31 @@ The same day a second reason was found. When two small things changed far apart,
 
 The machine was very busy with other work, so compare the columns and don't trust a single number. How it is in a window in front, and beside the others, was not measured again.
 
+## Beside a program that keeps the graphics card busy
+
+A language model on the same computer gives the card long work, piece after piece. Metal lets others in between two pieces, not in the middle of one, and has [no priority for a queue](https://developer.apple.com/documentation/metal/mtlcommandqueuedescriptor) that an app could set (read on 2026-12-31).
+
+How often a frame waits depends on what it is made of. Measured on 2026-12-31 on the same Apple M4, beside pieces of 10 ms: a frame of one pass was done after 4 ms, one of six passes after 17 ms, and copying a texture as large as the window onto another took 20 ms alone. Copying small things from the processor cost nothing more.
+
+Everglass draws a small change on its own and copies it to its place, and all of it onto the window. That is less work, but two copies. So a column that was scrolled, half as wide as its window, was slow beside a model. Since 2026-12-31 a change of more than 40% of the window is drawn with all of it, in one go: from there on, parts saved nothing that could be measured. And when two smaller ones in a row aren't done after 8 ms, all of the window is drawn for ten seconds, before parts are tried again.
+
+A page of settings is scrolled in a window of 2560 by 1600 pixels, without a window in front, 120 times a second, with at most three frames on their way as in a window. Another program gives the card pieces of work of this length without a pause. It stands for a model; no real one was measured. Old and new in turns, 3.5 seconds each, the middle of three rounds:
+
+| | Pieces of | Frames a second, before | now | Until the card is done, before | now | Longest that the app stood still, before | now |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| The page is half of the window | none | 120 | 111 | 3 ms | 4 ms | 0 ms | 1 ms |
+| | 5 ms | 45 | **119** | 70 ms | **5 ms** | 34 ms | **4 ms** |
+| | 10 ms | 36 | **119** | 86 ms | **5 ms** | 50 ms | **14 ms** |
+| | 20 ms | 29 | **120** | 110 ms | **6 ms** | 67 ms | **9 ms** |
+| The page is a third of it | none | 120 | 120 | 3 ms | 4 ms | 0 ms | 0 ms |
+| | 5 ms | 59 | **120** | 53 ms | **4 ms** | 31 ms | **15 ms** |
+| | 10 ms | 37 | **107** | 80 ms | **5 ms** | 47 ms | **41 ms** |
+| | 20 ms | 33 | **118** | 89 ms | **5 ms** | 71 ms | **52 ms** |
+
+Other programs began to work during the third round, which is why the row without any such work has 111: seven earlier pairs, in parts and as a whole on a quieter machine, had 119 to 120 both ways. The smaller page still stands still for a moment when parts are tried, at most once in ten seconds.
+
+Giving the other program a lower priority with `taskpolicy` changed nothing. Glass takes more passes, so a window with much of it waits longer. Windows and Linux use the same rule, but it wasn't measured there, and neither was a window in front.
+
 ## The picture of another program
 
 [`live_view`](guide/live.md) shows pictures that come as plain pixels. Each is written into a pipe, read, copied with its colours in another order, handed to the graphics card and drawn. Measured on 2026-12-25 without a window, 300 pictures, at most 60 a second, two rounds, on the same Apple M4 while it was busy with other work:
@@ -117,10 +142,11 @@ cargo run --release -p bench
 cargo run --release -p bench -- window
 MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 cargo run --release -p bench -- motion spring
 cargo test --release -p everglass-window --lib -- --ignored --nocapture the_cost_of_a_frame
+PART=680 BESIDE=4x3 cargo test --release -p everglass-window --lib -- --ignored --nocapture the_wait_of_a_scrolled_frame
 LIVE=5120x2880x300 cargo test --release -p everglass-window --lib -- --ignored --nocapture the_cost_of_a_live_picture
 LIVE=5120x2880x200 cargo test --release -p everglass-window --lib --features shared -- --ignored --nocapture the_cost_of_a_shared_picture
 ```
 
-The last three need no window. The one before them also knows `drawer`, `scroll` and `type`. The HUD is part of macOS.
+The last four need no window. The one before them also knows `drawer`, `scroll` and `type`. The HUD is part of macOS. `PART` is how wide the page is, of 1280, and the other program is yours to start.
 
 [`examples/bench`](../examples/bench/src/main.rs) holds the scenes. The same ones were written for the others with their public API; their code is not in this repository.
