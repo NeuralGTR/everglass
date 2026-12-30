@@ -192,7 +192,7 @@ s.page("#page", WebEvent::Ran { id: 1, answer: Ok("Welcome".into()) }).unwrap();
 assert!(s.look().contains("Welcome"));
 ```
 
-On Windows a page that was pressed or written in believes from then on that it has the keyboard.
+On Windows a page that was pressed or written in believes from then on that it has the keyboard. A page that has drawn nothing yet takes no press or key there at first, so one that comes right after it has loaded waits, mostly for less than a second.
 
 With `Web::unseen` a page goes on in this size while its element has no room on screen, and all of the above works with it. On macOS its timers then tick about once a second, as in every page there that is out of sight.
 
