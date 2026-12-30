@@ -1,7 +1,7 @@
 //! Opens a page of a kept profile through a proxy, then through another one, and is ended the hard way. Then it starts anew
 //! with two others, several times. Each page has to come, and each proxy has to be asked for its own page only. On Windows a
 //! profile's browser keeps its proxy until it has ended, and elsewhere a closed page could still ask for something through the
-//! new one, so there a view has to wait. At last two views of one profile want two proxies at once on Windows, which never works
+//! new one, so there a view has to wait. In every second round the first page also opens a window that closes itself. At last two views of one profile want two proxies at once on Windows, which never works
 //! and has to be said. Ends with an error otherwise. CI runs it on each system.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -45,9 +45,14 @@ fn stands_in(mut c: TcpStream, asked: &Asked) -> Option<()> {
     }
     // The browser asks for things of its own, too.
     let path = at.strip_prefix("http://site.test")?.trim_start_matches(":80").to_owned();
-    let page = path.trim_start_matches("/page-").trim_end_matches("/still").to_owned();
+    let page = path.trim_start_matches("/page-").trim_end_matches("/still").trim_end_matches("/window").to_owned();
+    let window = path.ends_with("/window");
     asked.lock().unwrap_or_else(|e| e.into_inner()).push(path);
-    let body = format!("<title>Page {page}</title><script>setInterval(() => fetch('/page-{page}/still'), 10)</script>");
+    let more =
+        if window { "setTimeout(close, 300)".into() } else { format!("onclick = () => {{ onclick = null; open('/page-{page}/window') }}") };
+    let body = format!(
+        "<title>Page {page}</title><body style='height: 100vh'><script>setInterval(() => fetch('/page-{page}/still'), 10); {more}</script>"
+    );
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n";
     c.write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).ok()
 }
@@ -73,12 +78,17 @@ struct Anew {
     ports: [u16; 2],
     /// The first page stays, so that the second can't come.
     both: bool,
+    /// The first page opens a window, which closes itself before the second page comes.
+    opens: bool,
+    window: Option<u64>,
     second: Option<Instant>,
 }
 
 #[derive(Clone)]
 enum Msg {
     Page(usize, WebEvent),
+    Window(WebEvent),
+    Press,
     Late,
 }
 
@@ -94,10 +104,11 @@ impl App for Anew {
         cx.after(LATE, Msg::Late);
     }
 
-    fn update(&mut self, m: Msg, _: &mut Cx<Msg>) {
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
         match m {
             Msg::Late => wrong("It isn't done in time."),
             Msg::Page(which, WebEvent::Title(t)) if t == format!("Page {}", self.first + which) => match (which, self.second) {
+                (0, None) if self.opens => {}
                 (0, None) => self.second = Some(Instant::now()),
                 (1, Some(_)) if self.both => wrong("A profile went through two proxies at once."),
                 (1, Some(since)) => {
@@ -106,6 +117,15 @@ impl App for Anew {
                 }
                 _ => {}
             },
+            // Windows doesn't hear a press right after the page has loaded.
+            Msg::Page(0, WebEvent::Loaded) if self.opens => cx.after(1.0, Msg::Press),
+            Msg::Press if self.window.is_none() => {
+                cx.web("page", WebDo::Press { x: 30.0, y: 30.0, clicks: 1 });
+                cx.after(1.0, Msg::Press);
+            }
+            Msg::Page(0, WebEvent::Window { id, .. }) => self.window = Some(id),
+            Msg::Window(WebEvent::Closed) => self.second = Some(Instant::now()),
+            Msg::Window(WebEvent::Failed(why)) => wrong(format!("The window: {why}")),
             Msg::Page(1, WebEvent::Failed(why)) if self.both => {
                 let waited = self.second.map_or(0, |s| s.elapsed().as_secs());
                 eprintln!("  after {waited} s: {why}");
@@ -116,7 +136,7 @@ impl App for Anew {
             }
             Msg::Page(which, WebEvent::Failed(why)) => wrong(format!("Page {}: {why}", self.first + which)),
             Msg::Page(which, WebEvent::Unreachable { why, .. }) => wrong(format!("Page {}: {why:?}", self.first + which)),
-            Msg::Page(..) => {}
+            Msg::Page(..) | Msg::Window(_) | Msg::Press => {}
         }
     }
 
@@ -126,12 +146,16 @@ impl App for Anew {
                 .through(Through::new("127.0.0.1", self.ports[which]))
                 .profile("anew")
                 .unseen(400.0, 300.0)
-                .allow(|ask| matches!(ask, WebAsk::Go(_)));
+                .allow(|ask| matches!(ask, WebAsk::Go(_) | WebAsk::Window(_)));
             web(page).key(key).label("Page").size(0.0, 0.0).on_web(move |e| Msg::Page(which, e))
         };
         let all = col().w_full().h_full().center().fill(env.theme.background).child(text("A page gets another proxy."));
         match (self.second, self.both) {
-            (None, _) => all.child(page(0, "page")),
+            (None, _) => {
+                let window = |id| Web::opened(id).unseen(400.0, 300.0).allow(|ask| matches!(ask, WebAsk::Go(_)));
+                let window = |id| web(window(id)).key("window").label("Window").size(0.0, 0.0).on_web(Msg::Window);
+                all.child(page(0, "page")).children(self.window.map(window))
+            }
             (Some(_), false) => all.child(page(1, "page")),
             (Some(_), true) => all.child(page(0, "page")).child(page(1, "other")),
         }
@@ -145,7 +169,14 @@ impl App for Anew {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     if let [how, first, one, two] = &words[..] {
-        let app = Anew { first: first.parse()?, ports: [one.parse()?, two.parse()?], both: how == "both", second: None };
+        let app = Anew {
+            first: first.parse()?,
+            ports: [one.parse()?, two.parse()?],
+            both: how == "both",
+            opens: how == "window",
+            window: None,
+            second: None,
+        };
         return everglass::run("Anew", app);
     }
     let all: Vec<Asked> = (0..ROUNDS * 2 + 2).map(|_| Asked::default()).collect();
@@ -163,7 +194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if said.trim() == "There" { Ok(()) } else { Err("A page didn't come".into()) }
     };
     for round in 0..ROUNDS {
-        run("change", round * 2)?;
+        run(if round % 2 == 0 { "change" } else { "window" }, round * 2)?;
     }
     let last = ROUNDS * 2;
     if cfg!(windows) {

@@ -2545,7 +2545,7 @@ mod real {
         }
 
         /// A view that no one sees any more, on its way to an empty page. A view that is destroyed only tells its page to end, and no
-        /// one hears when that is done. So it is kept until its page is gone.
+        /// one hears when that is done. So it is kept until its page is gone. One whose page closed itself is destroyed already.
         pub struct Leaving {
             view: Option<Rc<wry::WebView>>,
             since: std::time::Instant,
@@ -2554,9 +2554,13 @@ mod real {
 
         impl Leaving {
             pub fn new(view: &Rc<wry::WebView>, around: u32) -> Self {
-                _ = view.set_visible(false);
-                wry::WebViewExtUnix::webview(&**view).load_uri("about:blank");
-                Self { view: Some(view.clone()), since: std::time::Instant::now(), around }
+                let page = wry::WebViewExtUnix::webview(&**view);
+                let there = !destroyed(&page);
+                if there {
+                    _ = view.set_visible(false);
+                    page.load_uri("about:blank");
+                }
+                Self { view: there.then(|| view.clone()), since: std::time::Instant::now(), around }
             }
 
             /// Lets go of the view before its page is gone, as when its window closes.
@@ -2565,11 +2569,21 @@ mod real {
             }
 
             /// The page it had is gone, and asks for nothing any more. Without its view, some time has to do.
-            pub fn gone(&self) -> bool {
+            pub fn gone(&mut self) -> bool {
                 let Some(view) = &self.view else { return self.since.elapsed().as_secs() >= 2 };
                 let page = wry::WebViewExtUnix::webview(&**view);
+                if destroyed(&page) {
+                    // It closed itself on the way, and never gets to the empty page.
+                    self.close();
+                    return false;
+                }
                 !page.is_loading() && page.uri().is_some_and(|u| u == "about:blank")
             }
+        }
+
+        /// Whether a view was destroyed, as the web view crate does when a page closes itself. GTK takes it out of its box then.
+        fn destroyed(page: &WebView) -> bool {
+            page.parent().is_none()
         }
 
         /// Waits until X11 has done all that GTK has asked for.
