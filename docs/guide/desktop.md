@@ -153,7 +153,7 @@ Wayland can neither hide a window nor bring one to the front: there `cx.hide()` 
 
 An app that calls `cx.hide()` in `App::start` begins without a window.
 
-`App::badge` puts a few letters on the icon in the Dock. A tray icon with `shape()` is drawn by macOS in black or white, as the menu bar needs it. Both do nothing elsewhere.
+`App::badge` puts a few letters on the icon in the Dock. A tray icon is 18 points high in the menu bar of macOS, whatever the size of its picture, and a wide one keeps its shape: 36 pixels are sharp on every Mac. With `shape()` it is drawn by macOS in black or white, as the menu bar needs it. The letters and the shape do nothing elsewhere.
 
 ## Where the user is
 

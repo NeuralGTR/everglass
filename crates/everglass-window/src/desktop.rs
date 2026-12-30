@@ -213,9 +213,9 @@ mod real {
     fn make_tray(name: &str, t: &Tray<usize>) -> Option<TrayIcon> {
         let menu = Bar::new();
         fill(&t.menu.items, "tray-", &mut |i| menu.append(i).ok())?;
-        let small = t.icon.at_width(32.0);
-        // The system takes colours that alpha hasn't been worked into.
-        let icon = Icon::from_rgba(small.plain_pixels(), small.width(), small.height()).ok()?;
+        let (small, scale) = if cfg!(target_os = "macos") { super::in_the_bar(&t.icon) } else { (t.icon.at_width(32.0), 1.0) };
+        // The system takes colours that alpha hasn't been worked into. Only macOS asks for the scale.
+        let icon = Icon::from_rgba_with_scale(small.plain_pixels(), small.width(), small.height(), scale).ok()?;
         let tray = TrayIconBuilder::new().with_id(name).with_tooltip(&t.tooltip).with_menu(Box::new(menu));
         #[cfg(target_os = "macos")]
         if t.shape {
@@ -329,6 +329,32 @@ fn a_notification_shows_what_is_written() {
     let body = "a < b && c > d, <i>so</i> &lt;";
     assert_eq!(as_written(body, true), "a &lt; b &amp;&amp; c &gt; d, &lt;i&gt;so&lt;/i&gt; &amp;lt;");
     assert_eq!(as_written(body, false), body);
+}
+
+/// The picture for the menu bar of macOS, and how many of its pixels are a point: 18 points high like those of other apps,
+/// whatever its shape, and sharp on a screen with a scale of 2.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn in_the_bar(icon: &everglass_core::Image) -> (everglass_core::Image, f64) {
+    const HIGH: f64 = 18.0;
+    let wide = f64::from(icon.width()) / f64::from(icon.height());
+    let small = icon.at_width(2.0 * HIGH * wide);
+    let scale = f64::from(small.height()) / HIGH;
+    (small, scale)
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[test]
+fn an_icon_in_the_menu_bar_is_as_high_as_those_beside_it() {
+    use everglass_core::Image;
+    let of = |width: u32, height: u32| {
+        let (small, scale) = in_the_bar(&Image::from_rgba(width, height, vec![255; (width * height * 4) as usize]).unwrap());
+        ((small.width(), small.height()), (f64::from(small.width()) / scale, f64::from(small.height()) / scale))
+    };
+    assert_eq!(of(36, 36), ((36, 36), (18.0, 18.0)), "made for a scale of 2");
+    assert_eq!(of(18, 18), ((18, 18), (18.0, 18.0)));
+    assert_eq!(of(72, 36), ((72, 36), (36.0, 18.0)), "a wide one keeps its shape");
+    assert_eq!(of(18, 36), ((18, 36), (9.0, 18.0)), "and so does a narrow one");
+    assert_eq!(of(1024, 1024), ((64, 64), (18.0, 18.0)), "a large one loses no more than it has to");
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
