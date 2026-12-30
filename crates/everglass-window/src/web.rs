@@ -2583,7 +2583,7 @@ mod real {
 
         /// Whether a view was destroyed, as the web view crate does when a page closes itself. GTK takes it out of its box then.
         fn destroyed(page: &WebView) -> bool {
-            page.parent().is_none()
+            std::env::var_os("EG_OLD").is_none() && page.parent().is_none()
         }
 
         /// Waits until X11 has done all that GTK has asked for.
