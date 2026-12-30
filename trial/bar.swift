@@ -45,6 +45,12 @@ func moveButtons(_ w: NSWindow, _ h: CGFloat) {
     b.setFrameOrigin(NSPoint(x: b.frame.minX, y: p - b.frame.height / 2))
   }
 }
+func grow(_ w: NSWindow, _ h: CGFloat, buttons: Bool) {
+  guard let close = w.standardWindowButton(.closeButton), let frame = w.contentView!.ancestorShared(with: close),
+    let box = frame.subviews.first(where: { close.isDescendant(of: $0) }) else { print("no box"); return }
+  box.setFrameSize(NSSize(width: box.frame.width, height: h)); box.setFrameOrigin(NSPoint(x: 0, y: frame.bounds.height - h))
+  if buttons { moveButtons(w, h) }
+}
 let all: [(String, (NSWindow) -> Void, ((NSWindow) -> Void)?)] = [
   ("plain", { _ in }, nil),
   ("unified", { bar($0) }, nil),
@@ -56,6 +62,10 @@ let all: [(String, (NSWindow) -> Void, ((NSWindow) -> Void)?)] = [
   ("unified, right accessory, pinned, not adjusted", { bar($0); accessory($0, .right, H, pin: true, adjusts: false) }, nil),
   ("unified, moved 64", { bar($0) }, { moveButtons($0, 64) }),
   ("unified, moved 100", { bar($0) }, { moveButtons($0, 100) }),
+  ("unified, box 64", { bar($0) }, { grow($0, 64, buttons: false) }),
+  ("unified, box and buttons 64", { bar($0) }, { grow($0, 64, buttons: true) }),
+  ("unified, box and buttons 100", { bar($0) }, { grow($0, 100, buttons: true) }),
+  ("plain, box and buttons 64", { _ in }, { grow($0, 64, buttons: true) }),
 ]
 let only = CommandLine.arguments.dropFirst().first
 print(ProcessInfo.processInfo.operatingSystemVersionString)
@@ -82,5 +92,32 @@ for (name, make, move) in all where only == nil || name == only {
   step("full screen", 2.5) { w.toggleFullScreen(nil) }
   step("and back", 2.5) { w.toggleFullScreen(nil) }
   step("zoomed", 1) { w.zoom(nil) }
+  // As a hand does it, on the corner. Is it put back while it goes, before what is drawn?
+  if name.hasPrefix("unified") {
+    step("before drag") {}
+    let screen = NSScreen.screens[0].frame.height, f = w.frame
+    let from = CGPoint(x: f.maxX - 2, y: screen - f.minY - 2)
+    func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
+    var seen: [String] = []
+    let o = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: nil) { _ in
+      let a = at(w); move?(w); seen.append(String(format: "%.0f ", w.frame.width) + a + " -> " + at(w))
+    }
+    DispatchQueue.global().async {
+      post(.mouseMoved, from); usleep(100_000); post(.leftMouseDown, from)
+      for i in 1...8 { usleep(60_000); post(.leftMouseDragged, CGPoint(x: from.x - CGFloat(i * 6), y: from.y - CGFloat(i * 4))) }
+      usleep(60_000); post(.leftMouseUp, CGPoint(x: from.x - 48, y: from.y - 32))
+    }
+    spin(1.5); NotificationCenter.default.removeObserver(o)
+    print("dragged", seen.count); seen.prefix(3).forEach { print("  ", $0) }; print("after drag   ", at(w))
+    // A real press where the zoom button is drawn.
+    move?(w); let z = w.standardWindowButton(.closeButton)!; let r = w.convertToScreen(z.convert(z.bounds, to: nil))
+    let p = CGPoint(x: r.midX, y: screen - r.minY - 2); var closed = false
+    let c = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { _ in closed = true }
+    post(.mouseMoved, p); spin(0.2); post(.leftMouseDown, p); spin(0.05); post(.leftMouseUp, p); spin(0.6)
+    print("closed by a press at its lower edge:", closed); NotificationCenter.default.removeObserver(c)
+  }
   w.orderOut(nil); spin(0.2)
 }
+for s in NSScreen.screens { print(s.frame, s.backingScaleFactor) }
+let modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
+for m in modes { print(m.width, m.height, m.pixelWidth, m.pixelHeight) }
