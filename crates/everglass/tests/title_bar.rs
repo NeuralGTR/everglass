@@ -1,7 +1,7 @@
 //! An app that draws in the place of its title bar, as on Windows and Linux, where Everglass draws the window's buttons.
 
 use everglass::prelude::*;
-use everglass::{Does, WindowButtons};
+use everglass::{Does, Size, WindowButtons};
 
 #[derive(Default)]
 struct Mail {
@@ -175,4 +175,75 @@ fn the_lines_of_the_signs_fill_whole_pixels() {
             assert_eq!(cut, vec![ink; lines * scale as usize], "{name} at {scale}");
         }
     }
+}
+
+/// An app on macOS, where the system has its buttons, that says how tall its top row is.
+struct Tall {
+    height: Option<f64>,
+    zoom: f64,
+    merged: bool,
+}
+
+impl App for Tall {
+    type Msg = (Option<f64>, f64);
+    fn update(&mut self, (height, zoom): Self::Msg, _: &mut Cx<Self::Msg>) {
+        (self.height, self.zoom) = (height, zoom);
+    }
+    fn merged_title_bar(&self) -> bool {
+        self.merged
+    }
+    fn title_bar_height(&self) -> Option<f64> {
+        self.height
+    }
+    fn zoom(&self) -> f64 {
+        self.zoom
+    }
+    fn view(&self, env: &Env) -> El<Self::Msg> {
+        let t = &env.theme;
+        let bar = row().key("bar").w_full().h(env.title_room.height as f32).fixed().moves_window();
+        let bar = bar.child(row().w(env.title_room.width as f32).fixed()).child(text(format!("{:?}", env.window)));
+        let lower = ui::button(t, "Lower", (Some(40.0), self.zoom));
+        let larger = ui::button(t, "Larger", (self.height, 1.25));
+        let usual = ui::button(t, "Usual", (None, self.zoom));
+        col().w_full().child(bar).child(lower).child(larger).child(usual)
+    }
+}
+
+fn on_a_mac(app: Tall) -> everglass::agent::Session {
+    // What a window tells: the system's own size, whatever the app wants.
+    let env = Env { size: Size::new(800.0, 600.0), title_room: Size::new(92.0, 52.0), ..Env::default() };
+    everglass::agent::Session::new(everglass::Runtime::new(app, env, everglass::Fonts::Bundled))
+}
+
+#[test]
+fn an_app_says_how_tall_its_title_bar_is() {
+    let mut s = on_a_mac(Tall { height: Some(64.0), zoom: 1.0, merged: true });
+    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(92.0, 64.0), Some(64.0)));
+    assert_eq!(s.find("#bar").unwrap().rect.height(), 64.0);
+    // It is asked again after everything that happened.
+    s.click("\"Lower\"").unwrap();
+    assert_eq!((s.find("#bar").unwrap().rect.height(), s.app().title_bar_height()), (40.0, Some(40.0)));
+    // The row grows with the zoom. The buttons don't, so they cover less of its width.
+    s.click("\"Larger\"").unwrap();
+    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(73.6, 40.0), Some(50.0)));
+    s.click("\"Usual\"").unwrap();
+    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(73.6, 41.6), None), "52 on the screen");
+}
+
+#[test]
+fn a_height_that_makes_no_sense_does_no_harm() {
+    let of = |height: f64, zoom: f64, merged: bool| {
+        let mut s = on_a_mac(Tall { height: Some(height), zoom, merged });
+        (s.app().env().title_room.height, s.app().title_bar_height())
+    };
+    assert_eq!(of(f64::NAN, 1.0, true), (52.0, None));
+    assert_eq!(of(3.0, 1.0, true), (28.0, Some(28.0)), "the buttons need room");
+    assert_eq!(of(64.0, 2.0, true), (50.0, Some(100.0)), "it says what it really is");
+    assert_eq!(of(64.0, 1.0, false).1, None, "with a title bar of its own there is nothing to say");
+}
+
+#[test]
+fn where_the_system_has_no_buttons_the_height_changes_nothing() {
+    let mut s = everglass::test(Tall { height: Some(64.0), zoom: 1.0, merged: true });
+    assert_eq!(s.app().env().title_room, Size::ZERO, "as in full screen, and on Windows and Linux");
 }
