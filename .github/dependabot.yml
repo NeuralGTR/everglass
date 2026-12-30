@@ -8,6 +8,9 @@ updates:
     ignore:
       # Shares its types with vello_gpu: goes up by hand, together with a vello_gpu that uses it.
       - { dependency-name: wgpu, update-types: ["version-update:semver-major"] }
+      # Shares its types with webview2-com, wry and wgpu: goes up by hand, once all of them use the new one. In 0.x a minor
+      # version breaks as a major one does.
+      - { dependency-name: windows, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
