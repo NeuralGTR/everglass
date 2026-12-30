@@ -931,6 +931,9 @@ impl Shell {
         }
         let only = self.open.len() == 1;
         for o in &mut self.open {
+            // Also of a window that is covered, which isn't drawn until it is seen.
+            #[cfg(target_os = "macos")]
+            o.middle.follow(&o.window, o.app.title_bar_height());
             match o.app.take_shown(&o.key) {
                 Some(true) => o.come(),
                 Some(false) => o.hide(only),

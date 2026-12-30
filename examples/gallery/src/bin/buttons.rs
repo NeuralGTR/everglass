@@ -15,6 +15,7 @@ struct Buttons {
 #[derive(Clone)]
 enum Msg {
     Read(String),
+    Closed,
 }
 
 impl App for Buttons {
@@ -23,7 +24,11 @@ impl App for Buttons {
         let to = cx.proxy();
         std::thread::spawn(move || std::io::stdin().lines().map_while(Result::ok).all(|line| to.send(Msg::Read(line))));
     }
-    fn update(&mut self, Msg::Read(line): Msg, cx: &mut Cx<Msg>) {
+    fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        let Msg::Read(line) = m else {
+            self.second = false;
+            return;
+        };
         match line.as_str() {
             "title" => self.title = "Another title",
             "fixed" => self.fixed = true,
@@ -46,6 +51,9 @@ impl App for Buttons {
     }
     fn first_window(&self) -> Window {
         Window::new("", self.title, 700.0, 400.0).resizable(!self.fixed)
+    }
+    fn closed(&self, _: &str) -> Option<Msg> {
+        Some(Msg::Closed)
     }
     fn windows(&self) -> Vec<Window> {
         self.second.then(|| Window::new("second", "Second", 500.0, 300.0)).into_iter().collect()

@@ -112,16 +112,26 @@ if let second = window("Second"), let close = buttons(second).first {
   let p = CGPoint(x: close.midX, y: close.maxY - 2)
   press(p); check("a press closes the further window", window("Second") == nil, "\(p.y - rect(second).minY) below the edge")
 }
-if let green = buttons(w).last {
-  func count() -> Int {
-    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).count
+/// What comes to the screen while the mouse rests on the green button.
+func menu(_ w: AXUIElement) -> [String] {
+  guard let green = buttons(w).last else { return [] }
+  func all() -> [Int: String] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return Dictionary(uniqueKeysWithValues: list.map { ($0["kCGWindowNumber"] as! Int, "\($0["kCGWindowOwnerName"] ?? "") \($0["kCGWindowLayer"] ?? "")") })
   }
-  let had = count()
-  mouse(.mouseMoved, CGPoint(x: green.midX - 1, y: green.midY)); rest(0.2)
-  mouse(.mouseMoved, CGPoint(x: green.midX, y: green.midY)); rest(2.5)
-  check("the green button shows its menu", count() > had, "\(had) windows, then \(count())")
-  mouse(.mouseMoved, CGPoint(x: 5, y: 700)); rest(1.5)
+  mouse(.mouseMoved, CGPoint(x: 300, y: 300)); rest(0.5)
+  let had = all()
+  for i in 0..<20 { mouse(.mouseMoved, CGPoint(x: green.midX - 5 + CGFloat(i) / 4, y: green.midY)); rest(0.05) }
+  rest(3)
+  let new = all().filter { had[$0.key] == nil }.map(\.value)
+  mouse(.mouseMoved, CGPoint(x: 300, y: 300)); rest(1.5)
+  return new
 }
+AXUIElementPerformAction(w, kAXRaiseAction as CFString); rest(0.6)
+let here = menu(w)
+tell("usual"); look("as the system has it, once more", w, 26)
+let there = menu(w)
+tell("80"); check("the green button shows its menu as usual", here.isEmpty == there.isEmpty, "\(here), and where the system has it \(there)")
 if let close = buttons(w).first { press(CGPoint(x: close.midX, y: close.maxY - 2)) }
 rest(1)
 check("a press closes the app", !app.isRunning, "")

@@ -19,3 +19,5 @@ jobs:
           clang -fobjc-arc -framework AppKit -framework CoreGraphics trial/screen.m -o target/screen
           target/screen & sleep 6
           target/look target/debug/buttons
+      - if: always()
+        run: swiftc -swift-version 5 trial/green.swift -o target/green && target/green
