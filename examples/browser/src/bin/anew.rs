@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use everglass::prelude::*;
 
 /// A program that hangs is ended after so many seconds. It isn't less: the first web view on a new Windows machine alone took 51.
-const LATE: f64 = 150.0;
+const LATE: f64 = 40.0;
 
 /// How often it is ended and started anew.
 const ROUNDS: usize = 6;
@@ -88,6 +88,7 @@ enum Msg {
     Page(usize, WebEvent),
     Window(WebEvent),
     Late,
+    Again,
 }
 
 fn wrong(what: impl std::fmt::Display) -> ! {
@@ -100,10 +101,22 @@ impl App for Anew {
 
     fn start(&mut self, cx: &mut Cx<Msg>) {
         cx.after(LATE, Msg::Late);
+        cx.after(15.0, Msg::Again);
+        cx.after(25.0, Msg::Again);
     }
 
     fn update(&mut self, m: Msg, cx: &mut Cx<Msg>) {
+        match &m {
+            Msg::Page(w, e) => eprintln!("    page {w}: {e:?}"),
+            Msg::Window(e) => eprintln!("    window: {e:?}"),
+            _ => {}
+        }
         match m {
+            Msg::Again if self.opens && self.window.is_none() => {
+                eprintln!("    pressing again");
+                cx.web("page", WebDo::Press { x: 30.0, y: 30.0, clicks: 1 });
+            }
+            Msg::Again => {}
             Msg::Late => wrong("It isn't done in time."),
             Msg::Page(which, WebEvent::Title(t)) if t == format!("Page {}", self.first + which) => match (which, self.second) {
                 (0, None) if self.opens => {}
