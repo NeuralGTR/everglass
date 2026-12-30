@@ -7,6 +7,7 @@
 - **Texts and icons that change their colour under the pointer**, `hover_color` and `group_hover_color`. The audit checks their contrast then, too.
 - **Figures that are all as wide**, `even_figures`, for columns of numbers.
 - **Drawing in the place of the title bar** on Windows and Linux too, with `App::merged_title_bar`, which did nothing there before. Everglass draws the window's buttons; `Env::title_end` says what they cover, `Env::maximized` how the window is, and `App::window_buttons` has their names. Windows 11 is asked for its layouts on the button for maximizing, and on Wayland the window has a shadow. See [the guide](docs/guide/windows.md#in-the-place-of-the-title-bar).
+- **How tall the row with the system's buttons is** on macOS, `App::title_bar_height`, for an app that draws in the place of its title bar. The buttons are then in the middle of it, and `Env::title_room` is as tall.
 - **A sidebar that shows the desktop** on macOS, with the system's own material: `App::shows_desktop`, `El::desktop_fill` and `Env::desktop`. See [the guide](docs/guide/desktop.md#a-sidebar-that-shows-the-desktop).
 - **Files dropped on Wayland** come to the app as on the other systems, with `on_drop` and `on_files_over`. Nothing has to be turned on.
 - **Everything larger**, `App::zoom`, as a browser does with its page, web pages in the app too. `Env::zoom` says how much. See [the guide](docs/guide/desktop.md#everything-larger).

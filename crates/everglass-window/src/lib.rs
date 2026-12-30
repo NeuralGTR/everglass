@@ -297,6 +297,9 @@ struct Open {
     webs: web::Webs,
     /// The desktop, seen through the window.
     backdrop: Option<backdrop::Backdrop>,
+    /// Where the system's buttons are.
+    #[cfg(target_os = "macos")]
+    middle: title_bar::Middle,
     /// Where Everglass draws the window's buttons on Wayland, once the keyboard was in the window.
     #[cfg(target_os = "linux")]
     shadow: Option<everglass_linux::Shadow>,
@@ -435,6 +438,12 @@ impl Open {
         if merged {
             title_bar::center_buttons(&window);
         }
+        #[cfg(target_os = "macos")]
+        let middle = {
+            let mut middle = title_bar::Middle::default();
+            middle.follow(&window, app.title_bar_height());
+            middle
+        };
         let access = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         put(&window, &like);
         #[cfg(target_os = "windows")]
@@ -452,6 +461,8 @@ impl Open {
             access,
             webs: web::Webs::default(),
             backdrop,
+            #[cfg(target_os = "macos")]
+            middle,
             #[cfg(target_os = "linux")]
             shadow: None,
             #[cfg(target_os = "windows")]
@@ -651,6 +662,8 @@ impl Open {
         if let Some(b) = &mut self.backdrop {
             b.dress(self.app.env().theme.dark);
         }
+        #[cfg(target_os = "macos")]
+        self.middle.follow(&self.window, self.app.title_bar_height());
         #[cfg(target_os = "linux")]
         if let Some(s) = &mut self.shadow {
             let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
@@ -918,6 +931,9 @@ impl Shell {
         }
         let only = self.open.len() == 1;
         for o in &mut self.open {
+            // Also of a window that is covered, which isn't drawn until it is seen.
+            #[cfg(target_os = "macos")]
+            o.middle.follow(&o.window, o.app.title_bar_height());
             match o.app.take_shown(&o.key) {
                 Some(true) => o.come(),
                 Some(false) => o.hide(only),

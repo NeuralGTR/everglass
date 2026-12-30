@@ -397,6 +397,8 @@ pub trait Drive {
     fn has_menu(&mut self, at: Point) -> bool;
     /// Whether the app draws behind the window's title bar.
     fn merged_title_bar(&self) -> bool;
+    /// How tall the row with the system's buttons is on the screen, whatever the zoom, when the app says so.
+    fn title_bar_height(&self) -> Option<f64>;
     /// What [`App::shows_desktop`] says.
     fn shows_desktop(&self) -> bool;
     /// Whether the app wants to run as one for X11 where there is Wayland.
@@ -613,13 +615,30 @@ impl<A: App> Runtime<A> {
         if zoom.is_finite() { zoom.clamp(0.5, 3.0) } else { 1.0 }
     }
 
+    /// How tall the row with the system's buttons is on the screen. What isn't a size is as usual.
+    fn title_bar(app: &A) -> Option<f64> {
+        let height = app.title_bar_height().filter(|h| h.is_finite() && app.merged_title_bar())?;
+        Some((height * Self::zoom(app)).clamp(28.0, 100.0))
+    }
+
+    /// The same with everything as large as the app wants it, and the row with the system's buttons as tall.
+    fn fitted(app: &A, plain: &Env) -> Env {
+        let mut env = plain.clone();
+        // Where the system has no buttons, or they are away, nothing is covered.
+        if let Some(height) = Self::title_bar(app).filter(|_| env.title_room.height > 0.0) {
+            env.title_room.height = height;
+        }
+        env.zoomed(Self::zoom(app))
+    }
+
     /// Shows everything as large as the app wants it now. True when that is another size.
     fn settle_zoom(&mut self) -> bool {
-        let (was, zoom) = (self.env.zoom, Self::zoom(&self.shared.borrow().app));
+        let new = Self::fitted(&self.shared.borrow().app, &self.plain);
+        let (was, zoom) = (self.env.zoom, new.zoom);
         if was == zoom {
-            return false;
+            // The row with the system's buttons may have another height by itself.
+            return std::mem::replace(&mut self.env.title_room, new.title_room) != new.title_room;
         }
-        let new = self.plain.zoomed(zoom);
         (self.env.size, self.env.scale, self.env.zoom) = (new.size, new.scale, zoom);
         (self.env.title_room, self.env.title_end) = (new.title_room, new.title_end);
         // The pointer is where it was on the screen, over something else.
@@ -631,7 +650,7 @@ impl<A: App> Runtime<A> {
 
     fn window(shared: Rc<RefCell<Shared<A>>>, env: Env, now: f64) -> Self {
         let plain = env.zoomed(1.0);
-        let mut env = env.zoomed(Self::zoom(&shared.borrow().app));
+        let mut env = Self::fitted(&shared.borrow().app, &plain);
         Self::settle_language(&shared.borrow().app, &mut env);
         env.theme = shared.borrow().app.theme(env.dark);
         Self {
@@ -3160,8 +3179,8 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn set_env(&mut self, env: Env) {
         self.plain = env.zoomed(1.0);
-        let zoom = Self::zoom(&self.shared.borrow().app);
-        let mut env = if env.zoom == zoom { env } else { self.plain.zoomed(zoom) };
+        let new = Self::fitted(&self.shared.borrow().app, &self.plain);
+        let mut env = if env.zoom == new.zoom { Env { title_room: new.title_room, ..env } } else { new };
         env.theme = self.shared.borrow().app.theme(env.dark);
         Self::settle_language(&self.shared.borrow().app, &mut env);
         if env != self.env {
@@ -3672,6 +3691,9 @@ impl<A: App> Drive for Runtime<A> {
     }
     fn merged_title_bar(&self) -> bool {
         self.shared.borrow().app.merged_title_bar()
+    }
+    fn title_bar_height(&self) -> Option<f64> {
+        Self::title_bar(&self.shared.borrow().app)
     }
     fn shows_desktop(&self) -> bool {
         self.shared.borrow().app.shows_desktop()

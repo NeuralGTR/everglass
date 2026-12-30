@@ -143,6 +143,7 @@ assert_eq!(s.asked(), [everglass::Does::Zoom]);
 ```
 
 - On macOS the system's buttons lie over the start, and `env.title_room` says how much they cover.
+- With a top row that isn't as tall as in the system's own apps, 52, say so with `App::title_bar_height`: `Some(64.0)` has the buttons in the middle of 64, at the same distance from the side, and `env.title_room` is as tall. It may be 28 to 100 points on the screen. With `App::zoom` the row grows and the buttons don't: 64 at 1.25 is 80 on the screen, with the buttons in the middle of those. Other systems don't ask, as Everglass draws the buttons there.
 - On Windows and Linux the system draws no title bar then. Everglass draws the buttons at the end, over everything else, and `env.title_end` says how much they cover. Screen readers and agents find them like any other button. `App::window_buttons` has their names in another language.
 - Moving the window is the system's own, so it snaps to the edges of the screen as other windows do. Two presses make it as large as the screen, or bring it back. The edges and corners change its size, and the other mouse button opens the system's menu for the window, but not on X11. A `context_menu` of your own comes first.
 - In full screen there are no buttons, and both sizes are zero.

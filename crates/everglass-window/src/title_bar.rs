@@ -114,10 +114,59 @@ pub fn center_buttons(window: &Window) {
 #[cfg(not(target_os = "macos"))]
 pub fn center_buttons(_: &Window) {}
 
-/// What the system's buttons cover.
+/// Holds the system's buttons in the middle of a row as tall as the app says. The system lays them out again after a
+/// change of size, of the title or of full screen. As they are held in the layout itself, it has them back in their place
+/// before it draws, and no event has to come first.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub struct Middle(Vec<[objc2::rc::Retained<objc2_app_kit::NSLayoutConstraint>; 2]>);
+
+#[cfg(target_os = "macos")]
+impl Middle {
+    /// `height` is on the screen. None leaves them where the system has them, or takes them back there.
+    pub fn follow(&mut self, window: &Window, height: Option<f64>) {
+        use objc2_app_kit::NSWindowButton;
+        if height.is_none() && self.0.is_empty() {
+            return;
+        }
+        let middle = height.unwrap_or(TALL) / 2.0;
+        // One that the system made anew, or put somewhere else, isn't held any more.
+        if self.0.len() == 3 && self.0.iter().flatten().all(|c| c.isActive()) {
+            for [_, down] in self.0.iter().filter(|c| c[1].constant() != middle) {
+                down.setConstant(middle);
+            }
+            return;
+        }
+        self.0.drain(..).flatten().for_each(|c| c.setActive(false));
+        let Some(w) = objc2_foundation::MainThreadMarker::new().and_then(|main| system_window(window, main)) else { return };
+        let all = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton];
+        let [Some(close), Some(small), Some(large)] = all.map(|b| w.standardWindowButton(b)) else { return };
+        // What they are all in. It goes along to full screen and back.
+        let Some(bar) = close.ancestorSharedWithView(&small) else { return };
+        for b in [close, small, large] {
+            // As far from the side as they are. Where people read from the right, that is the right side.
+            let (at, wide) = (b.frame(), bar.bounds().size.width);
+            let across = if at.origin.x > wide / 2.0 {
+                b.rightAnchor().constraintEqualToAnchor_constant(&bar.rightAnchor(), at.origin.x + at.size.width - wide)
+            } else {
+                b.leftAnchor().constraintEqualToAnchor_constant(&bar.leftAnchor(), at.origin.x)
+            };
+            let down = b.centerYAnchor().constraintEqualToAnchor_constant(&bar.topAnchor(), middle);
+            b.setTranslatesAutoresizingMaskIntoConstraints(false);
+            across.setActive(true);
+            down.setActive(true);
+            self.0.push([across, down]);
+        }
+    }
+}
+
+/// How tall the title bar of the system's own apps is.
+const TALL: f64 = 52.0;
+
+/// What the system's buttons cover. An app can say another height, and [`Drive::set_env`](everglass_core::Drive::set_env) puts it in.
 pub fn room(window: &Window) -> Size {
     // In full screen they are away.
-    if cfg!(target_os = "macos") && window.fullscreen().is_none() { Size::new(92.0, 52.0) } else { Size::ZERO }
+    if cfg!(target_os = "macos") && window.fullscreen().is_none() { Size::new(92.0, TALL) } else { Size::ZERO }
 }
 
 #[cfg(test)]

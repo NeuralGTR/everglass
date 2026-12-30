@@ -139,6 +139,12 @@ jobs:
         run: cargo build -p bench --locked && .github/scripts/still.sh target/debug/bench
       - if: runner.os != 'Linux'
         run: cargo clippy -p gallery --features location --all-targets --locked -- -D warnings && cargo build -p gallery --bin place --features location --locked
+      - name: The system's buttons
+        if: runner.os == 'macOS'
+        run: |
+          cargo build -p gallery --bin buttons --locked
+          swiftc -swift-version 5 .github/scripts/buttons.swift -o target/buttons-look
+          target/buttons-look target/debug/buttons
       # Any answer will do there: no one is at the machine to say yes.
       - if: runner.os == 'macOS'
         run: |
