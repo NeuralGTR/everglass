@@ -146,7 +146,8 @@ pub trait App: Sized + 'static {
         false
     }
     /// With [`App::merged_title_bar`] on macOS: how tall the row is that the system's buttons are in the middle of, 28 to 100
-    /// points on the screen. None is as tall as in the apps of the system, 52. [`Env::title_room`] then says this height.
+    /// points on the screen. None is as tall as in the apps of the system, 52. They stay as far from the side as from the top,
+    /// as the system has them, and [`Env::title_room`] then says this height and how wide that is.
     /// It counts with [`App::zoom`], as everything in the view does: 64 with a zoom of 1.25 is 80 on the screen, and the
     /// buttons, which stay as large as they are, are in the middle of those. It is asked again whenever something happened
     /// to the app. Other systems don't ask: Everglass draws the buttons there.

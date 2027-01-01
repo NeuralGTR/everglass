@@ -626,6 +626,8 @@ impl<A: App> Runtime<A> {
         let mut env = plain.clone();
         // Where the system has no buttons, or they are away, nothing is covered.
         if let Some(height) = Self::title_bar(app).filter(|_| env.title_room.height > 0.0) {
+            // The system's buttons go in from the side as far as they go down (`Middle` in everglass-window).
+            env.title_room.width += (height - env.title_room.height) / 2.0;
             env.title_room.height = height;
         }
         env.zoomed(Self::zoom(app))

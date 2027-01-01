@@ -218,14 +218,14 @@ fn on_a_mac(app: Tall) -> everglass::agent::Session {
 #[test]
 fn an_app_says_how_tall_its_title_bar_is() {
     let mut s = on_a_mac(Tall { height: Some(64.0), zoom: 1.0, merged: true });
-    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(92.0, 64.0), Some(64.0)));
+    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(98.0, 64.0), Some(64.0)));
     assert_eq!(s.find("#bar").unwrap().rect.height(), 64.0);
     // It is asked again after everything that happened.
     s.click("\"Lower\"").unwrap();
     assert_eq!((s.find("#bar").unwrap().rect.height(), s.app().title_bar_height()), (40.0, Some(40.0)));
-    // The row grows with the zoom. The buttons don't, so they cover less of its width.
+    // The row grows with the zoom, and the buttons are in the middle of it: 91 wide on the screen.
     s.click("\"Larger\"").unwrap();
-    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(73.6, 40.0), Some(50.0)));
+    assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(72.8, 40.0), Some(50.0)));
     s.click("\"Usual\"").unwrap();
     assert_eq!((s.app().env().title_room, s.app().title_bar_height()), (Size::new(73.6, 41.6), None), "52 on the screen");
 }

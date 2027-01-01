@@ -119,43 +119,63 @@ pub fn center_buttons(_: &Window) {}
 /// before it draws, and no event has to come first.
 #[cfg(target_os = "macos")]
 #[derive(Default)]
-pub struct Middle(Vec<[objc2::rc::Retained<objc2_app_kit::NSLayoutConstraint>; 2]>);
+pub struct Middle {
+    held: Vec<[objc2::rc::Retained<objc2_app_kit::NSLayoutConstraint>; 2]>,
+    /// How far each is from its side where the system put it, measured once: later they may be where this moved them.
+    /// Less than nothing from the right side.
+    sides: Vec<f64>,
+}
+
+/// How far from the side a button belongs in a row with this middle. The system has them as far from the side as from the
+/// top, which fits the round corner, so in a taller row they go in as far as they go down.
+#[cfg(any(target_os = "macos", test))]
+fn across(side: f64, middle: f64) -> f64 {
+    let more = middle - TALL / 2.0;
+    if side < 0.0 { side - more } else { side + more }
+}
 
 #[cfg(target_os = "macos")]
 impl Middle {
     /// `height` is on the screen. None leaves them where the system has them, or takes them back there.
     pub fn follow(&mut self, window: &Window, height: Option<f64>) {
         use objc2_app_kit::NSWindowButton;
-        if height.is_none() && self.0.is_empty() {
+        if height.is_none() && self.held.is_empty() {
             return;
         }
         let middle = height.unwrap_or(TALL) / 2.0;
         // One that the system made anew, or put somewhere else, isn't held any more.
-        if self.0.len() == 3 && self.0.iter().flatten().all(|c| c.isActive()) {
-            for [_, down] in self.0.iter().filter(|c| c[1].constant() != middle) {
+        if self.held.len() == 3 && self.held.iter().flatten().all(|c| c.isActive()) {
+            for ([side, down], from) in self.held.iter().zip(&self.sides).filter(|(c, _)| c[1].constant() != middle) {
+                side.setConstant(across(*from, middle));
                 down.setConstant(middle);
             }
             return;
         }
-        self.0.drain(..).flatten().for_each(|c| c.setActive(false));
+        self.held.drain(..).flatten().for_each(|c| c.setActive(false));
         let Some(w) = objc2_foundation::MainThreadMarker::new().and_then(|main| system_window(window, main)) else { return };
         let all = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton];
         let [Some(close), Some(small), Some(large)] = all.map(|b| w.standardWindowButton(b)) else { return };
         // What they are all in. It goes along to full screen and back.
         let Some(bar) = close.ancestorSharedWithView(&small) else { return };
-        for b in [close, small, large] {
-            // As far from the side as they are. Where people read from the right, that is the right side.
-            let (at, wide) = (b.frame(), bar.bounds().size.width);
-            let across = if at.origin.x > wide / 2.0 {
-                b.rightAnchor().constraintEqualToAnchor_constant(&bar.rightAnchor(), at.origin.x + at.size.width - wide)
+        let all = [close, small, large];
+        if self.sides.is_empty() {
+            let wide = bar.bounds().size.width;
+            // Where people read from the right, they are at the right side.
+            let from = |x: f64, w: f64| if x > wide / 2.0 { x + w - wide } else { x };
+            self.sides = all.iter().map(|b| from(b.frame().origin.x, b.frame().size.width)).collect();
+        }
+        for (b, from) in all.iter().zip(&self.sides) {
+            let to = across(*from, middle);
+            let side = if *from < 0.0 {
+                b.rightAnchor().constraintEqualToAnchor_constant(&bar.rightAnchor(), to)
             } else {
-                b.leftAnchor().constraintEqualToAnchor_constant(&bar.leftAnchor(), at.origin.x)
+                b.leftAnchor().constraintEqualToAnchor_constant(&bar.leftAnchor(), to)
             };
             let down = b.centerYAnchor().constraintEqualToAnchor_constant(&bar.topAnchor(), middle);
             b.setTranslatesAutoresizingMaskIntoConstraints(false);
-            across.setActive(true);
+            side.setActive(true);
             down.setActive(true);
-            self.0.push([across, down]);
+            self.held.push([side, down]);
         }
     }
 }
@@ -179,6 +199,15 @@ mod tests {
         assert_eq!(maximize(500, end, false, false, 1.0), [408, 5, 454, 48], "above it is the edge");
         assert_eq!(maximize(1500, end, true, false, 1.5), [1362, 0, 1431, 72]);
         assert_eq!(maximize(500, end, false, true, 1.0), [46, 5, 92, 48], "from right to left all of them are on the left");
+    }
+
+    #[test]
+    fn the_systems_buttons_are_as_far_from_the_side_as_from_the_top() {
+        // 14 large, and 19 from both where the system has them.
+        for middle in [TALL / 2.0, 32.0, 20.0] {
+            assert_eq!(across(19.0, middle), middle - 7.0);
+            assert_eq!(across(-19.0, middle), 7.0 - middle, "from right to left");
+        }
     }
 
     #[test]
