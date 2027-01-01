@@ -131,6 +131,7 @@ impl<T: Blank> std::ops::DerefMut for Seldom<T> {
 pub(crate) struct State {
     pub scroll: f64,
     pub scroll_x: f64,
+    pub(crate) moved: crate::bars::Moved,
     /// The user scrolled away from the end.
     unstuck: bool,
     /// How tall its box was, to know which rows of a list to build.
@@ -2205,6 +2206,7 @@ impl<A: App> Runtime<A> {
         if (y - was).abs() < 0.001 {
             return;
         }
+        self.show_scroll_bar(i, false);
         self.redraw = true;
         if self.nodes.iter().any(|n| matches!(n.el.kind, Kind::List { .. })) {
             self.dirty = true;
@@ -2237,8 +2239,11 @@ impl<A: App> Runtime<A> {
         let from_right = self.starts_right(i);
         if let Some(s) = self.states.get_mut(&self.nodes[i].id) {
             let x = x.clamp(0.0, most);
-            s.scroll_x = if from_right { most - x } else { x };
+            let was = std::mem::replace(&mut s.scroll_x, if from_right { most - x } else { x });
             self.dirty = true;
+            if (s.scroll_x - was).abs() >= 0.001 {
+                self.show_scroll_bar(i, true);
+            }
         }
     }
 
@@ -2992,21 +2997,21 @@ impl<A: App> Runtime<A> {
             }
             self.paint_lit(*k, moved, c, mode, front, lit);
         }
-        let bar = theme.muted.with_alpha(0.3);
-        if let Some((y, most)) = self.scroll_of(i).filter(|(_, most)| look.bar && *most > 0.0) {
+        let seen = |across| Some(self.scroll_bar(n.id, across)).filter(|seen| look.bar && *seen > 0.0);
+        let bar = |seen: f32| theme.muted.with_alpha(0.3 * seen);
+        if let Some(((y, most), seen)) = self.scroll_of(i).filter(|(_, most)| *most > 0.0).zip(seen(false)) {
             let tall = rect.height();
             let thumb = (tall * tall / n.content).max(28.0).min(tall);
             let top = rect.y0 + (tall - thumb) * (y / most);
-            fill_with(c, Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0), 2.0, bar);
+            fill_with(c, Rect::new(rect.x1 - 7.0, top + 2.0, rect.x1 - 3.0, top + thumb - 2.0), 2.0, bar(seen));
         }
-        if let Some((x, most)) = self.scroll_x_of(i).filter(|(_, most)| look.bar && *most > 0.0).filter(|_| {
-            // It would lie over the names of tabs.
-            n.el.role != Some(Role::TabList) || self.hover_within(n.id)
-        }) {
+        // It would lie over the names of tabs.
+        let clear = n.el.role != Some(Role::TabList) || self.hover_within(n.id);
+        if let Some(((x, most), seen)) = self.scroll_x_of(i).filter(|(_, most)| clear && *most > 0.0).zip(seen(true)) {
             let wide = rect.width();
             let thumb = (wide * wide / n.wide).max(28.0).min(wide);
             let left = rect.x0 + (wide - thumb) * (x / most);
-            fill_with(c, Rect::new(left + 2.0, rect.y1 - 6.0, left + thumb - 2.0, rect.y1 - 3.0), 1.5, bar);
+            fill_with(c, Rect::new(left + 2.0, rect.y1 - 6.0, left + thumb - 2.0, rect.y1 - 3.0), 1.5, bar(seen));
         }
         if cuts {
             c.push(Op::Pop);
@@ -3250,6 +3255,7 @@ impl<A: App> Drive for Runtime<A> {
         }
         self.ghosts.retain(|g| !g.left.settled(0.005));
         self.show_tip();
+        self.hide_scroll_bars();
         self.glide(dt);
         self.scroll_while_selecting(dt);
         self.scroll_while_carrying(dt);
@@ -3308,6 +3314,7 @@ impl<A: App> Drive for Runtime<A> {
             .chain(self.video_due())
             .chain(self.tip.as_ref().and_then(Tip::due))
             .chain(self.spelling_due())
+            .chain(self.scroll_bar_due())
             .min_by(f64::total_cmp)
     }
 
@@ -3315,6 +3322,7 @@ impl<A: App> Drive for Runtime<A> {
         self.refresh();
         !self.ghosts.is_empty()
             || !self.glides.is_empty()
+            || self.scroll_bars_going()
             || self.selecting_past_edge()
             || self.carrying_past_edge()
             || self.code_past_edge().is_some()

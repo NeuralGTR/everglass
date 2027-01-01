@@ -41,11 +41,11 @@ func set(_ w: AXUIElement, at: CGPoint) {
   var p = at
   AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &p)!); rest(1)
 }
-/// All three as far from the top edge as wanted, and as far from the side as the system has them.
+/// All three as far from the top edge as wanted, and the first as far from the side.
 func look(_ what: String, _ w: AXUIElement?, _ middle: CGFloat) {
   guard let w else { return check(what, false, "no window") }
   let frame = rect(w), all = buttons(w).map { CGPoint(x: $0.midX - frame.minX, y: $0.midY - frame.minY) }
-  let right = all.count == 3 && zip(all, [26, 49, 72] as [CGFloat]).allSatisfy { abs($0.y - middle) < 0.6 && abs($0.x - $1) < 1.6 }
+  let right = all.count == 3 && zip(all, [0, 23, 46] as [CGFloat]).allSatisfy { abs($0.y - middle) < 0.6 && abs($0.x - middle - $1) < 0.6 }
   check(what, right, "wanted \(middle), found " + all.map { String(format: "%.1f,%.1f", $0.x, $0.y) }.joined(separator: " "))
 }
 func mouse(_ kind: CGEventType, _ p: CGPoint) {

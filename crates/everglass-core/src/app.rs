@@ -217,6 +217,8 @@ pub struct Env {
     pub language: String,
     /// The user asked their system for less motion.
     pub reduced_motion: bool,
+    /// The user's system keeps the bars of what scrolls in sight. Elsewhere they are seen while it scrolls.
+    pub scroll_bars: bool,
     /// Stands longer, accented text in for the app's own, to find what breaks when it is translated.
     pub pseudo: bool,
     /// The app draws its menu bar itself, as the system has none.
@@ -250,6 +252,7 @@ impl Default for Env {
             right_to_left: false,
             language: "en".into(),
             reduced_motion: false,
+            scroll_bars: false,
             pseudo: false,
             menu_bar: false,
             hides: true,

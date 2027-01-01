@@ -2,6 +2,7 @@
 
 ## Not yet published
 
+- **The bars of what scrolls** are seen while it scrolls and go a second later; before, they always stayed. Where the user asked macOS, Windows or GNOME to keep them in sight, they stay. `Env` has a new field for it, `scroll_bars`, and the step `set bars` tries it.
 - **Sound that is made while it plays**, `cx.play_live` with a `LiveSound`, fed by its `SoundFeed` from any thread. At most half a second waits. `SoundDo` has a new variant for it. See [the guide](docs/guide/sound.md#sound-that-is-made-while-it-plays).
 - **The line under a link** can have a colour of its own, `Span::underline_color`, and another while the pointer is over the link, `Span::hover_underline_color`. `Span` has two new fields for them.
 - **Texts and icons that change their colour under the pointer**, `hover_color` and `group_hover_color`. The audit checks their contrast then, too.

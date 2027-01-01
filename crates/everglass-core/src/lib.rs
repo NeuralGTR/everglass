@@ -10,6 +10,7 @@ mod a11y;
 mod address;
 mod app;
 mod audit;
+mod bars;
 mod carry;
 mod chart;
 mod code;

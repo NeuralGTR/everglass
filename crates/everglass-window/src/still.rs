@@ -1,4 +1,4 @@
-//! Whether the user asked their system for less motion.
+//! Whether the user asked their system for less motion, and for the bars of what scrolls to stay in sight.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,10 +7,17 @@ use winit::event_loop::EventLoopProxy;
 use crate::Event;
 
 static STILL: AtomicBool = AtomicBool::new(false);
+static BARS: AtomicBool = AtomicBool::new(false);
 
 /// What the system said last.
 pub(crate) fn still() -> bool {
     STILL.load(Ordering::Relaxed)
+}
+
+/// Whether the bars stay. On a Mac they also do with a mouse, where the user left that to the system. Phones have no such
+/// setting, and there they go.
+pub(crate) fn bars() -> bool {
+    BARS.load(Ordering::Relaxed)
 }
 
 /// Asks once more. The user changes it in another window, so this is done when they come back to one of the app's.
@@ -26,6 +33,16 @@ pub(crate) fn ask() {
     let now: Option<bool> = None;
     if let Some(now) = now {
         STILL.store(now, Ordering::Relaxed);
+    }
+    #[cfg(target_os = "macos")]
+    let bars = objc2_foundation::MainThreadMarker::new()
+        .map(|main| objc2_app_kit::NSScroller::preferredScrollerStyle(main) == objc2_app_kit::NSScrollerStyle::Legacy);
+    #[cfg(target_os = "windows")]
+    let bars = windows::UI::ViewManagement::UISettings::new().and_then(|s| s.AutoHideScrollBars()).ok().map(|go| !go);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let bars: Option<bool> = None;
+    if let Some(bars) = bars {
+        BARS.store(bars, Ordering::Relaxed);
     }
 }
 
@@ -61,6 +78,9 @@ mod desktop {
         ("org.kde.kdeglobals.KDE", "AnimationDurationFactor"),
     ];
 
+    /// GNOME's, for bars that go. No other desktop shares one.
+    const BARS_GO: (&str, &str) = ("org.gnome.desktop.interface", "overlay-scrolling");
+
     /// Without such a desktop there is nothing to hear, and that is no error.
     pub(super) async fn listen(to: &EventLoopProxy<Event>) -> Option<()> {
         let bus = Connection::session().await.ok()?;
@@ -73,10 +93,18 @@ mod desktop {
             for key in &KEYS {
                 now |= settings.call::<_, _, OwnedVariant>("Read", key).await.is_ok_and(|v| means_still(&v));
             }
-            if STILL.swap(now, Ordering::Relaxed) != now {
+            let bars = settings.call::<_, _, OwnedVariant>("Read", &BARS_GO).await.is_ok_and(|v| is_off(&v));
+            if (STILL.swap(now, Ordering::Relaxed), BARS.swap(bars, Ordering::Relaxed)) != (now, bars) {
                 to.send_event(Event::Still).ok()?;
             }
             poll_fn(|cx| changes.as_mut().poll_next(cx)).await?;
+        }
+    }
+
+    fn is_off(v: &Variant<'_>) -> bool {
+        match v {
+            Variant::Variant(v) => is_off(v),
+            v => *v == Variant::Bool(false),
         }
     }
 

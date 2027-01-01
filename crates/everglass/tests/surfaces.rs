@@ -158,6 +158,7 @@ fn what_scrolls_can_do_without_a_bar() {
         };
         col().fill(env.theme.background).p(20.0).child(line("bar")).child(line("none").no_bar())
     }));
+    s.set("bars").unwrap();
     let mut drawn = |k: &str| {
         let r = s.find(k).unwrap().rect;
         let p = s.picture();

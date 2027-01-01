@@ -649,6 +649,7 @@ impl Open {
             maximized: self.window.is_maximized(),
             desktop: self.backdrop.is_some() && backdrop::allowed(),
             reduced_motion: still::still(),
+            scroll_bars: still::bars(),
             hides: self.window.is_visible().is_some(),
             ..self.app.env().clone()
         };
@@ -828,10 +829,13 @@ impl Shell {
         self.started.elapsed().as_secs_f64()
     }
 
-    /// Tells every window when the user wants less motion or less transparency, or more again.
+    /// Tells every window when the user wants less motion, less transparency or bars that stay, or not any more.
     fn calm(&mut self) {
         let seen = |o: &Open| o.backdrop.is_some() && backdrop::allowed();
-        let changed = |o: &&mut Open| o.app.env().reduced_motion != still::still() || o.app.env().desktop != seen(o);
+        let changed = |o: &&mut Open| {
+            let env = o.app.env();
+            (env.reduced_motion, env.scroll_bars, env.desktop) != (still::still(), still::bars(), seen(o))
+        };
         self.open.iter_mut().filter(changed).for_each(Open::fit);
     }
 

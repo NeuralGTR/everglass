@@ -58,7 +58,7 @@ x11rb = { version = "0.14", default-features = false, features = ["shape"], opti
 [target.'cfg(target_os = "macos")'.dependencies]
 everglass-macos.workspace = true
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpeechSynthesizer", "NSSpellChecker", "NSToolbar", "NSButton", "NSControl", "NSLayoutAnchor", "NSLayoutConstraint", "NSWindow", "NSAccessibility", "NSAppearance", "NSGraphics", "NSView", "NSVisualEffectView", "NSWorkspace", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSpeechSynthesizer", "NSSpellChecker", "NSToolbar", "NSButton", "NSControl", "NSScroller", "NSLayoutAnchor", "NSLayoutConstraint", "NSWindow", "NSAccessibility", "NSAppearance", "NSGraphics", "NSView", "NSVisualEffectView", "NSWorkspace", "objc2-quartz-core"] }
 # The layer that the material of the system is in.
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSGeometry", "NSRange", "NSString"] }

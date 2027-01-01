@@ -1232,6 +1232,7 @@ pub fn situation(env: &Env, words: &str) -> Result<Env, String> {
             "pseudo" => env.pseudo = on,
             "rtl" => env.right_to_left = on,
             "still" => env.reduced_motion = on,
+            "bars" => env.scroll_bars = on,
             _ => return Err(bad()),
         }
     }
